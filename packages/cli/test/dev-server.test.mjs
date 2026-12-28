@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { startDevServer } from '../dist/dev/server.js'
+import { STUB_MARK } from '../dist/dev/protocol.js'
+
+const REPO_MODULES = fileURLToPath(new URL('../../../node_modules', import.meta.url))
+const CONFIG = `import vue from '@vitejs/plugin-vue'
+export default {
+  plugins: [vue()],
+  build: {
+    lib: { entry: { app: 'vue/main.ts', 'tools/other': 'vue/other.ts' }, formats: ['cjs'], fileName: (_format, name) => name + '.js' },
+    rollupOptions: { external: ['godot', /^addon:/] },
+  },
+}
+`
+const component = ({ title = 'one', start = 0 } = {}) => `<script setup>
+import { ref } from 'vue'
+import { word } from './words'
+const count = ref(${start})
+</script>
+<template><Label :text="\`${title} \${word} \${count}\`"></Label></template>
+`
+const APP = '/vue/App.vue'
+
+/** A project with a running development server. `build()` resolves to the next build that the app can read. */
+async function withServer(files, use) {
+  // The real path: a watcher tells changes with it, and the temporary folder of macOS is a link.
+  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vue-godot-dev-')))
+  const write = (name, text) => {
+    fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true })
+    fs.writeFileSync(path.join(directory, name), text)
+  }
+  const all = {
+    'package.json': '{}',
+    'project.godot': '',
+    'vite.config.mjs': CONFIG,
+    'vue/main.ts': "import { Node } from 'godot'\nimport App from './App.vue'\nexport default class extends Node { app = App }\n",
+    'vue/other.ts': "import { word } from './words'\nexport default word\n",
+    'vue/words.ts': "export const word = 'word'\n",
+    'vue/App.vue': component(),
+    ...files,
+  }
+  for (const [name, text] of Object.entries(all)) write(name, text)
+  fs.symlinkSync(REPO_MODULES, path.join(directory, 'node_modules'), 'junction')
+  const builds = []
+  const waiting = []
+  const server = await startDevServer({
+    cwd: directory,
+    config: 'vite.config.mjs',
+    onBuild({ manifest }) {
+      const next = waiting.shift()
+      if (next) next(manifest)
+      else builds.push(manifest)
+    },
+  })
+  const build = () =>
+    builds.length > 0
+      ? Promise.resolve(builds.shift())
+      : new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('No new build')), 8_000)
+          waiting.push((manifest) => {
+            clearTimeout(timer)
+            resolve(manifest)
+          })
+        })
+  try {
+    await use({
+      build,
+      write,
+      save: (name, text) => {
+        write(name, text)
+        return build()
+      },
+      read: (name) => fs.readFileSync(path.join(directory, 'dist', name), 'utf-8'),
+      exists: (name) => fs.existsSync(path.join(directory, 'dist', name)),
+      remove: (name) => fs.rmSync(path.join(directory, 'dist', name), { recursive: true }),
+    })
+  } finally {
+    await server.close()
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+const changedIn = (before, after) => Object.keys(after.modules).filter((url) => after.modules[url].version !== before.modules[url]?.version)
+
+test('a save of a component changes its own module only, and tells whether its script is new', () =>
+  withServer({}, async ({ build, save, read, exists }) => {
+    const first = await build()
+    assert.equal(first.error, undefined)
+    assert(!process.getActiveResourcesInfo().includes('TCPServerWrap'), 'something listens on the network')
+    // Nothing of it belongs to the editor or into an export.
+    assert(exists('dev/.gdignore'))
+    // Each entry has its own stub, with the way from its folder.
+    assert.match(read('app.js'), new RegExp(STUB_MARK))
+    assert.match(read('tools/other.js'), /require\("\.\.\/dev\/client\/index\.js"\).*"entry":"\/vue\/other\.ts"/)
+    assert.equal(read('dev/manifest.json'), JSON.stringify(first))
+    assert.equal(read('dev/build.txt'), first.build)
+
+    const stub = read('app.js')
+    const template = await save('vue/App.vue', component({ title: 'two' }))
+    assert.deepEqual(changedIn(first, template), [APP])
+    assert.equal(template.modules[APP].script, first.modules[APP].script)
+    assert.match(read(`dev/${template.modules[APP].file}`), /two/)
+
+    const script = await save('vue/App.vue', component({ title: 'two', start: 5 }))
+    assert.deepEqual(changedIn(template, script), [APP])
+    assert.notEqual(script.modules[APP].script, template.modules[APP].script)
+
+    assert.deepEqual(changedIn(script, await save('vue/words.ts', "export const word = 'other'\n")), ['/vue/words.ts'])
+    assert.equal(read('app.js'), stub, 'the editor would load the script again')
+  }))
+
+test('broken code leaves the last modules in place, also when the app starts with it', () =>
+  withServer({ 'vue/App.vue': '<template><Label></template>' }, async ({ build, save }) => {
+    const broken = await build()
+    assert.match(broken.error, /missing end tag[\s\S]*vue\/App\.vue/)
+    const repaired = await save('vue/App.vue', component())
+    assert.equal(repaired.error, undefined)
+    assert(repaired.modules[APP])
+    const again = await save('vue/App.vue', component().replace('ref(0)', 'ref(0'))
+    assert.match(again.error, /App\.vue/)
+    assert.deepEqual(again.modules, repaired.modules)
+    // The same code as before the error is a new build too: the app has to take the error away.
+    const back = await save('vue/App.vue', component())
+    assert.equal(back.error, undefined)
+    assert.deepEqual(back.modules, repaired.modules)
+  }))
+
+test('after a build emptied the folder, the next save writes all of it again', () =>
+  withServer({}, async ({ build, save, read, remove, exists }) => {
+    await build()
+    remove('.')
+    const manifest = await save('vue/App.vue', component({ title: 'two' }))
+    assert.match(read('app.js'), new RegExp(STUB_MARK))
+    for (const { file } of Object.values(manifest.modules)) assert(exists(`dev/${file}`), file)
+    assert(exists('dev/client/index.js'))
+  }))

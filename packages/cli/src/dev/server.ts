@@ -128,12 +128,15 @@ class Follower {
     const folder = `res://${inProject ? `${inProject}/` : ''}${DEV_FOLDER}`
     this.entries = new Map([...entriesOf(config)].map(([name, file]) => [name, this.urlOf(file)]))
     this.output = new DevOutput(directory, new Map([...this.entries].map(([fileName, entry]) => [fileName, stubSource({ fileName, entry, folder })])), CLIENT_FOLDER)
-    // Vite found one more dependency and prepared all of them again, so their addresses are new.
+    // What Vite would tell a page, and `hotUpdate` does not hear of.
     const { hot } = this.environment
     const send = hot.send.bind(hot) as (...message: unknown[]) => void
     hot.send = (...message: unknown[]) => {
       send(...message)
-      if ((message[0] as { type?: string } | undefined)?.type === 'full-reload') this.changed()
+      const type = (message[0] as { type?: string } | undefined)?.type
+      // `full-reload`: Vite found one more dependency and prepared all of them again, so their addresses are new.
+      // `error`: a plugin could not read the changed file, such as Vue with a syntax error in `<script setup>`.
+      if (type === 'full-reload' || type === 'error') this.changed()
     }
   }
 
