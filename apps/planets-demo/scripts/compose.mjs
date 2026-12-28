@@ -23,11 +23,13 @@ const at = (value) => Math.round(value * SCALE)
 
 const PAGE = { width: 1540, height: 972, color: '#cdd7f0' }
 const WINDOW = { width: 640, height: 390 }
-/** What the title bar takes in the photograph: from there, `bar` units high. */
+/** The title bar is `bar` units high, and ends at y = 80 in the photograph. */
 const windows = [
-  { system: 'windows', label: 'Windows', x: 36, y: 60, bar: 31, radius: 8 },
-  { system: 'macos', label: 'macOS', x: 36, y: 525, bar: 28, radius: 12 },
+  { system: 'windows', label: 'Windows', x: 36, y: 58, bar: 30, radius: 1 },
+  { system: 'macos', label: 'macOS', x: 36, y: 522, bar: 32, radius: 11 },
 ]
+/** The place of the app without its title bar in the photograph: record.mjs opens the window there. */
+const PHOTO = { x: 80, y: 80 }
 const EDGE = 11
 const phones = [
   { system: 'android', label: 'Android', x: 724, y: 71, width: 372, height: 827, radius: 38, camera: { width: 22, height: 22, y: 14 } },
@@ -52,16 +54,17 @@ function page() {
     .join('')
   const bars = windows
     .map(({ system, x, y, bar, radius }) => {
-      const file = path.join(frames, system, 'bar.png')
-      return `<img src="data:image/png;base64,${fs.readFileSync(file, 'base64')}" style="${box({ x, y, width: WINDOW.width, height: bar })};border-radius:${at(radius)}px ${at(radius)}px 0 0">`
+      const photo = fs.readFileSync(path.join(frames, system, 'screen.png'), 'base64')
+      const image = `<img src="data:image/png;base64,${photo}" style="left:0;top:0;transform-origin:0 0;transform:scale(${SCALE}) translate(${-PHOTO.x}px,${bar - PHOTO.y}px)">`
+      return `<div style="${box({ x, y, width: WINDOW.width, height: bar })};border-radius:${at(radius)}px ${at(radius)}px 0 0">${image}</div>`
     })
     .join('')
   const cameras = phones
-    .map(({ x, y, width, camera }) => `<i style="${box({ x: x + (width - camera.width) / 2, y: y + camera.y, ...camera, y: y + camera.y })};border-radius:99px"></i>`)
+    .map(({ x, y, width, camera }) => `<i style="${box({ ...camera, x: x + (width - camera.width) / 2, y: y + camera.y })};border-radius:99px"></i>`)
     .join('')
   return `<!doctype html><style>
 *{margin:0;box-sizing:border-box}body{width:${at(PAGE.width)}px;height:${at(PAGE.height)}px;position:relative;overflow:hidden}
-svg,img,b,i{position:absolute}i{background:#05070d}
+svg,img,b,i,div{position:absolute}div{overflow:hidden}i{background:#05070d}
 b{font:600 ${at(18)}px/1 -apple-system,"Segoe UI",Inter,sans-serif;color:#3c486f;text-align:center}
 </style>
 <svg width="${at(PAGE.width)}" height="${at(PAGE.height)}"><mask id="m"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">${cut}</g></mask><g mask="url(#m)"><rect width="100%" height="100%" fill="${PAGE.color}"/>${bodies}</g></svg>

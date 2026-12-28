@@ -22,9 +22,9 @@ const APP = 'org.vuegodot.planetsdemo'
 const FPS = 20
 const SECONDS = 11
 const FRAMES = FPS * SECONDS
-/** The window of the desktop systems, in units, and the pixels for each. */
+/** The window of the desktop systems, in units, and the pixels for each. It has to fit on a screen of 1024 × 768. */
 const WINDOW = [640, 390]
-const SHARP = 2
+const SHARP = 1.5
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const godot = resolveGodotCommand()
@@ -42,12 +42,12 @@ function stage(size) {
   return copy
 }
 
-async function exportApp(copy, preset, file) {
+async function exportApp(copy, preset, file, mode = 'debug') {
   const target = path.join(copy, 'build', file)
   fs.mkdirSync(path.dirname(target), { recursive: true })
   const godotRun = (...args) => runAsync(godot, godotCommandArguments(['--headless', '--path', copy, ...args]), { timeout: 300_000 })
   await godotRun('--import')
-  const { stdout, stderr } = await godotRun('--export-debug', preset, target)
+  const { stdout, stderr } = await godotRun(`--export-${mode}`, preset, target)
   if (!fs.existsSync(target) && preset !== 'iOS') throw new Error(`Godot wrote no app\n${stdout}\n${stderr}`)
   return target
 }
@@ -75,7 +75,8 @@ const rendering = () => (process.platform === 'win32' ? ['--rendering-driver', '
 
 async function recordDesktop(system, folder) {
   const copy = stage(WINDOW.map((units) => units * SHARP))
-  let program = await exportApp(copy, system === 'macos' ? 'macOS' : 'Windows', system === 'macos' ? 'Orbit.zip' : 'Orbit.exe')
+  // The title bar of a debug app says so.
+  let program = await exportApp(copy, system === 'macos' ? 'macOS' : 'Windows', system === 'macos' ? 'Orbit.zip' : 'Orbit.exe', 'release')
   if (system === 'macos') {
     const place = path.dirname(program)
     extractZip(program, place, 'The exported app')
