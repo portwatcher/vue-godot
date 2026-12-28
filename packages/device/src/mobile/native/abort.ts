@@ -1,4 +1,4 @@
-import type { AbortSignalLike } from '@vue-godot/device'
+import type { AbortSignalLike } from '../../index.js'
 
 export function abortReason(signal: AbortSignalLike): unknown {
   if (signal.reason !== undefined) return signal.reason

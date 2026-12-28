@@ -1,4 +1,4 @@
-import { readNumber } from '@vue-godot/device/native'
+import { readNumber } from '../../native.js'
 import type { NativeEventHandler } from './events.js'
 
 export interface NativeReplies {

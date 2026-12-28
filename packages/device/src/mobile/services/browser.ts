@@ -1,13 +1,12 @@
-import { createDeviceCapabilityError, matchesRedirectPrefix } from '@vue-godot/device'
-import type { AbortSignalLike, BrowserSessionAdapter, BrowserSessionResult } from '@vue-godot/device'
-import { readNumber, readString } from '@vue-godot/device/native'
+import { createDeviceCapabilityError, matchesRedirectPrefix } from '../../index.js'
+import type { AbortSignalLike, BrowserSessionAdapter, BrowserSessionResult } from '../../index.js'
+import { readNumber, readString } from '../../native.js'
 import { abortReason } from '../native/abort.js'
-import { ANDROID_PLUGIN_NAME, nativeAndroid } from '../native/bridge.js'
-import { isDeepLinkConfigured, readDeepLinkSettings } from '../settings.js'
-import { androidStatus } from '../status.js'
-import type { AndroidServicePart } from './part.js'
+import { isDeepLinkConfigured } from '../settings.js'
+import type { MobilePlatform } from '../platform.js'
+import type { MobileServicePart } from './part.js'
 
-export interface AndroidBrowser extends AndroidServicePart {
+export interface MobileBrowser extends MobileServicePart {
   /** True when the link ended the open session. */
   takeLink(url: string): boolean
 }
@@ -19,7 +18,7 @@ interface OpenPage {
   fail(error: unknown): void
 }
 
-export function createAndroidBrowser(): AndroidBrowser {
+export function createBrowser({ os, native, setup, status, pluginName }: MobilePlatform): MobileBrowser {
   let nextId = 1
   let page: OpenPage | null = null
 
@@ -53,20 +52,20 @@ export function createAndroidBrowser(): AndroidBrowser {
         },
       }
       signal?.addEventListener('abort', onAbort)
-      nativeAndroid.openPage(page.id, url, toolbarColor)
+      native.openPage(page.id, url, toolbarColor, redirectPrefixes)
     })
   }
 
   const adapter: BrowserSessionAdapter = {
     capability: 'browser-session',
-    pluginName: ANDROID_PLUGIN_NAME,
-    getStatus: () => androidStatus('browser-session'),
+    pluginName,
+    getStatus: () => status('browser-session'),
     async openSession({ url, redirectPrefixes, toolbarColor, signal }) {
-      const settings = readDeepLinkSettings()
+      const settings = setup.readDeepLinks()
       const unknown = redirectPrefixes.filter((prefix) => !isDeepLinkConfigured(prefix, settings))
       if (unknown.length > 0) {
         throw createDeviceCapabilityError('export-misconfiguration', 'browser-session', {
-          message: `Android does not open this app with ${unknown.join(', ')}: add the scheme to vue_godot_android/deep_links/schemes, or the https host to vue_godot_android/deep_links/hosts.`,
+          message: `${os} does not open this app with ${unknown.join(', ')}: ${setup.deepLinkHelp} and export again.`,
         })
       }
       return open(url, redirectPrefixes, toolbarColor, signal)

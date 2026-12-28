@@ -12,6 +12,7 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.core.os.ConfigurationCompat
 import java.io.File
+import java.util.TimeZone
 import java.util.concurrent.Executors
 import org.godotengine.godot.Dictionary
 import org.godotengine.godot.Godot
@@ -271,6 +272,9 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     /** Language tags of the user, best first, separated by commas. */
     @UsedByGodot
     fun readLocales(): String = ConfigurationCompat.getLocales(context!!.resources.configuration).toLanguageTags()
+
+    @UsedByGodot
+    fun readTimeZone(): String = TimeZone.getDefault().id
 
     @UsedByGodot
     fun readNetwork(): Dictionary = dictionary(network.read())

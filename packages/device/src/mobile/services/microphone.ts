@@ -1,9 +1,8 @@
-import type { DeviceSubscription, MicrophoneBlock, MicrophoneCaptureAdapter, MicrophoneCaptureEnd, MicrophoneCaptureHandle, MicrophoneCaptureRequest, MicrophoneOutput } from '@vue-godot/device'
-import { readBoolean, readNumber, readString } from '@vue-godot/device/native'
-import { ANDROID_PLUGIN_NAME, nativeAndroid } from '../native/bridge.js'
+import type { DeviceSubscription, MicrophoneBlock, MicrophoneCaptureAdapter, MicrophoneCaptureEnd, MicrophoneCaptureHandle, MicrophoneCaptureRequest, MicrophoneOutput } from '../../index.js'
+import { readBoolean, readNumber, readString } from '../../native.js'
 import type { NativeMicrophoneBlock } from '../native/bridge.js'
-import { androidStatus } from '../status.js'
-import type { AndroidServicePart } from './part.js'
+import type { MobilePlatform } from '../platform.js'
+import type { MobileServicePart } from './part.js'
 
 const END_REASONS: ReadonlyArray<MicrophoneCaptureEnd['reason']> = ['inactive', 'background', 'interrupted', 'device-lost']
 
@@ -30,7 +29,7 @@ interface Capture {
   end(end: MicrophoneCaptureEnd): void
 }
 
-export function createAndroidMicrophone(): AndroidServicePart {
+export function createMicrophone({ native, status, pluginName }: MobilePlatform): MobileServicePart {
   let nextId = 1
   let current: Capture | null = null
 
@@ -53,7 +52,7 @@ export function createAndroidMicrophone(): AndroidServicePart {
       const add = ({ target, onBlock, onLevel }: MicrophoneOutput): MicrophoneOutput => {
         // A copy, so that one output can be connected twice.
         const output = { target, onBlock, onLevel }
-        outputs.set(output, target ? nativeAndroid.connectMicrophone(target) : () => undefined)
+        outputs.set(output, target ? native.connectMicrophone(target) : () => undefined)
         return output
       }
       const close = () => {
@@ -64,11 +63,11 @@ export function createAndroidMicrophone(): AndroidServicePart {
       const connect = (wanted: MicrophoneOutput): DeviceSubscription => {
         if (current !== capture) return { disconnect: () => undefined }
         const output = add(wanted)
-        nativeAndroid.setMicrophoneOutputs(id, natively())
+        native.setMicrophoneOutputs(id, natively())
         return {
           disconnect() {
             outputs.get(output)?.()
-            if (outputs.delete(output)) nativeAndroid.setMicrophoneOutputs(id, natively())
+            if (outputs.delete(output)) native.setMicrophoneOutputs(id, natively())
           },
         }
       }
@@ -76,8 +75,8 @@ export function createAndroidMicrophone(): AndroidServicePart {
         id,
         deliver() {
           if (!natively().blocks) return
-          for (const native of nativeAndroid.takeMicrophoneBlocks(id)) {
-            const block = toBlock(native, request.sampleRate)
+          for (const recorded of native.takeMicrophoneBlocks(id)) {
+            const block = toBlock(recorded, request.sampleRate)
             for (const { onBlock } of [...outputs.keys()]) {
               // stop() in a handler: the app does not want the rest.
               if (current !== capture) return
@@ -102,13 +101,13 @@ export function createAndroidMicrophone(): AndroidServicePart {
             setMuted(next) {
               if (current !== capture) return
               muted = next
-              nativeAndroid.setMicrophoneOutputs(id, natively())
+              native.setMicrophoneOutputs(id, natively())
             },
             stop() {
               if (current !== capture) return
               current = null
               close()
-              nativeAndroid.stopMicrophone(id)
+              native.stopMicrophone(id)
             },
           })
         },
@@ -126,14 +125,14 @@ export function createAndroidMicrophone(): AndroidServicePart {
       current = capture
       const { sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive } = request
       add(request)
-      nativeAndroid.startMicrophone(id, { sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive }, natively())
+      native.startMicrophone(id, { sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive }, natively())
     })
   }
 
   const adapter: MicrophoneCaptureAdapter = {
     capability: 'microphone-capture',
-    pluginName: ANDROID_PLUGIN_NAME,
-    getStatus: () => androidStatus('microphone-capture'),
+    pluginName,
+    getStatus: () => status('microphone-capture'),
     startCapture: start,
   }
   return {

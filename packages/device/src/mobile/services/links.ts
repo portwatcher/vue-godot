@@ -1,17 +1,16 @@
-import type { DeepLinkAdapter, NativeOpenUrlEvent, NativeOpenUrlHandler } from '@vue-godot/device'
-import { ANDROID_PLUGIN_NAME, nativeAndroid } from '../native/bridge.js'
-import { androidStatus } from '../status.js'
+import type { MobilePlatform } from '../platform.js'
+import type { DeepLinkAdapter, NativeOpenUrlEvent, NativeOpenUrlHandler } from '../../index.js'
 
 /** Links that wait for the first onOpenUrl() handler. */
 const MAX_WAITING_LINKS = 16
 
-export interface AndroidLinks {
+export interface MobileLinks {
   adapter: DeepLinkAdapter
   /** Hand a link to the app, or keep it until a handler is there. */
   deliver(url: string, source: string): void
 }
 
-export function createAndroidLinks(): AndroidLinks {
+export function createLinks({ native, status, pluginName }: MobilePlatform): MobileLinks {
   const handlers = new Set<NativeOpenUrlHandler>()
   const waiting: NativeOpenUrlEvent[] = []
   let initialUrl: string | null | undefined
@@ -19,10 +18,10 @@ export function createAndroidLinks(): AndroidLinks {
   return {
     adapter: {
       capability: 'deep-links',
-      pluginName: ANDROID_PLUGIN_NAME,
-      getStatus: () => androidStatus('deep-links'),
+      pluginName,
+      getStatus: () => status('deep-links'),
       getInitialUrl() {
-        if (initialUrl === undefined) initialUrl = nativeAndroid.takeInitialUrl()
+        if (initialUrl === undefined) initialUrl = native.takeInitialUrl()
         return initialUrl
       },
       subscribeUrlOpen(handler) {

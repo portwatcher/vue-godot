@@ -1,16 +1,15 @@
-import { FileExchangeError } from '@vue-godot/device'
-import type { FileExchangeFailureReason, FilesAdapter, ShareAdapter } from '@vue-godot/device'
-import { toSystemPath } from '@vue-godot/device/files'
-import { createSerialQueue, readBoolean, readString } from '@vue-godot/device/native'
-import { ANDROID_PLUGIN_NAME, nativeAndroid } from '../native/bridge.js'
+import { FileExchangeError } from '../../index.js'
+import type { FileExchangeFailureReason, FilesAdapter, ShareAdapter } from '../../index.js'
+import { toSystemPath } from '../../files.js'
+import { createSerialQueue, readBoolean, readString } from '../../native.js'
 import { createNativeReplies } from '../native/replies.js'
-import { androidStatus } from '../status.js'
-import type { AndroidServicePart } from './part.js'
+import type { MobilePlatform } from '../platform.js'
+import type { MobileServicePart } from './part.js'
 
 const REASONS: readonly FileExchangeFailureReason[] = ['too-large', 'wrong-type', 'unreadable', 'no-app']
 
 /** Pick and save files, and the share sheet: one system screen at a time. */
-export function createAndroidFiles(): AndroidServicePart[] {
+export function createFiles({ native, status, pluginName }: MobilePlatform): MobileServicePart[] {
   const replies = createNativeReplies()
   const oneByOne = createSerialQueue()
 
@@ -24,14 +23,14 @@ export function createAndroidFiles(): AndroidServicePart[] {
 
   const files: FilesAdapter = {
     capability: 'files',
-    pluginName: ANDROID_PLUGIN_NAME,
-    getStatus: () => androidStatus('files'),
+    pluginName,
+    getStatus: () => status('files'),
     async pickFiles({ accept = '', multiple = false, maxBytes = 0, source = 'auto' }) {
-      const data = await request((id) => nativeAndroid.pickFiles(id, { accept, multiple, maxBytes, source }))
-      return nativeAndroid.readPickedFiles(data)
+      const data = await request((id) => native.pickFiles(id, { accept, multiple, maxBytes, source }))
+      return native.readPickedFiles(data)
     },
     async saveFile(options) {
-      const data = await request((id) => nativeAndroid.saveFile(id, options))
+      const data = await request((id) => native.saveFile(id, options))
       const location = readString(data, 'location')
       return { saved: readBoolean(data, 'saved'), ...(location ? { location } : {}) }
     },
@@ -39,12 +38,12 @@ export function createAndroidFiles(): AndroidServicePart[] {
 
   const share: ShareAdapter = {
     capability: 'share',
-    pluginName: ANDROID_PLUGIN_NAME,
-    getStatus: () => androidStatus('share'),
+    pluginName,
+    getStatus: () => status('share'),
     async share({ title = '', text = '', url = '', files: paths = [] }) {
       const content = { title, text: [text, url].filter((part) => part !== '').join('\n'), files: paths.map(toSystemPath) }
       if (content.text === '' && paths.length === 0) throw new TypeError('share() needs a text, an address or files.')
-      await request((id) => nativeAndroid.share(id, content))
+      await request((id) => native.share(id, content))
     },
   }
 

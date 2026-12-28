@@ -1,13 +1,12 @@
-import { CameraError } from '@vue-godot/device/camera'
-import type { CameraAdapter, CameraEnd, CameraFacing, CameraHandle, CameraRequest, CameraSize } from '@vue-godot/device/camera'
-import { readBoolean, readNumber, readString } from '@vue-godot/device/native'
-import { requestDevicePermission } from '@vue-godot/device/permissions'
+import { CameraError } from '../../camera.js'
+import type { CameraAdapter, CameraEnd, CameraFacing, CameraHandle, CameraRequest, CameraSize } from '../../camera.js'
+import { readBoolean, readNumber, readString } from '../../native.js'
+import { requestDevicePermission } from '../../permissions.js'
 import { Image, ImageTexture } from 'godot'
 import { abortReason } from '../native/abort.js'
-import { ANDROID_PLUGIN_NAME, nativeAndroid } from '../native/bridge.js'
 import { createNativeReplies } from '../native/replies.js'
-import { androidStatus } from '../status.js'
-import type { AndroidServicePart } from './part.js'
+import type { MobilePlatform } from '../platform.js'
+import type { MobileServicePart } from './part.js'
 
 const REASONS = ['background', 'in-use', 'no-camera', 'refused'] as const
 
@@ -16,7 +15,7 @@ function clearImage(image: Image) {
   image.copy_from(Image.create_empty(1, 1, false, Image.Format.FORMAT_RGBA8))
 }
 
-/** Android reads 32-bit numbers. */
+/** The add-ons read 32-bit numbers. */
 const limit = (pixels: number) => Math.round(Math.min(0x7fffffff, Math.max(1, pixels)))
 
 interface Session {
@@ -27,7 +26,7 @@ interface Session {
   end(reason: CameraError['reason'], message?: string, canAskAgain?: boolean): void
 }
 
-export function createAndroidCamera(): AndroidServicePart {
+export function createCamera({ native, status, pluginName }: MobilePlatform): MobileServicePart {
   let nextId = 1
   let current: Session | null = null
   const jpegs = createNativeReplies()
@@ -37,7 +36,7 @@ export function createAndroidCamera(): AndroidServicePart {
     if (signal?.aborted) return Promise.reject(abortReason(signal))
     if (current) {
       // Now, and not with the new one: the user can refuse that, or it is aborted.
-      nativeAndroid.closeCamera(current.id)
+      native.closeCamera(current.id)
       current.end('replaced')
     }
     return new Promise((resolve, reject) => {
@@ -74,19 +73,19 @@ export function createAndroidCamera(): AndroidServicePart {
             short: limit(Math.min(maxWidth, maxHeight)),
             quality: Math.round(Math.min(1, Math.max(0, quality)) * 100),
           }
-          const reply = await jpegs.request((reply) => nativeAndroid.takeCameraJpeg(id, reply, options))
-          const bytes = nativeAndroid.readCameraJpeg(reply)
+          const reply = await jpegs.request((reply) => native.takeCameraJpeg(id, reply, options))
+          const bytes = native.readCameraJpeg(reply)
           if (bytes.byteLength === 0) throw new CameraError('failed', readString(reply, 'error'))
           return { bytes, width: readNumber(reply, 'width'), height: readNumber(reply, 'height') }
         },
         readGrey(width, height) {
-          return running ? nativeAndroid.readCameraGrey(id, width, height) : new Uint8Array(0)
+          return running ? native.readCameraGrey(id, width, height) : new Uint8Array(0)
         },
         stop() {
           if (current === session) {
             current = null
             running = false
-            nativeAndroid.closeCamera(id)
+            native.closeCamera(id)
           }
           if (!holds) return
           // Now, and not when JavaScript collects this handle.
@@ -102,7 +101,7 @@ export function createAndroidCamera(): AndroidServicePart {
           hasOtherFacing = readBoolean(data, 'hasOtherFacing')
         },
         draw() {
-          const frame = nativeAndroid.takeCameraFrame(id)
+          const frame = native.takeCameraFrame(id)
           if (!frame) return
           const { width, height, rgba } = frame
           image.set_data(width, height, false, Image.Format.FORMAT_RGBA8, rgba)
@@ -149,7 +148,7 @@ export function createAndroidCamera(): AndroidServicePart {
             session.end('refused', 'The user has not allowed the camera.', state !== 'denied')
             return
           }
-          nativeAndroid.openCamera(id, { facing: request.facing, width: request.width, height: request.height })
+          native.openCamera(id, { facing: request.facing, width: request.width, height: request.height })
         },
         (error: unknown) => {
           if (current !== session) return
@@ -163,8 +162,8 @@ export function createAndroidCamera(): AndroidServicePart {
 
   const adapter: CameraAdapter = {
     capability: 'camera',
-    pluginName: ANDROID_PLUGIN_NAME,
-    getStatus: () => androidStatus('camera'),
+    pluginName,
+    getStatus: () => status('camera'),
     openCamera: open,
   }
   return {

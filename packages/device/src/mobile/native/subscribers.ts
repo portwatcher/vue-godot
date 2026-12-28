@@ -1,4 +1,4 @@
-import type { DeviceSubscription } from '@vue-godot/device'
+import type { DeviceSubscription } from '../../index.js'
 
 export interface Subscribers<TValue> {
   add(handler: (value: TValue) => void): DeviceSubscription

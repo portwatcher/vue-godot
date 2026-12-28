@@ -1,9 +1,8 @@
-import type { BackAdapter, NativeBackEvent } from '@vue-godot/device'
-import { readNumber, readString } from '@vue-godot/device/native'
-import { ANDROID_PLUGIN_NAME, nativeAndroid } from '../native/bridge.js'
+import type { BackAdapter, NativeBackEvent } from '../../index.js'
+import { readNumber, readString } from '../../native.js'
 import { createSubscribers } from '../native/subscribers.js'
-import { androidStatus } from '../status.js'
-import type { AndroidServicePart } from './part.js'
+import type { MobilePlatform } from '../platform.js'
+import type { MobileServicePart } from './part.js'
 
 function readBackEvent(data: unknown): NativeBackEvent {
   switch (readString(data, 'phase')) {
@@ -20,17 +19,17 @@ function readBackEvent(data: unknown): NativeBackEvent {
   }
 }
 
-export function createAndroidBack(): AndroidServicePart {
-  const requests = createSubscribers<NativeBackEvent>((on) => nativeAndroid.setBackEnabled(on))
+export function createBack({ native, status, pluginName }: MobilePlatform): MobileServicePart {
+  const requests = createSubscribers<NativeBackEvent>((on) => native.setBackEnabled(on))
   const adapter: BackAdapter = {
     capability: 'back',
-    pluginName: ANDROID_PLUGIN_NAME,
-    getStatus: () => androidStatus('back'),
+    pluginName,
+    getStatus: () => status('back'),
     subscribeBack(handler) {
       const subscription = requests.add(handler)
       return () => subscription.disconnect()
     },
-    leaveApp: () => nativeAndroid.leaveApp(),
+    leaveApp: () => native.leaveApp(),
   }
   const handleEvent = (data: unknown) => requests.emit(readBackEvent(data))
   return { adapter, events: { back: handleEvent, 'back-progress': handleEvent } }
