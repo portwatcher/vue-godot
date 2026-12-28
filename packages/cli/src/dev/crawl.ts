@@ -3,6 +3,7 @@ import { Script } from 'node:vm'
 import type { DevEnvironment, EnvironmentModuleNode, TransformResult } from 'vite'
 import { hashOf, moduleFile, type WrittenModule } from './output.js'
 import { type DevModule, EXTERNAL_PREFIX, VITE_CLIENT } from './protocol.js'
+import { slashed } from './paths.js'
 
 /** The id that the plugin gives to a script that is no part of the app. */
 export const EXTERNAL_ID = '\0vue-godot-external:'
@@ -99,7 +100,7 @@ function mapOf(result: TransformResult, module: EnvironmentModuleNode, target: s
   const { map } = result
   if (!map || !('sources' in map) || !map.mappings) return null
   const from = path.dirname(module.file ?? module.url)
-  const sources = map.sources.map((source) => path.relative(path.dirname(target), path.resolve(from, source ?? '')).split(path.sep).join('/'))
+  const sources = map.sources.map((source) => slashed(path.relative(path.dirname(target), path.resolve(from, source ?? ''))))
   // One line more: the head of the function.
   return JSON.stringify({ version: 3, sources, names: map.names, mappings: `;${map.mappings}` })
 }

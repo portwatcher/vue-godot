@@ -1,4 +1,3 @@
-import { once } from 'node:events'
 import * as fs from 'node:fs'
 import { createRequire } from 'node:module'
 import * as path from 'node:path'
@@ -7,6 +6,7 @@ import type { DevEnvironment, Plugin, ResolvedConfig, UserConfig, ViteDevServer 
 import { assetDataUrl } from './assets.js'
 import { crawl, type CrawledModule, EXTERNAL_ID } from './crawl.js'
 import { DevOutput, hashOf, stubSource } from './output.js'
+import { slashed } from './paths.js'
 import { DEV_FOLDER, type DevManifest } from './protocol.js'
 
 export interface DevServerOptions {
@@ -43,6 +43,8 @@ type External = string | RegExp
 
 /** How long to wait for the next file of the same save, in milliseconds. */
 const QUIET = 8
+/** How often to look for a save that the watcher of Vite did not tell. */
+const LOOK = 200
 const CLIENT_FOLDER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client')
 const OLDEST_VITE = 6
 
@@ -113,7 +115,11 @@ class Follower {
   private since = 0
   private timer: NodeJS.Timeout | undefined
   private running: Promise<void> | null = null
-  private state: 'new' | 'following' | 'stopped' = 'new'
+  private isStopped = false
+  private readonly startedAt = Date.now()
+  private looking: NodeJS.Timeout | undefined
+  /** Each source file as it was at the last look. */
+  private readonly states = new Map<string, string>()
   private readonly output: DevOutput
   private readonly environment: DevEnvironment
   private readonly entries: Map<string, string>
@@ -125,10 +131,11 @@ class Follower {
     const { config } = server
     this.environment = server.environments.client
     const directory = path.resolve(config.root, config.build.outDir)
-    const inProject = path.relative(projectFolder(config.root), directory).split(path.sep).join('/')
+    const inProject = slashed(path.relative(projectFolder(config.root), directory))
     const folder = `res://${inProject ? `${inProject}/` : ''}${DEV_FOLDER}`
     this.entries = new Map([...entriesOf(config)].map(([name, file]) => [name, this.urlOf(file)]))
     this.output = new DevOutput(directory, new Map([...this.entries].map(([fileName, entry]) => [fileName, stubSource({ fileName, entry, folder })])), CLIENT_FOLDER)
+    server.watcher.on('change', (file) => this.isSaved(slashed(file)))
     // What Vite would tell a page, and `hotUpdate` does not hear of.
     const { hot } = this.environment
     const send = hot.send.bind(hot) as (...message: unknown[]) => void
@@ -143,22 +150,40 @@ class Follower {
 
   /** As in an import of Vite: below the root, or with the whole path. */
   private urlOf(file: string): string {
-    const inside = path.relative(this.server.config.root, file).split(path.sep).join('/')
-    return inside.startsWith('..') || path.isAbsolute(inside) ? `/@fs/${file.split(path.sep).join('/').replace(/^\//, '')}` : `/${inside}`
+    const inside = slashed(path.relative(this.server.config.root, file))
+    return inside.startsWith('..') || path.isAbsolute(inside) ? `/@fs/${slashed(file).replace(/^\//, '')}` : `/${inside}`
   }
 
-  /** Reads the sources once the watcher hears of each change, so none can get lost between the two. */
-  async start(): Promise<void> {
-    const { watcher } = this.server
-    // The event comes only once, and nothing but this field says that it is over. With `server.watch: null` there is no field.
-    if ((watcher as { _readyEmitted?: boolean })._readyEmitted === false) await once(watcher, 'ready')
-    if (this.state !== 'new') return
-    this.state = 'following'
+  start(): void {
+    if (this.isStopped) return
+    this.looking = setInterval(() => this.look(), LOOK)
     this.changed(0)
   }
 
+  /**
+   * The watcher of Vite is fast, but it misses saves: while it starts, although it says it is ready, and within
+   * 50 milliseconds after another save of the same file, as when a formatter runs after the editor.
+   */
+  private look(): void {
+    for (const file of this.environment.moduleGraph.fileToModulesMap.keys()) {
+      if (path.isAbsolute(file) && !file.includes('/node_modules/') && this.isSaved(file)) this.server.watcher.emit('change', file)
+    }
+  }
+
+  /** Whether the file was saved since the last look at it, or since the start when this is the first one. */
+  private isSaved(file: string): boolean {
+    const stats = fs.statSync(file, { throwIfNoEntry: false })
+    // An editor can replace a file, and there is none for a moment.
+    if (!stats) return false
+    const before = this.states.get(file)
+    // With the size, because the clock of a file system can stand still between two writes.
+    const now = `${stats.mtimeMs} ${stats.size}`
+    this.states.set(file, now)
+    return before === undefined ? stats.mtimeMs >= this.startedAt : before !== now
+  }
+
   changed(wait = QUIET): void {
-    if (this.state !== 'following') return
+    if (this.isStopped) return
     this.since ||= performance.now()
     clearTimeout(this.timer)
     this.timer = setTimeout(() => void this.build(), wait)
@@ -184,10 +209,10 @@ class Follower {
       // Vite hands out a new server before its plugins have started. A second call only waits for the first one.
       await this.environment.pluginContainer.buildStart()
       const { modules } = await this.crawl([...setup, ...this.entries.values()])
-      if (this.state === 'stopped') return
+      if (this.isStopped) return
       this.modules = modules
     } catch (problem) {
-      if (this.state === 'stopped' || isOutdated(problem)) return this.changed()
+      if (this.isStopped || isOutdated(problem)) return this.changed()
       error = describe(problem, config.root)
       // Some editors save a file in two steps.
       if (error !== this.lastError) config.logger.error(`[vue-godot] ${error}`, { timestamp: true, error: problem as Error })
@@ -219,8 +244,9 @@ class Follower {
   }
 
   async stop(): Promise<void> {
-    this.state = 'stopped'
+    this.isStopped = true
     clearTimeout(this.timer)
+    clearInterval(this.looking)
     await this.running
   }
 }
@@ -254,11 +280,11 @@ function devPlugins(onBuild: (build: DevBuild) => void): DevPlugins {
           // Vue has its hot update only in its development code.
           define: { 'process.env.NODE_ENV': '"development"' },
           optimizeDeps: {
-            entries: entry.map((file) => path.relative(root, path.resolve(root, file)).split(path.sep).join('/')),
+            entries: entry.map((file) => slashed(path.relative(root, path.resolve(root, file)))),
             exclude: externals.filter((external) => typeof external === 'string'),
           },
           server: {
-            watch: { ignored: [`${outDir.split(path.sep).join('/')}/**`, '**/.godot/**', '**/addons/**', '**/android/build/**'] },
+            watch: { ignored: [`${slashed(outDir)}/**`, '**/.godot/**', '**/addons/**', '**/android/build/**'] },
           },
           environments: { client: { dev: { moduleRunnerTransform: true } } },
         }
@@ -271,7 +297,7 @@ function devPlugins(onBuild: (build: DevBuild) => void): DevPlugins {
       const next = new Follower(server, onBuild)
       void follower?.stop()
       follower = next
-      return () => void next.start()
+      return () => next.start()
     },
     resolveId(source) {
       return isExternal(externals, source) ? EXTERNAL_ID + source : null

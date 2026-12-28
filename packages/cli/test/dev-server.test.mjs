@@ -11,6 +11,10 @@ const REPO_MODULES = fileURLToPath(new URL('../../../node_modules', import.meta.
 const CONFIG = `import vue from '@vitejs/plugin-vue'
 export default {
   plugins: [vue()],
+  // The link to node_modules would share one cache between all tests that run now.
+  cacheDir: '.vite',
+  // \`useFsEvents\`: the watcher of Linux and Windows, also on a Mac.
+  server: { watch: { useFsEvents: false, ignored: ['**/words.ts'] } },
   build: {
     lib: { entry: { app: 'vue/main.ts', 'tools/other': 'vue/other.ts' }, formats: ['cjs'], fileName: (_format, name) => name + '.js' },
     rollupOptions: { external: ['godot', /^addon:/] },
@@ -114,6 +118,20 @@ test('a save of a component changes its own module only, and tells whether its s
 
     assert.deepEqual(changedIn(script, await save('vue/words.ts', "export const word = 'other'\n")), ['/vue/words.ts'])
     assert.equal(read('app.js'), stub, 'the editor would load the script again')
+  }))
+
+test('a save that the watcher does not tell is found too', () =>
+  withServer({}, async ({ build, save, write, read }) => {
+    const first = await build()
+    // The config above hides this file from the watcher.
+    assert.deepEqual(changedIn(first, await save('vue/words.ts', "export const word = 'other'\n")), ['/vue/words.ts'])
+    // And for a moment after a save it is silent about the same file.
+    write('vue/App.vue', component({ title: 'two' }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    write('vue/App.vue', component({ title: 'three' }))
+    let manifest
+    do manifest = await build()
+    while (!read(`dev/${manifest.modules[APP].file}`).includes('three'))
   }))
 
 test('broken code leaves the last modules in place, also when the app starts with it', () =>
