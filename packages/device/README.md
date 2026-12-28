@@ -278,7 +278,8 @@ back.disconnect()
 ```
 
 Each prefix must be configured in the exported app, else the call rejects with `export-misconfiguration` and opens
-nothing. `@vue-godot/ios` knows only custom schemes, so leave the https link out of the list on iOS.
+nothing. `@vue-godot/ios` knows only custom schemes: it ignores an https link beside one, so the list above works on
+both phones, and rejects when the list has no custom scheme.
 
 `onInsetsChange()` also calls its handler within a second after the density of the screen changed, for example by
 the display size in the settings of Android: Godot has no signal for this. Read `DisplayServer.screen_get_dpi()`
