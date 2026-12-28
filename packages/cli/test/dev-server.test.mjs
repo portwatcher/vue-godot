@@ -100,6 +100,8 @@ test('a save of a component changes its own module only, and tells whether its s
     assert.equal(read('dev/manifest.json'), JSON.stringify(first))
     assert.equal(read('dev/build.txt'), first.build)
 
+    assert.deepEqual(Object.keys(first.modules), Object.keys(first.modules).sort(), 'another order would be a new build')
+
     const stub = read('app.js')
     const template = await save('vue/App.vue', component({ title: 'two' }))
     assert.deepEqual(changedIn(first, template), [APP])

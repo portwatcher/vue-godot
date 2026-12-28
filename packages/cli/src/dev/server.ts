@@ -170,6 +170,8 @@ class Follower {
     const setup = ['/@vite/env']
     let error: string | undefined
     try {
+      // Vite hands out a new server before its plugins have started. A second call only waits for the first one.
+      await this.environment.pluginContainer.buildStart()
       const { modules } = await this.crawl([...setup, ...this.entries.values()])
       if (this.isStopped) return
       this.modules = modules
@@ -180,7 +182,9 @@ class Follower {
       if (error !== this.lastError) config.logger.error(`[vue-godot] ${error}`, { timestamp: true, error: problem as Error })
     }
     this.lastError = error
-    const records = Object.fromEntries([...this.modules].map(([url, { record }]) => [url, record]))
+    // Vite answers in another order each time, and that is no change.
+    const urls = [...this.modules.keys()].sort()
+    const records = Object.fromEntries(urls.map((url) => [url, this.modules.get(url)!.record]))
     const manifest: DevManifest = { build: hashOf(`${Date.now()} ${Math.random()}`), setup, modules: records, error }
     if (this.output.write(manifest, this.modules)) this.onBuild({ manifest, time: performance.now() - since })
   }
