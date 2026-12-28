@@ -220,6 +220,19 @@ const fixtureApps = [
     },
   },
   {
+    id: 'planets-demo',
+    entryComponent: 'App.vue',
+    requiredDependencies: ['@vue-godot/browser', '@vue-godot/html', '@vue-godot/runtime-tscn'],
+    usesHtmlPlugin: true,
+    sources: {
+      'vue/src/main.ts': ['installBrowserAPIs()', '.use(htmlPlugin', 'this.app?.unmount()'],
+      'vue/src/App.vue': ['<SafeAreaView', '<Pressable', 'type="range" v-model="weight"', '<planet-circle'],
+      'vue/src/PlanetCircle.vue': ['<Camera3D', '<MeshInstance3D', 'v-for="body in bodies"'],
+      'vue/src/app.css': ['@media (orientation: landscape)'],
+      'vue/src/smoke.ts': ['planets-demo passed'],
+    },
+  },
+  {
     id: 'godot-js-runtime-demo',
     standalone: true,
     requiredDependencies: [],

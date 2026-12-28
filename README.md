@@ -28,7 +28,11 @@ const increment = () => {
 </script>
 ```
 
-![Vue Godot demo](./intro-medias/demo.gif)
+![The same app on Windows, macOS, Android and iOS: planets in 3D, tabs, a slider, a button, and a dark and a light look](./intro-medias/demo.gif)
+
+One [`App.vue`](./apps/planets-demo/vue/src/App.vue) runs on Windows, macOS, Android and
+iOS. The interface is made of HTML-like components, and the planets are Godot 3D nodes in a
+Vue template.
 
 Vue Godot renders Vue Single File Components into Godot's native scene tree.
 Use Godot nodes directly or use HTML-like components backed by Godot controls.
@@ -287,6 +291,8 @@ builds, exports, and platform constraints.
 - [`apps/game-ui-demo`](./apps/game-ui-demo) — HUD, input, media, settings, and
   inventory
 - [`apps/html-demo`](./apps/html-demo) — HTML-like components and browser APIs
+- [`apps/planets-demo`](./apps/planets-demo) — the app in the picture above: one
+  component for phones and desktop windows, with a 3D scene behind it
 - [`apps/screen-3d-demo`](./apps/screen-3d-demo) — a room with two screens to click
   and type on: one of Godot nodes, one with a web page
 

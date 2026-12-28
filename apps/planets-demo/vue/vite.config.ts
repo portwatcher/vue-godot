@@ -71,7 +71,7 @@ export default defineConfig({
       fileName: () => 'app.js',
     },
     rollupOptions: {
-      external: ['godot', 'godot-js'],
+      external: ['godot'],
       output: {
         // Stable chunk paths avoid stale Godot editor resource dependencies
         // when Vite rebuilds while the project is open.

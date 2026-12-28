@@ -95,3 +95,14 @@ terminal of `@vue-godot/html` components and a curved television with a web page
 
 The smoke run of all demos has no add-on of `@vue-godot/css`: there the television
 stays empty.
+
+## Planets Demo
+
+`apps/planets-demo` is the app in the picture at the top of the root README. It demonstrates:
+
+- one component for Windows, macOS, Android and iOS: a phone gets one column, a window gets two,
+  with a media query in a style sheet
+- a 3D scene of Godot nodes in a Vue template, behind an interface of `@vue-godot/html`
+- `v-model` on a slider, lists, computed values, and a dark and a light look
+- a tour with real input events, which `npm run smoke:godot` checks, and which the script of the
+  picture records on each system

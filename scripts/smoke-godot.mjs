@@ -37,6 +37,12 @@ const exampleSmokeApps = [
     marker: '[vue-godot-smoke] screen-3d-demo passed',
   },
   {
+    id: 'planets-demo',
+    workspace: 'planets-demo',
+    dir: path.join(repoRoot, 'apps/planets-demo'),
+    marker: '[vue-godot-smoke] planets-demo passed',
+  },
+  {
     id: 'template-ref',
     workspace: '@vue-godot/example-template-ref',
     dir: path.join(repoRoot, 'apps/template-ref'),
