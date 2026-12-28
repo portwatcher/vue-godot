@@ -14,7 +14,7 @@ dependency.
 ## Features
 
 - Render Vue components into Godot scene nodes, including node classes of
-  other GDExtensions (`<NpcifyCharacter>`).
+  other GDExtensions (`<AcmeCharacter>`).
 - Manipulate Godot node properties using Vue's reactivity system.
 - Hold Godot nodes in plain `ref()`, `reactive()` and template refs: godot-js-runtime
   marks its wrappers raw, so they never become reactive proxies.

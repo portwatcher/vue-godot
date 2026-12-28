@@ -234,7 +234,7 @@ an older project gets it, and what is not supported yet.
 Generate TypeScript declarations for the `godot` module, then generate Vue
 `GlobalComponents` augmentation. This gives Volar autocomplete and type
 checking for Godot node tags such as `<Button>` and `<Label>`, and for the
-node classes of the project's GDExtensions such as `<NpcifyCharacter>`.
+node classes of the project's GDExtensions such as `<AcmeCharacter>`.
 Generated props include settable Godot instance properties and exclude
 methods and signals; each Godot signal is a typed Vue event (`@pressed`,
 `@conversation-created` → `onPressed`, `onConversationCreated`). The command
