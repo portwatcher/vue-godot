@@ -61,6 +61,11 @@ test('accepts target as a browser-compatibility prop without mapping it to Godot
   assert.equal('target' in vnode.props, false)
 })
 
+test('takes the focus unless it is disabled', () => {
+  assert.equal(renderA().vnode.props.focus_mode, 2)
+  assert.equal(renderA({ disabled: true }).vnode.props.focus_mode, 0)
+})
+
 test('forwards pressed signal as click event', () => {
   const { vnode, emitted } = renderA({}, ['Click'])
 

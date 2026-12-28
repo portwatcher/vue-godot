@@ -284,8 +284,8 @@ export const Input = defineComponent({
 
       // Disabled
       if (props.disabled || readonlyLineEdit) {
-        // LineEdit uses `editable`, BaseButton/Slider use `disabled`
-        if (mapping.tag === 'LineEdit') {
+        // LineEdit and Slider use `editable`, BaseButton uses `disabled`
+        if (mapping.tag === 'LineEdit' || mapping.tag === 'HSlider') {
           nodeProps['editable'] = false
         } else {
           nodeProps['disabled'] = true

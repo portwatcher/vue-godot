@@ -1,6 +1,8 @@
 import { defineComponent, h } from '@vue/runtime-core'
+import { FocusMode } from '../utils/controlInput.js'
 import {
   applyCommonControlStyleProps,
+  applyControlStateFontColorProps,
   type GodotPropBag,
 } from '../utils/controlStyle.js'
 import {
@@ -8,6 +10,7 @@ import {
   applyFocusTraversalProps,
   focusPropOptions,
 } from '../utils/focus.js'
+import { useInteractionState } from '../utils/interactionState.js'
 import { extractTextFromSlot } from '../utils/slotText.js'
 import { htmlStyleProp } from '../utils/styleProps.js'
 import {
@@ -44,10 +47,17 @@ export const A = defineComponent({
   emits: ['click'],
   setup(props, { attrs, slots, emit }) {
     const resolveStyle = useHtmlComponentStyleResolver('A', attrs)
+    const interaction = useInteractionState(() => props.disabled === true)
 
     return () => {
+      const { style, stateStyles } = resolveStyle(
+        props.style,
+        interaction.read(),
+      )
       const nodeProps: GodotPropBag = {
         text: extractTextFromSlot(slots.default),
+        // A LinkButton takes the focus only for a screen reader.
+        focus_mode: props.disabled === true ? FocusMode.NONE : FocusMode.ALL,
         onPressed: () => emit('click'),
       }
 
@@ -59,13 +69,10 @@ export const A = defineComponent({
         nodeProps['disabled'] = true
       }
 
-      applyCommonControlStyleProps(
-        nodeProps,
-        resolveStyle(props.style, {
-          disabled: props.disabled === true,
-        }).style,
-        'A',
-      )
+      interaction.applyControlSignals(nodeProps)
+      interaction.applyButtonSignals(nodeProps)
+      applyCommonControlStyleProps(nodeProps, style, 'A')
+      applyControlStateFontColorProps(nodeProps, stateStyles)
       applyMinTouchTargetProps(nodeProps, props)
       applyFocusTraversalProps(nodeProps, props)
       if (props.disabled !== true) {

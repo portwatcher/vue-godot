@@ -5,6 +5,7 @@ import {
   createBackgroundTexturePanelStyle,
 } from '../utils/backgroundStyle.js'
 import { useBackgroundTexture } from '../utils/backgroundTexture.js'
+import { readPointerPress } from '../utils/controlInput.js'
 import { applyCommonControlStyleProps } from '../utils/controlStyle.js'
 import {
   createFocusContainmentController,
@@ -68,6 +69,9 @@ export const Overlay = defineComponent({
         mouse_filter:
           props.blockInput !== false ? MouseFilter.STOP : MouseFilter.IGNORE,
         onGuiInput: (event: unknown) => {
+          if (readPointerPress(event) !== 'press') {
+            return
+          }
           emit('click', event)
           emit('backdropClick', event)
           if (props.closeOnClick) {

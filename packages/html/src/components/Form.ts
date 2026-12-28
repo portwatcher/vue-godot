@@ -15,6 +15,7 @@ import {
 import { normalizeHtmlStyle } from '../utils/styleMapping.js'
 import { htmlStyleProp } from '../utils/styleProps.js'
 import { useHtmlComponentStyleResolver } from '../utils/styleResolver.js'
+import { useInteractionState } from '../utils/interactionState.js'
 import { asDefaultSlot } from '../utils/slots.js'
 import {
   applyMinTouchTargetProps,
@@ -48,18 +49,14 @@ export const Form = defineComponent({
   emits: ['submit', 'reset'],
   setup(props, { attrs, slots, emit }) {
     const resolveStyle = useHtmlComponentStyleResolver('Form', attrs)
+    const interaction = useInteractionState(() => props.disabled === true)
     const backgroundTexture = useBackgroundTexture(
-      () =>
-        resolveStyle(props.style, {
-          disabled: props.disabled === true,
-        }).style,
+      () => resolveStyle(props.style, interaction.read()).style,
       'Form',
     )
 
     return () => {
-      const style = resolveStyle(props.style, {
-        disabled: props.disabled === true,
-      }).style
+      const style = resolveStyle(props.style, interaction.read()).style
       const contentStyle = normalizeHtmlStyle(props.contentStyle)
       const nodeProps: Record<string, unknown> = {
         focus_mode: props.disabled === true ? FocusMode.NONE : FocusMode.ALL,
@@ -83,6 +80,7 @@ export const Form = defineComponent({
         },
       }
 
+      interaction.applyControlSignals(nodeProps)
       applyCommonControlStyleProps(nodeProps, style, 'Form')
       applyMinTouchTargetProps(nodeProps, props)
       applyFocusTraversalProps(nodeProps, props)
