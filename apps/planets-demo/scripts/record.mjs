@@ -31,14 +31,22 @@ const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const godot = resolveGodotCommand()
 const movie = (file) => ['--write-movie', file, '--fixed-fps', String(FPS), '--quit-after', String(FRAMES), '--audio-driver', 'Dummy']
 
+/** The simulators of the phones draw without the graphics card. Half of their pixels are still more than the GIF has. */
+const PHONE_DRAWING = 'scaling_3d/scale=0.5'
+
+function edit(file, change) {
+  const text = fs.readFileSync(file, 'utf-8')
+  const changed = change(text)
+  if (changed === text) throw new Error(`Nothing to change in ${file}`)
+  fs.writeFileSync(file, changed)
+}
+
 /** A copy of the project, whose movies have `size`: Godot takes that from the project and not from the screen. */
 function stage(size, drawing = '') {
   const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'planets-demo-'))
   for (const name of ['app.tscn', 'dist', 'export_presets.cfg', 'fonts', 'icon.svg', 'project.godot'])
     fs.cpSync(path.join(project, name), path.join(copy, name), { recursive: true })
-  const settings = path.join(copy, 'project.godot')
-  const text = fs.readFileSync(settings, 'utf-8')
-  fs.writeFileSync(settings, text.replace(/viewport_width=\d+/, `viewport_width=${size[0]}`).replace(/viewport_height=\d+/, `viewport_height=${size[1]}`).replace('[rendering]\n', `[rendering]\n${drawing}\n`))
+  edit(path.join(copy, 'project.godot'), (text) => text.replace(/viewport_width=\d+/, `viewport_width=${size[0]}`).replace(/viewport_height=\d+/, `viewport_height=${size[1]}`).replace('[rendering]\n', `[rendering]\n${drawing}\n`))
   installBuiltRuntime(copy)
   return copy
 }
@@ -93,10 +101,11 @@ async function recordDesktop(system, folder) {
 }
 
 async function waitForFrames(count) {
-  const end = Date.now() + 1_500_000
+  const start = Date.now()
   let last = 0
   while ((last = await count()) < FRAMES) {
-    if (Date.now() > end) throw new Error(`Only ${last} of ${FRAMES} pictures`)
+    const minutes = (Date.now() - start) / 60_000
+    if (minutes > 25 || (!last && minutes > 3)) throw new Error(`Only ${last} of ${FRAMES} pictures`)
     await delay(2000)
   }
   // The last picture may still be on its way to the disk.
@@ -105,12 +114,16 @@ async function waitForFrames(count) {
 
 async function recordAndroid(folder) {
   const size = /(\d+)x(\d+)/.exec(adb('shell', 'wm', 'size')).slice(1).map(Number)
-  const apk = await exportApp(stage(size), 'Android', 'Orbit.apk')
+  const copy = stage(size, PHONE_DRAWING)
+  // Godot takes no arguments from the outside for an app that the launcher can start.
+  const words = [...movie('user://f.png'), '--', 'tour'].join(' ')
+  edit(path.join(copy, 'export_presets.cfg'), (text) => text.replace('command_line/extra_args=""', `command_line/extra_args="${words}"`))
+  const apk = await exportApp(copy, 'Android', 'Orbit.apk')
   adb('wait-for-device')
   adb('install', '-r', apk)
   try {
     const activity = adb('shell', 'cmd', 'package', 'resolve-activity', '--brief', APP).trim().split('\n').at(-1)
-    adb('shell', 'am', 'start', '-n', activity, '--esa', 'command_line_params', [...movie('user://f.png'), '--', 'tour'].join(','))
+    adb('shell', 'am', 'start', '-n', activity)
     const inApp = (command) => adb('shell', `run-as ${APP} sh -c '${command}'`)
     await waitForFrames(() => Number(inApp('ls files | grep -c png || true')))
     const files = inApp('ls files').split('\n').map((name) => name.trim()).filter((name) => name.endsWith('.png'))
@@ -118,6 +131,7 @@ async function recordAndroid(folder) {
   } finally {
     fs.writeFileSync(path.join(folder, 'log.txt'), adb('logcat', '-d', '-s', 'godot', 'AndroidRuntime'))
     adb('uninstall', APP)
+    fs.rmSync(copy, { recursive: true, force: true })
   }
 }
 
@@ -125,10 +139,8 @@ async function recordIos(folder) {
   const { IOS_SIMULATOR: simulator, IOS_TEMPLATE: template, IOS_SIZE: size = '1206x2622' } = process.env
   if (!simulator || !template) throw new Error('Set IOS_SIMULATOR and IOS_TEMPLATE')
   const simctl = (command, ...args) => run('xcrun', ['simctl', command, simulator, ...args])
-  // The simulator draws without the graphics card. Half of its pixels are still more than the GIF has.
-  const copy = stage(size.split('x').map(Number), 'scaling_3d/scale=0.5')
-  const presets = path.join(copy, 'export_presets.cfg')
-  fs.writeFileSync(presets, fs.readFileSync(presets, 'utf-8').replace('architectures/arm64=true\napplication', `custom_template/debug="${template}"\narchitectures/arm64=true\napplication`))
+  const copy = stage(size.split('x').map(Number), PHONE_DRAWING)
+  edit(path.join(copy, 'export_presets.cfg'), (text) => text.replace('architectures/arm64=true\napplication', `custom_template/debug="${template}"\narchitectures/arm64=true\napplication`))
   const target = await exportApp(copy, 'iOS', 'ios/Orbit')
   const xcode = `${target}.xcodeproj`
   const settings = path.join(xcode, 'project.pbxproj')
