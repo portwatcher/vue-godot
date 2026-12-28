@@ -999,7 +999,7 @@ It supports `disabled`, `longPressDelay`, `minTouchTarget`, `style`, and default
 
 ### SafeAreaView layout scope
 
-`<SafeAreaView>` reads `DisplayServer.get_display_safe_area()` and pads content away from display cutouts or unsafe edges. It uses `DisplayServer.window_get_size()` to calculate right and bottom insets, falling back to `screen_get_size()` when needed. Because Godot reports those values in physical window pixels, the component scales them into the configured project viewport before applying layout padding:
+`<SafeAreaView>` pads content away from display cutouts and other unsafe edges. Godot reports them in pixels of the window (`DisplayServer.get_display_safe_area()`), and the padding is in the units of `Control` nodes. The component converts them with the transform that the root window really has, so the padding is right for each stretch mode and aspect, with `Window.content_scale_factor`, and with stretch disabled:
 
 ```vue
 <SafeAreaView
@@ -1012,9 +1012,9 @@ It supports `disabled`, `longPressDelay`, `minTouchTarget`, `style`, and default
 </SafeAreaView>
 ```
 
-It supports `edges`, `fallbackInsets`, `style`, and `contentStyle`. `style.padding*` values are added to the platform safe-area insets; `fallbackInsets` are used when safe-area metrics are unavailable or invalid.
+It supports `edges`, `fallbackInsets`, `style`, and `contentStyle`. `style.padding*` values are added to the platform safe-area insets; `fallbackInsets`, in the units of `Control` nodes, are used when Godot has no safe area, as in a headless run. In a desktop window the insets are 0, except where the window is behind a notch or a panel of the desktop.
 
-With a platform package that reports insets, such as `@vue-godot/android`, the component follows them while it is mounted instead. The bottom inset then shrinks while the keyboard covers the navigation bar.
+Without a platform package the insets are read when the component renders; set `content_scale_factor` before you mount the app. With a platform package that reports insets, such as `@vue-godot/android`, the component follows them while it is mounted. Both ways use [`@vue-godot/device/insets`](../device/README.md#browser-sessions-insets-and-back). The bottom inset then shrinks while the keyboard covers the navigation bar.
 
 ### Screens in the 3D world
 
@@ -1147,7 +1147,7 @@ This package is in early development. Currently scaffolded:
 - [x] `<Screen>` — full-parent screen surface (`Control` / `PanelContainer`, content wrapper)
 - [x] `<ScreenStack>` — route-name screen stack container (named slots, `v-model`, back stack helpers)
 - [x] `<Pressable>` — focusable interactive wrapper (`PanelContainer`, hover/focus/press/long-press state)
-- [x] `<SafeAreaView>` — safe-area layout helper (`DisplayServer.get_display_safe_area()`, margin padding, fallback insets)
+- [x] `<SafeAreaView>` — safe-area layout helper (`@vue-godot/device/insets`, margin padding, fallback insets)
 - [x] `<KeyboardAvoidingView>` — virtual keyboard layout helper (`DisplayServer.virtual_keyboard_get_height()`, padding/position/height behavior, fallback height)
 - [x] `<CameraView>` — camera preview and snapshot helpers (`CameraServer` feed selection plus `CameraTexture`)
 - [x] `<Span>` — text display with `fontSize`, `fontFamily`, `fontWeight`, `color`, `textAlign`, `textTransform`, `overflowWrap`
