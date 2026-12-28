@@ -1,0 +1,21 @@
+{
+  "cssVars": {
+    "theme": { "radius-box": "8px", "radius-field": "4px" },
+    "light": {
+      "base-100": "#ffffff",
+      "base-200": "#f8f8f8",
+      "base-300": "#eeeeee",
+      "base-content": "#18181b",
+      "primary": "#422ad5",
+      "primary-content": "#e0e7ff"
+    },
+    "dark": {
+      "base-100": "#1d232a",
+      "base-200": "#191e24",
+      "base-300": "#15191e",
+      "base-content": "#ecf9ff",
+      "primary": "#605dff",
+      "primary-content": "#edf1fe"
+    }
+  }
+}
