@@ -6,9 +6,6 @@ name: README Demo
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - claude/readme-intro
 
 permissions:
   contents: read
