@@ -18,7 +18,7 @@ const chrome = process.env.CHROME_BIN ?? 'google-chrome'
 const SPEED = 20
 /** Hundredths of a second for one picture of the GIF. */
 const DELAY = 8
-const SCALE = 0.78
+const SCALE = 1
 const at = (value) => Math.round(value * SCALE)
 
 const PAGE = { width: 1540, height: 972, color: '#cdd7f0' }
@@ -26,7 +26,7 @@ const WINDOW = { width: 640, height: 390 }
 /** The title bar is `bar` units high, and ends at y = 80 in the photograph. */
 const windows = [
   { system: 'windows', label: 'Windows', x: 36, y: 58, bar: 30, radius: 1 },
-  { system: 'macos', label: 'macOS', x: 36, y: 522, bar: 32, radius: 11 },
+  { system: 'macos', label: 'macOS', x: 36, y: 522, bar: 32, radius: 16 },
 ]
 /** The place of the app without its title bar in the photograph: record.mjs opens the window there. */
 const PHOTO = { x: 80, y: 80 }
@@ -90,10 +90,10 @@ try {
   const inputs = holes.flatMap(({ system }) => ['-framerate', String(SPEED), '-i', path.join(frames, system, 'f%08d.png')])
   const size = `${at(PAGE.width)}x${at(PAGE.height)}`
   const filter = [
-    ...holes.map(({ width, height }, index) => `[${index}:v]fps=${100 / DELAY},scale=${at(width)}:${at(height)}:flags=lanczos[p${index}]`),
-    `color=${PAGE.color}:s=${size}:r=${100 / DELAY}[b0]`,
-    ...holes.map(({ x, y }, index) => `[b${index}][p${index}]overlay=${at(x)}:${at(y)}:shortest=1[b${index + 1}]`),
-    `[b${holes.length}][${holes.length}:v]overlay=0:0,split[one][two]`,
+    ...holes.map(({ width, height }, index) => `[${index}:v]fps=${100 / DELAY},scale=${at(width)}:${at(height)}:flags=area,format=gbrp[p${index}]`),
+    `color=${PAGE.color}:s=${size}:r=${100 / DELAY},format=gbrp[b0]`,
+    ...holes.map(({ x, y }, index) => `[b${index}][p${index}]overlay=${at(x)}:${at(y)}:format=gbrp:shortest=1[b${index + 1}]`),
+    `[b${holes.length}][${holes.length}:v]overlay=0:0:format=gbrp,split[one][two]`,
     `[one]palettegen=max_colors=255:stats_mode=full[colors]`,
     `[two][colors]paletteuse=dither=none:diff_mode=rectangle`,
   ].join(';')

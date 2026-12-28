@@ -134,7 +134,7 @@ async function recordIos(folder) {
   simctl('install', path.join(products, 'Build/Products/Debug-iphonesimulator/Orbit.app'))
   try {
     const log = path.join(folder, 'log.txt')
-    simctl('launch', '--terminate-running-process', `--stdout=${log}`, `--stderr=${log}`, APP, ...movie('user://f.png'), '--', 'tour')
+    run('xcrun', ['simctl', 'launch', '--terminate-running-process', `--stdout=${log}`, `--stderr=${log}`, simulator, APP, ...movie('user://f.png'), '--', 'tour'])
     const data = path.join(run('xcrun', ['simctl', 'get_app_container', simulator, APP, 'data']).trim(), 'Documents')
     const pictures = () => fs.readdirSync(data).filter((name) => name.endsWith('.png'))
     await waitForFrames(() => pictures().length)
