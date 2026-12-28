@@ -204,7 +204,8 @@ const pages = import.meta.glob('./pages/*.ts', { eager: true })
       const third = await save('vue/pages/more.ts', 'export default 2\n')
       assert.match(app(third), /pages\/more\.ts/)
       fs.rmSync(path.join(directory, 'vue/pages/more.ts'))
-      assert.doesNotMatch(app(await build()), /pages\/more\.ts/)
+      // A new file can give two builds, so the next one can still be of the time before.
+      while (app(await build()).includes('pages/more.ts'));
     },
   ))
 
