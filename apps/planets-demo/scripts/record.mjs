@@ -45,7 +45,9 @@ function stage(size) {
 async function exportApp(copy, preset, file, mode = 'debug') {
   const target = path.join(copy, 'build', file)
   fs.mkdirSync(path.dirname(target), { recursive: true })
-  const godotRun = (...args) => runAsync(godot, godotCommandArguments(['--headless', '--path', copy, ...args]), { timeout: 300_000 })
+  // Godot stops the adb server when it ends, and the emulator is on the one of the usual port.
+  const env = { ...process.env, ANDROID_ADB_SERVER_PORT: '5039' }
+  const godotRun = (...args) => runAsync(godot, godotCommandArguments(['--headless', '--path', copy, ...args]), { env, timeout: 300_000 })
   await godotRun('--import')
   const { stdout, stderr } = await godotRun(`--export-${mode}`, preset, target)
   if (!fs.existsSync(target) && preset !== 'iOS') throw new Error(`Godot wrote no app\n${stdout}\n${stderr}`)
@@ -103,6 +105,7 @@ async function waitForFrames(count) {
 async function recordAndroid(folder) {
   const size = /(\d+)x(\d+)/.exec(adb('shell', 'wm', 'size')).slice(1).map(Number)
   const apk = await exportApp(stage(size), 'Android', 'Orbit.apk')
+  adb('wait-for-device')
   adb('install', '-r', apk)
   try {
     const activity = adb('shell', 'cmd', 'package', 'resolve-activity', '--brief', APP).trim().split('\n').at(-1)
