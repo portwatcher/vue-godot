@@ -74,7 +74,7 @@
 
 .tabs {
   flex-direction: row;
-  gap: 6px;
+  gap: 5px;
 }
 
 .tab {
@@ -114,5 +114,5 @@
 
 .tiny {
   font-family: Inter;
-  font-size: 12px;
+  font-size: 11px;
 }
