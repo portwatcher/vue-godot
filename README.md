@@ -69,7 +69,9 @@ npm run dev
 
 Open `project.godot` in an
 [official Godot editor](https://godotengine.org/download/) and press **F5**.
-Use `npm run build` for a one-time build. godot-js-runtime is a native add-on, not an npm
+While `npm run dev` runs, each saved `.vue` file shows in the running app, and its
+state stays when Vue can keep it: see [hot update](./docs/hot-update.md).
+Run `npm run build` before you export. godot-js-runtime is a native add-on, not an npm
 package; Vue Godot never downloads, upgrades, or removes it.
 
 The `app` profile includes HTML-like components, browser APIs, and native

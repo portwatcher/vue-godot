@@ -392,6 +392,9 @@ and emits build-time `[vue-godot/html/css]` warnings with source file and line
 information. `.module.css` imports return a simple class-name map while still
 registering the stylesheet.
 
+During `npm run dev` a saved style sheet changes the open app at once, and all state stays: see
+[hot update](../../docs/hot-update.md). A change of a `.module.css` file starts the components that import it again.
+
 The resolver merges styles from weakest to strongest: built-in preset,
 structured theme component defaults, registered stylesheet rules, active state
 rules, then inline `style`. Explicit component props such as `disabled`, `src`,

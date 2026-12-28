@@ -17,7 +17,7 @@ Godot static memory, wrapper roots, and callback roots.
 | ---------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Cold launch to first usable screen       | <= 2s desktop/editor, <= 4s mobile/export                               | app-owned budget, documented per target platform | Measure exported builds, not only editor play mode.                                                                                                      |
 | First Vue render after `_ready()`        | <= 250ms desktop, <= 500ms mobile                                       | <= 10% of cold-start budget                      | Time from before `createApp(...).mount()` to first screen-ready mark.                                                                                    |
-| Hot reload edit to rebuilt `dist/app.js` | <= 1s starter, <= 3s serious app                                        | app-owned budget                                 | Keep stable chunk names to avoid Godot editor dependency churn.                                                                                          |
+| From a save to the new picture (`npm run dev`)| <= 1s                                                                   | app-owned budget                                 | See [measured times](#from-a-save-to-the-new-picture).                                                                                                   |
 | Large list rendering                     | 60 fps target while scrolling                                           | no sustained frame over 33ms                     | Use `<VirtualList>` for large fixed-height lists.                                                                                                        |
 | Asset loading for first screen           | critical local assets <= 250ms after mount                              | remote assets async and non-blocking             | Import or preload critical `res://` resources where possible.                                                                                            |
 | Repeated mount/unmount                   | 200 cycles <= 1s with no stale rendered children or unfreed descendants | no unbounded memory growth in exported builds    | `npm run bench:performance` enforces the deterministic cleanup budget; app teams should add heap snapshots when hardware-specific memory growth matters. |
@@ -344,6 +344,7 @@ large app shells:
 npm run smoke:godot
 npm run smoke:generated-godot
 npm run smoke:editor-reload
+npm run smoke:hot-update
 ```
 
 Set `GODOT_BIN=/path/to/godot` when the executable is not discoverable. These
@@ -352,6 +353,22 @@ editor reload behavior. Runtime stress tests and the performance benchmark suite
 also cover repeated mount/unmount and keyed navigation stale-node release. They
 do not replace release-candidate heap snapshots for apps with hardware-specific
 memory budgets.
+
+## From A Save To The New Picture
+
+`npm run smoke:hot-update` measures the time from the write of a source file until the running app shows the change, in
+three small apps at the same time, without a window. Medians and the longest of about 35 saves each, on an Apple silicon Mac
+(2026-12-28, Godot 4.8, godot-js-runtime 0.4.1, Vite 6):
+
+| Change | Godot nodes | `@vue-godot/html` | Web page with Tailwind |
+| --- | --- | --- | --- |
+| `<template>`, state stays | 82 ms (120) | 115 ms (193) | 91 ms (178) |
+| `<script>` of a component | 101 ms (113) | 105 ms (182) | 89 ms (179) |
+| `main.ts`, the page opens again | 158 ms (167) | 271 ms (396) | 256 ms (358) |
+
+About 45 ms of it is the longest wait until the app looks for a change. The test fails when the median of the first two rows is above one
+second. After 100 saves the number of nodes and objects is the same as before, and Godot has 1 to 2 KB more memory in use.
+[Hot update](./hot-update.md) tells what stays after a save.
 
 ## Automated Benchmarks
 

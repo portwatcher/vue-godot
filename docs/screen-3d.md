@@ -53,14 +53,14 @@ control paints all of it.
 ```ts
 import { PageScreen3D } from '@vue-godot/dom/godot'
 import { createWindowApp } from '@vue-godot/dom/vue'
+import loadStyles from './television.css?table' // with `vueGodotCss()` of @vue-godot/css/vite
 
 const television = new PageScreen3D({
   resolution: [1280, 720],
   width: 1.6,
   prepare(host) {
     host.addFont('Inter', fontBytes)
-    host.loadTable(userAgentTable, 'user-agent')
-    host.loadTable(appTable)
+    loadStyles(host)
   },
 })
 const app = createWindowApp(television.document, Television) // like `createApp`

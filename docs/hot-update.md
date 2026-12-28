@@ -1,9 +1,99 @@
 # Hot update during development
 
-`npm run dev` runs `vue-godot dev`. Save a `.vue` file and the running app shows the new UI. State such as a `ref` stays when
-Vue can keep it. When it cannot, the page opens again without a restart of the app.
+`npm run dev` runs `vue-godot dev`. Save a `.vue` file and the running app shows the new UI, usually within a tenth of a second. State
+such as a `ref` stays when Vue can keep it. When it cannot, the page opens again without a restart of the app.
 
-This page starts with the design. The parts for users follow it.
+## Use it
+
+1. `npm run dev`, and leave it running.
+2. Start the app: **F5** in the Godot editor, or `godot --path .`.
+3. Change a file and save.
+
+New projects of `vue-godot create` and `vue-godot integrate` have this. In an older project:
+
+1. `npm install -D @vue-godot/cli@latest`. Vite has to be 6 or later.
+2. In `package.json`: `"dev": "vue-godot dev"`. Its `--config` names another Vite config than `vue/vite.config.ts`.
+3. The root script has to unmount the app in `_exit_tree()`, as [generated projects do](./performance.md#repeated-mount-and-editor-reload).
+4. A `define` of `process.env.NODE_ENV` in the Vite config needs no change: `vue-godot dev` always takes the development code of Vue.
+
+`npm run dev` writes development files into `dist/`. **Run `npm run build` before you export.** An exported app cannot run the development
+files. `npm run check:exports` reports an error while they are there, and `vue-godot doctor` a warning.
+
+## What stays after a save
+
+| You change | What happens |
+| --- | --- |
+| Only the `<template>` of a component | It draws anew. All state stays |
+| The `<script>` of a component | This component starts again, with those inside it. All others keep their state |
+| `<style>`, a CSS file, a new class of Tailwind | The new look shows. All state stays |
+| A module that components import, such as a helper or a store | It runs again, and the components that import it start again |
+| The root script (`main.ts`), or a module that only it imports, such as the router | The page opens again |
+| The Vite config | The server starts again, and the page opens again |
+| Something that does not compile, or throws while it starts | The last version goes on, with the error on top. Repair it and save |
+
+**The page opens again** means: `_exit_tree()` and `_ready()` of the root script run, and all JavaScript of the app starts from the
+beginning. The Godot process and its window stay. Every `ref`, timer and connection of the old code is gone. The page of Vue Router stays
+with `createWebHistory()` and `createWebHashHistory()`.
+
+A module can say itself how it takes a change: `import.meta.hot` works as in [Vite](https://vite.dev/guide/api-hmr), with `accept`,
+`dispose`, `data`, `prune`, `invalidate` and `on`.
+
+## Routes
+
+### Nodes and `@vue-godot/html`
+
+Nothing to set up. Style sheets that come through `vueGodotHtmlCss()` update too.
+
+### Web pages with `@vue-godot/dom` and `@vue-godot/css`
+
+`vueGodotCss()` compiles the CSS in a build and during development:
+
+```ts
+// vite.config.ts
+import tailwindcss from '@tailwindcss/vite'
+import vue from '@vitejs/plugin-vue'
+import { vueGodotCss } from '@vue-godot/css/vite'
+import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'
+
+export default defineConfig({
+  plugins: [commonJsBundleFormat(), tailwindcss(), vue(), vueGodotCss()],
+  // `build` as in every other project
+})
+```
+
+```ts
+// main.ts
+import loadStyles from 'virtual:vue-godot-css'
+import './app.css'
+
+loadStyles(host) // a `SurfaceHost`
+```
+
+The [README of `@vue-godot/css`](../packages/css/README.md#with-vite) has the rest. New styles on an open page need version 0.0.17 or later of the
+`vuegodot_css` add-on. With an older one the page opens again.
+
+## With the editor open
+
+The editor and the running app follow the same files. `dist/app.js` stays the same during `npm run dev`, so the editor has no scene to
+reload for each save, and `dist/dev/` has a `.gdignore`.
+
+## Not supported yet
+
+- **Phones and exported apps.** The app reads the files of the project folder, so it has to run on the same computer.
+- **Routers with `createMemoryHistory()`** begin at their first page when the page opens again.
+- **`public/`** of Vite: `npm run dev` does not copy it. Run `npm run build` once after a change there.
+- **Nodes that a component made itself** and put outside its own nodes: free them in `onBeforeUnmount`, as for any other unmount.
+- **CSS tables that you load with `host.loadTable()`** beside `vueGodotCss()` are gone after the first change of a style.
+- **Changes of scenes, resources and GDScript.** Godot has its own ways for them.
+
+## When something does not update
+
+| You see | Reason |
+| --- | --- |
+| The app does not follow at all | It runs a build. Start it again after `npm run dev` says `ready` |
+| The page opens again after each save | Something between the file and `main.ts` accepts no change. A `.vue` file always does |
+| `vue-godot dev needs Vite 6 or later` | Update `vite` and `@vitejs/plugin-vue` |
+| `vueGodotCss() has to come after vue()` | Change the order in `plugins`. Otherwise `<style scoped>` would count for the whole page |
 
 ## Design
 
@@ -35,8 +125,20 @@ hot update code of Vue, as for a browser. `vue-godot dev` runs the project's own
 
 ### What it does not touch
 
-- A build has none of this: the plugin exists only inside `vue-godot dev`, and `vite build` does not load it. A test checks the bundle.
+- A build has none of this: the plugin exists only inside `vue-godot dev`, and `vite build` does not load it. `npm run smoke:hot-update` and
+  `npm run smoke:cli` look for its code in builds, and the first one also checks that the app of a build has no connection.
 - The JavaScript runtime stays as it is.
 - The CSS engine gets one method, `clear_tables()`. Until now it could only add rules. Without it a removed rule would stay, and each save
   would make the table longer. From JavaScript the only way around is a new surface, which loses focus, scroll positions and typed text.
 - In the editor the client only loads the modules. The reload of the editor works as before, with its own copy of the scripts.
+
+### Tests
+
+| Command | What it checks |
+| --- | --- |
+| `npm test --workspace=packages/cli` | The rules for modules, and the server: which files change, errors, several entries, no port |
+| `npm test --workspace=packages/css` | The Vite plugin in a build |
+| `npm run smoke:hot-update` | Three apps in Godot without a window: nodes, HTML, web page. State, styles, errors, reopening and the page of the router, then 100 more saves. Nodes, objects, memory and timers must not grow. `GODOT_BIN` and the add-ons are needed |
+| `npm run smoke:editor-reload` | The editor beside it |
+
+The server was also tried with Vite 7 and 8.
