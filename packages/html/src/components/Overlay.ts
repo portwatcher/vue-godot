@@ -5,7 +5,7 @@ import {
   createBackgroundTexturePanelStyle,
 } from '../utils/backgroundStyle.js'
 import { useBackgroundTexture } from '../utils/backgroundTexture.js'
-import { readPointerPress } from '../utils/controlInput.js'
+import { MouseFilter, readPointerPress } from '../utils/controlInput.js'
 import { applyCommonControlStyleProps } from '../utils/controlStyle.js'
 import {
   createFocusContainmentController,
@@ -16,11 +16,6 @@ import { htmlStyleProp } from '../utils/styleProps.js'
 import { useHtmlComponentStyleResolver } from '../utils/styleResolver.js'
 import { asDefaultSlot } from '../utils/slots.js'
 import { Div } from './Div.js'
-
-const MouseFilter = {
-  STOP: 0,
-  IGNORE: 2,
-} as const
 
 /**
  * <Overlay> — full-parent overlay surface backed by Godot Control nodes.

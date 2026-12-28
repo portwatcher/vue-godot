@@ -9,6 +9,7 @@ import {
   applyFocusTraversalProps,
   focusPropOptions,
 } from '../utils/focus.js'
+import { useScrollAreaPress } from '../utils/scrollArea.js'
 import { extractTextFromSlot } from '../utils/slotText.js'
 import { htmlStyleProp } from '../utils/styleProps.js'
 import { useHtmlComponentStyleResolver } from '../utils/styleResolver.js'
@@ -43,6 +44,7 @@ export const Switch = defineComponent({
   setup(props, { attrs, slots, emit }) {
     const resolveStyle = useHtmlComponentStyleResolver('Switch', attrs)
     const focused = ref(false)
+    const list = useScrollAreaPress()
 
     return () => {
       const resolvedStyle = resolveStyle(props.style, {
@@ -59,6 +61,8 @@ export const Switch = defineComponent({
           emit('change', checked)
         },
       }
+
+      list.applyButtonProps(nodeProps)
 
       const text = props.label ?? extractTextFromSlot(slots.default)
       if (text) {

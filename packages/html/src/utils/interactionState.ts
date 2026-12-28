@@ -23,6 +23,11 @@ export function useInteractionState(isDisabled: () => boolean) {
       disabled: isDisabled(),
     }),
 
+    /** The press ends without a click, because the list around the control scrolls. */
+    stopPress(): void {
+      pressed.value = false
+    },
+
     /** The signals that each `Control` has. */
     applyControlSignals(nodeProps: GodotPropBag): void {
       nodeProps['onMouseEntered'] = start(hovered)
