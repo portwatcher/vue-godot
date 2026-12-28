@@ -289,6 +289,12 @@ impl Engine {
         [left, top, right - left, bottom - top]
     }
 
+    /// The colour of the page is as large as the window, so it is drawn again when the root moves. A rectangle that is large enough
+    /// for each place does not work: without a graphics card, parts of one with 8192 pixels and more are missing.
+    fn is_canvas_stale(&self, node: NodeId, old: &ItemState, next: &ItemState) -> bool {
+        node == self.root && self.canvas.1.a > 0.0 && old.clip_rect != next.clip_rect
+    }
+
     /// A box with nothing but a background colour and a mask, such as an icon or a loading sign: the mask in that colour
     /// looks the same and costs much less.
     fn is_silhouette(&self, node: NodeId) -> bool {
@@ -369,8 +375,13 @@ impl Engine {
                 self.show_row_of(node);
             }
             self.host.update_item(item, &next);
+            let stale = self.is_canvas_stale(node, &old, &next);
             if let Some(painted) = self.nodes[node as usize].layout.as_deref_mut().and_then(|l| l.painted.as_mut()) {
                 painted.state = next;
+                painted.drawn &= !stale;
+            }
+            if stale {
+                self.draw(node, self.place_of(node));
             }
         }
     }
@@ -417,7 +428,7 @@ impl Engine {
             let still = p.size.iter().zip(size).all(|(a, b)| (a - b).abs() < 0.01) && (!holds_text || (p.nudge - nudge).abs() < 0.01);
             p.version == version && p.marker == marker && p.cut == cut && still && Rc::ptr_eq(&p.style, &style)
         };
-        let redraw = !old.as_deref().is_some_and(|p| p.drawn && same(p) && p.state.masked == next.masked && p.state.clip == next.clip) || had_front != split;
+        let redraw = !old.as_deref().is_some_and(|p| p.drawn && same(p) && p.state.masked == next.masked && p.state.clip == next.clip && !self.is_canvas_stale(node, &p.state, &next)) || had_front != split;
         if moved {
             self.host.update_item(item, &next);
         }
@@ -880,9 +891,9 @@ impl Engine {
         let radius = radii(style, size);
         let plain = BoxPaint { x: at[0], y: at[1], radius, ..BoxPaint::plain(size) };
         if node == self.root && self.canvas.1.a > 0.0 {
-            /// The colour of the page fills the window, wherever a margin or a transform puts the root.
-            const FAR: f32 = 1.0e5;
-            self.host.draw_box(item, &BoxPaint { x: -FAR, y: -FAR, fill: self.canvas.1.clamped(), ..BoxPaint::plain([2.0 * FAR; 2]) });
+            // The colour of the page fills the window, wherever a margin or a transform puts the root.
+            let [x, y, w, h] = self.nodes[node as usize].layout.as_deref().and_then(|l| l.painted.as_ref()).map_or([0.0; 4], |p| p.state.clip_rect);
+            self.host.draw_box(item, &BoxPaint { x, y, fill: self.canvas.1.clamped(), ..BoxPaint::plain([w, h]) });
         }
         let background = self.own_background(node, style);
         // Below an opaque background nobody sees the difference.
