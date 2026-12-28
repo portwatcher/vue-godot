@@ -809,11 +809,126 @@ shaders for the next start, but the graphics driver of the emulator gives it
 nothing to keep. Godot then warns `Failed to load cached shader, recompiling`, and
 an app without any page needs the same 1.9 s. The rest is about 0.5 s, as long as
 the WebView needs. A phone compiles the shaders at the first start of an
-installation. How long that takes, and how long the later starts take, was not
-measured on a phone.
+installation: [on a phone](#on-a-phone) that start took 1.2 s, and the later ones 0.6 s.
 
 vue-godot needs a little more memory at first, and less than the WebView after
 some work.
+
+## Compared With Other Frameworks
+
+2026-12-28. The tables in the [README](../README.md#compared-with-other-frameworks) come from here. We maintain
+vue-godot and measured everything ourselves. Each value is the median of the processes, with the lowest and the
+highest one behind it. Lower is better everywhere.
+
+### On A Mac
+
+The page `list` of [the race with a WebView](#compared-with-a-webview), 143 rows of 7 elements, also written for
+[NSH](https://nsh.dev) 0.11.0 and [PocketJS](https://github.com/pocket-nexus/pocketjs) 0.18.0. Like vue-godot, both run
+their scripts with QuickJS and lay out with Taffy. Neither has a DOM or a cascade, so the Vue page cannot run there.
+
+```bash
+GODOT_BIN=<Godot> GODOT_JS_RUNTIME=<addons/godot_js_runtime of a release> \
+CHROME_BIN=<Chrome for Testing> node scripts/bench-rivals.mjs
+```
+
+[`test/fixtures/rival-bench`](../test/fixtures/rival-bench/README.md) says what has to be there first, where each number
+starts and ends, and how the pages differ.
+
+- MacBook with an M3 Pro, macOS 26. Three processes for each cell, in turns, each with 20 warm rounds and then 30 to 40
+  changes of each kind. The load was 2 to 16 on 12 cores, from other programs.
+- vue-godot is what was published as `v0.0.14`: the npm packages, `vuegodot_css` 0.0.14, `vuegodot_desktop` 0.0.8 and
+  godot-js-runtime 0.4.1. It uses Vue 3.5.47 with the virtual DOM. PocketJS was measured with its default, Solid, and with Vue Vapor.
+- Newer versions of vue-godot and NSH 0.11.1 are not measured.
+
+Million instructions of all threads and processes for one change, without what the app uses at rest:
+
+|                 | mount and unmount | one class        | theme            | 50 texts         | reverse          |
+| --------------- | ----------------- | ---------------- | ---------------- | ---------------- | ---------------- |
+| vue-godot       | 80.0 (78.4–80.3)  | 38.4 (38.4–38.4) | 52.1 (52.0–52.4) | 47.7 (47.4–47.8) | 52.0 (52.0–52.0) |
+| Blink           | 65.1 (65.1–65.4)  | 9.89 (9.13–27.1) | 166 (165–166)    | 30.9 (30.3–33.5) | 121 (119–122)    |
+| WebKit          | 138 (137–138)     | 10.3 (9.86–12.0) | 209 (209–210)    | 58.1 (57.8–58.2) | 250 (249–250)    |
+| NSH             | 269 (269–270)     | 2.03 (2.03–2.04) | 116 (116–116)    | 10.1 (10.1–10.2) | 142 (142–142)    |
+| PocketJS, Solid | 127 (127–127)     | 21.3 (20.9–21.4) | 85.9 (85.8–86.6) | 41.9 (41.7–42.0) | 46.7 (46.5–46.8) |
+| PocketJS, Vue   | 430 (429–430)     | 24.7 (24.7–25.0) | 248 (247–248)    | 49.3 (49.2–50.1) | 49.6 (49.4–49.9) |
+
+Both projects recommend something else for long lists, which makes only the rows near the visible part. It answers
+another question, so it has a table of its own:
+
+|                                    | mount and unmount | one class        | theme            | 50 texts         | reverse          |
+| ---------------------------------- | ----------------- | ---------------- | ---------------- | ---------------- | ---------------- |
+| NSH, `Scroll`                      | 59.5 (59.5–59.5)  | 0.43 (0.43–0.43) | 38.2 (38.0–38.4) | 6.38 (6.38–6.39) | 125 (125–125)    |
+| NSH, `List`                        | 92.2 (92.2–92.4)  | 0.59 (0.59–0.60) | 50.4 (50.3–50.4) | 8.99 (8.98–9.03) | 24.9 (24.9–25.0) |
+| PocketJS, `VirtualList` with Solid | 17.4 (17.3–17.4)  | 1.25 (1.18–1.29) | 11.4 (11.3–11.6) | 9.33 (9.24–9.55) | 11.6 (11.6–11.8) |
+
+At rest the page is open and nothing changes for 5 seconds:
+
+|                                  | million instructions in a second | memory 500 ms after the first page, MB | memory at rest, MB | app, MB |
+| -------------------------------- | -------------------------------- | -------------------------------------- | ------------------ | ------- |
+| vue-godot, low processor mode    | 13.3 (13.0–13.6)                 | 354 (350–355)                          | 175 (175–175)      | 79.1    |
+| vue-godot, without this mode     | 378 (377–451)                    | 364 (364–364)                          | 292 (292–292)      | 79.1    |
+| Blink                            | 9.77 (5.22–25.3)                 | 348 (346–349)                          | 142 (141–144)      | –       |
+| WebKit                           | 5.95 (5.51–6.19)                 | 197 (193–199)                          | 79.0 (78.7–79.0)   | –       |
+| NSH, after all steps             | 0.11 (0.09–0.12)                 | 35.3 (35.2–35.5)                       | 45.8 (43.8–47.4)   | 28.2    |
+| PocketJS, Solid, after all steps | 171 (164–173)                    | 237 (237–243)                          | 58.0 (57.9–58.1)   | 10.9    |
+| PocketJS, Vue, after all steps   | 170 (167–172)                    | 249 (248–254)                          | 74.4 (74.0–74.6)   | 11.1    |
+
+What is not equal:
+
+- **Memory depends on what ran before.** vue-godot, Blink and WebKit only started and then rested. After all
+  steps Blink has 182 MB, WebKit 113 and vue-godot without the low processor mode 296.
+- **The steps of vue-godot ran without the low processor mode**, which new projects have on. In this mode Godot draws only
+  when something changes, and the test waits for a frame after each step. The instructions of the steps in this mode are not measured.
+- **NSH needs more than its number says.** The window server of macOS puts its layers together, and nobody can count
+  that for one app. To a smaller part that is also true for WebKit.
+- **The pages are not equal to the pixel.** PocketJS has no ellipsis and no semibold face, for example.
+- Electron, Tauri, MyGo and GPUI themselves are not measured. Blink is the engine of Electron, and WebKit is the one of
+  Tauri and of web pages in MyGo on a Mac. What these frameworks add is not in the numbers.
+
+### On A Phone
+
+A phone with Android 11, an Adreno 650 and a display of 1080 × 2340 pixels with 90 Hz. vue-godot is commit b8693627 with
+`vuegodot_css` 0.0.16. The other side is the same page in an app of [Capacitor](https://capacitorjs.com) 9.2.1 without
+the components of Ionic, and in Chrome 159.
+
+**The web view decides what Capacitor can show.** The one of this phone is Chromium 75 from 2019. There the page stayed white,
+because the scripts are too new. Compiled down for Chromium 75 it runs, but spacing and colors were wrong. vue-godot
+brings its engine, so it showed the page as it is. A phone with a web view that is up to date is closer to Chrome 159, which got
+the same files as vue-godot.
+
+Milliseconds of the main thread for one change, hot, with the drawing of Godot. vue-godot ran in turns with each of
+the two, so it has two columns, with three processes for each cell:
+
+|                  | vue-godot        | Chrome 159       | vue-godot        | Capacitor, Chromium 75 |
+| ---------------- | ---------------- | ---------------- | ---------------- | ---------------------- |
+| list: mount      | 34.7 (34.4–36.9) | 24.7 (24.5–24.8) | 30.1 (29.5–30.2) | 56.2 (56.0–57.8)       |
+| list: one class  | 9.22 (9.18–9.27) | 2.38 (2.34–2.43) | 10.5 (10.4–10.6) | 3.10 (3.00–3.20)       |
+| list: 50 texts   | 10.2 (10.0–10.3) | 10.1 (10.1–10.1) | 8.78 (8.75–8.86) | 22.2 (22.1–22.6)       |
+| list: theme      | 10.5 (10.2–11.8) | 32.5 (32.0–32.6) | 9.38 (9.33–9.69) | 50.5 (50.3–51.3)       |
+| list: reverse    | 14.2 (13.9–14.6) | 26.1 (26.1–26.2) | 11.9 (11.6–11.9) | 60.8 (60.6–61.1)       |
+| list: unmount    | 5.07 (4.47–5.79) | 2.58 (2.55–2.64) | 3.58 (2.49–3.68) | 6.10 (6.10–6.20)       |
+| mixed: mount     | 38.2 (37.6–39.0) | 20.8 (20.1–20.9) | 31.7 (31.2–32.5) | 50.6 (49.8–50.8)       |
+| mixed: one class | 9.43 (8.84–10.6) | 2.34 (2.26–2.36) | 8.55 (8.24–9.10) | 2.80 (2.60–2.80)       |
+| mixed: 50 texts  | 6.67 (6.66–6.75) | 6.47 (6.23–6.49) | 5.98 (5.97–6.04) | 12.8 (12.7–13.1)       |
+| mixed: theme     | 12.6 (12.4–13.1) | 18.9 (18.5–19.2) | 11.4 (10.9–11.9) | 44.4 (44.3–44.5)       |
+| mixed: reverse   | 12.9 (12.7–12.9) | 20.0 (20.0–20.1) | 11.2 (11.1–12.0) | 49.9 (49.8–50.4)       |
+| mixed: unmount   | 10.8 (10.2–11.3) | 2.10 (2.05–2.11) | 5.57 (3.87–6.01) | 6.00 (6.00–6.00)       |
+
+The rest is about the app, so Chrome has no part in it:
+
+|                                                              | vue-godot        | Capacitor, Chromium 75 |
+| ------------------------------------------------------------ | ---------------- | ---------------------- |
+| first start after the installation, to the first content, ms | 1227 (1217–1252) | 379 (374–393)          |
+| later starts, to the first content, ms                       | 594 (547–1251)   | 374 (356–395)          |
+| memory at rest, MB                                           | 217 (216–229)    | 170 (169–176)          |
+| processor at rest, % of one core                             | 3.57 (3.37–3.96) | 1.98 (1.78–2.58)       |
+| dropped frames, scrolling with a finger                      | 0 of 3390        | 3 of 3287              |
+| APK, MB                                                      | 40.2             | 1.3                    |
+
+- vue-godot is at rest in the low processor mode and had only started. Capacitor had done the steps before. Without this
+  mode vue-godot needs 269 MB and 21 % of one core.
+- The script behind it is `scripts/bench-webview-android.mjs`. Three changes are not in the repository: the app of Capacitor
+  in place of the small one, the page in Chrome, and the low processor mode.
+- One phone is one phone. iPhones and the components of Ionic are not measured.
 
 ## Bundle And Build Hygiene
 
