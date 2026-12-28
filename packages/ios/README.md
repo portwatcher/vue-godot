@@ -10,22 +10,24 @@ The package is the iOS side only. Apps use the interfaces of
 screens work with [`@vue-godot/android`](../android/README.md). Both packages are thin:
 the services themselves are in `@vue-godot/device/mobile`.
 
-> There is no release of the add-on and no npm package yet. Build both from this
-> repository.
+> The package and the add-on were tried in the iOS 26.5 simulator only, not on an
+> iPhone. The simulator has no camera and no haptics.
 
 ## Installation
 
 You need a Mac with Xcode. iOS 15 is the oldest version.
 
-1. Build the add-on, then copy `packages/ios/addon/vuegodot_ios/` to
-   `addons/vuegodot_ios/` of your project:
+```bash
+npm install @vue-godot/ios
+```
 
-   ```bash
-   npm run build:native --workspace=packages/ios
-   ```
-
-   It writes one XCFramework for debug and one for release, each for the device and for
-   the simulator of your Mac. `-- --simulator arm64,x86_64` builds both simulators.
+1. Copy the native add-on to `addons/vuegodot_ios/`: unpack `vuegodot-ios-v0.0.1.zip` of the
+   GitHub release [`vuegodot_ios-v0.0.1`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_ios-v0.0.1)
+   into `addons/` and check it against `SHA256SUMS`. In this repository
+   `npm run build:native --workspace=packages/ios` builds it into
+   `packages/ios/addon/vuegodot_ios/`: one XCFramework for debug and one for release, each
+   for the device and for the simulator of your Mac. `-- --simulator arm64,x86_64` builds
+   both simulators.
 2. Turn the add-on on in **Project Settings > Plugins**.
 3. Set the links and the texts of the [settings](#project-settings).
 4. Call `installIos()` once, before the app is mounted:

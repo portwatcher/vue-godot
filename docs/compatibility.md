@@ -202,8 +202,8 @@ networking.
 `@vue-godot/browser` and `@vue-godot/html`: an app chooses them instead of the
 HTML components. Both need the native add-on `vuegodot_css`, which exists for
 macOS, Windows (x86_64), Android (arm64 and x86_64) and iOS. Releases up to
-`vuegodot_css-v0.0.7` have no Windows library, and no release has one for iOS yet:
-[build it on a Mac](../packages/css/README.md#ios).
+`vuegodot_css-v0.0.7` have no Windows library, and those up to `vuegodot_css-v0.0.17`
+have none for iOS.
 
 | API | Owner | Status | Godot backend | Platforms | Permissions/export | Tests | Caveats |
 | --- | --- | --- | --- | --- | --- | --- | --- |

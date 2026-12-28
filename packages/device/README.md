@@ -98,6 +98,7 @@ Helpers that came with the phone layers, in the subpaths above:
 | `openAppSettings()` in `/permissions` | The system's settings of the app. |
 | `startSensor(kind, { hz })` in `/sensors` | `gyroscope` or `rotation-vector`; `read()` gives the newest value. A running `rotation-vector` also feeds `readDeviceOrientation()`. |
 | `getPreferredLocales()`, `getColorScheme()`, `onColorSchemeChange()`, `setKeepScreenOn()` in `/system` | Work without an adapter; the adapter adds the full list of languages. |
+| `getSystemTimeZone()` in `/system` | The IANA name of the time zone of the phone, such as `Asia/Tokyo`. `null` without `@vue-godot/android` (add-on 0.0.5 or newer) or `@vue-godot/ios`. |
 | `onAppStateChange(handler)` in `/system` | `active`, `inactive`, `background` with the time. Without an adapter it follows the window focus. |
 | `showNativeNotification(title, { id, channel, body, openUrl })`, `cancelNativeNotification(id)`, `setNotificationChannel(channel)` in `/system` | The same `id` replaces a notification; a tap opens `openUrl`. |
 
