@@ -11,8 +11,10 @@ if not core:
     raise SystemExit("core=<path of the Rust core, a static library> is required")
 
 # Objects of several platforms live side by side.
-env["SHOBJSUFFIX"] = ".%s.%s.%s.os" % (env["platform"], env["target"], env["arch"])
+simulator = ".simulator" if env["platform"] == "ios" and env["ios_simulator"] else ""
+env["SHOBJSUFFIX"] = ".%s.%s.%s%s.os" % (env["platform"], env["target"], env["arch"], simulator)
 name = [env["platform"], env["target"]]
+folder = "../addon/vuegodot_css/bin"
 if env["platform"] == "android":
     name.append(env["arch"])
     # Devices with 16 KB pages refuse a library with 4 KB segments.
@@ -27,9 +29,15 @@ elif env["platform"] == "windows":
     env["no_import_lib"] = True
 elif env["platform"] == "macos":
     env.Append(LINKFLAGS=["-framework", "CoreText", "-framework", "CoreFoundation"])
+elif env["platform"] == "ios":
+    # One slice of the XCFramework that build-native.mjs makes.
+    folder = "build/ios/" + ARGUMENTS["ios_folder"]
+    # Without this it also shows the functions of the Rust core.
+    env.Append(LINKFLAGS=["-Wl,-exported_symbol,_vuegodot_css_library_init", "-Wl,-dead_strip"])
+    env.Append(LINKFLAGS=["-framework", "CoreText", "-framework", "CoreFoundation", "-framework", "CoreGraphics"])
 
-sources = Glob("src/*.cpp")
-target = env.File("../addon/vuegodot_css/bin/libvuegodot_css.%s%s" % (".".join(name), env["SHLIBSUFFIX"]))
+sources = Glob("src/*.cpp", exclude=[] if env["platform"] == "ios" else ["src/apple_outlines.cpp"])
+target = env.File("%s/libvuegodot_css.%s%s" % (folder, ".".join(name), env["SHLIBSUFFIX"]))
 library = env.SharedLibrary(target, source=sources, LIBS=env.get("LIBS", []) + [env.File(core)])
 Depends(library, core)
 Default(library)

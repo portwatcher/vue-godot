@@ -251,6 +251,8 @@ export interface NativeWindowInsets {
   safeArea: InsetEdges
   /** The keyboard height at the end of the running animation. */
   keyboardTarget: number
+  /** The keyboard height in this frame. Without it, Godot's own height counts. */
+  keyboardNow?: number
   keyboardVisible: boolean
 }
 
@@ -476,6 +478,8 @@ export interface AppStateEvent {
 
 export interface SystemAdapter extends PluginBackedDeviceAdapter<'system'> {
   readLocales: () => string[]
+  /** The IANA name of the time zone; null where the add-on cannot tell. */
+  readTimeZone?: () => string | null
   subscribeAppState: (
     handler: (event: AppStateEvent) => void,
   ) => DeviceSubscription

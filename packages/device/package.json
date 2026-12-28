@@ -111,6 +111,11 @@
       "types": "./dist/network.d.ts",
       "import": "./dist/network.js",
       "default": "./dist/network.js"
+    },
+    "./mobile": {
+      "types": "./dist/mobile/index.d.ts",
+      "import": "./dist/mobile/index.js",
+      "default": "./dist/mobile/index.js"
     }
   },
   "files": [

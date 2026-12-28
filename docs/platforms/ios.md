@@ -40,6 +40,48 @@ and an arm64-only simulator library for AccessKit. If Xcode reports undefined
 The check applies this workaround only when the bundled library matches
 the affected template. No extra library is needed for physical devices.
 
+### An arm64 Simulator
+
+Xcode 26 has simulators of iOS 26 for arm64 only, and the official template has the
+simulator engine for x86_64 only. Build the simulator engine of the same Godot tag for
+arm64 and put it into a copy of the official template:
+
+```bash
+scons platform=ios target=template_debug arch=arm64 ios_simulator=yes vulkan=no metal=no
+```
+
+Name the copy in `custom_template/debug` of the export preset. OpenGL works in it; the
+processor draws, so a 3D scene is slow.
+
+An app without a signature starts there, but has no Keychain. Sign it ad hoc:
+
+```bash
+xcodebuild -sdk iphonesimulator CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-
+```
+
+## iOS Layer
+
+[`@vue-godot/ios`](../../packages/ios/README.md) and its native add-on `vuegodot_ios` give
+an app the services of the [Android layer](./android.md#android-layer) with the same APIs.
+There is no release yet; the add-on builds on a Mac with Xcode.
+
+| Service | Status | Checked in an exported app in the iOS 26.5 simulator |
+| --- | --- | --- |
+| Sign-in and payment pages | `supported` | Sign-in with the custom scheme, the question of iOS, closed by the user |
+| Links that open the app | `partial` | Custom schemes only, no Universal Links |
+| Secure storage (Keychain) | `supported` | Restart, with an ad hoc signature |
+| Safe area and keyboard | `supported` | Status bar, home indicator, moving keyboard |
+| Back swipe | `supported` | Page, dialog |
+| Languages, dark mode, app state, network state | `supported` | Languages, dark mode, network state |
+| Files, photos and share sheet | `supported` | Built. **Needs a check** of each picker |
+| Microphone, camera, audio session | `supported` | Built. **Needs a phone:** the simulator has no camera, and its microphone is the one of the Mac |
+| Motion sensors, haptics, notifications | `supported` | Built. **Needs a phone** |
+
+No service was checked on a real iPhone yet.
+
+[`@vue-godot/css`](../../packages/css/README.md#ios) and `@vue-godot/dom` run on iOS with
+a library that you build.
+
 ## Common Plist Keys And Entitlements
 
 | App capability                                        | Apple setup                                                                                                            |

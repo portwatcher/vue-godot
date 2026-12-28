@@ -1,5 +1,5 @@
 // System bars, display cutout and keyboard, in the units of Control nodes.
-import { DisplayServer } from 'godot'
+import { DisplayServer, OS } from 'godot'
 import { isInsetsAdapter } from './adapterGuards.js'
 import type {
   InsetEdges,
@@ -58,9 +58,12 @@ function keyboardHeight(): number {
   }
 }
 
+/** On iOS Godot looks at the name of the device for the DPI, and prints it each time. */
 function screenDensity(): number {
   try {
-    return Number(DisplayServer.screen_get_dpi()) || 0
+    const density =
+      OS.get_name() === 'iOS' ? DisplayServer.screen_get_scale() : DisplayServer.screen_get_dpi()
+    return Number(density) || 0
   } catch {
     return 0
   }
@@ -125,7 +128,7 @@ function controlUnits(): (edges: InsetEdges) => InsetEdges {
 export function readInsets(): WindowInsets {
   const adapter = getRegisteredInsetsAdapter()
   const native = adapter ? adapter.readInsets() : readGodotInsets()
-  const current = adapter ? keyboardHeight() : native.keyboardTarget
+  const current = adapter ? (native.keyboardNow ?? keyboardHeight()) : native.keyboardTarget
   const now = Date.now()
   if (native.keyboardTarget !== lastTarget) {
     lastTarget = native.keyboardTarget
@@ -166,7 +169,7 @@ function watch(): () => void {
       last = text
       for (const handler of [...handlers]) handler(insets)
     }
-    // Godot follows the keyboard; read it in every frame until it has arrived.
+    // Read the keyboard in every frame until it has arrived.
     if (insets.keyboard.animating && handlers.size > 0) {
       stopFrame = scheduler().nextFrame(update)
     }

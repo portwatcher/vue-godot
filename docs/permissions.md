@@ -140,7 +140,10 @@ grants on macOS, and `@vue-godot/device/permissions` exposes
 `listGrantedPermissions()` plus `revokeGrantedPermissions()` for that Godot
 surface. General camera, microphone, location, notification, and visionOS
 prompts still need platform-native code or plugin-backed adapters that document
-the exact plist keys or entitlements they need. Typical examples include:
+the exact plist keys or entitlements they need. On iOS
+[`@vue-godot/ios`](../packages/ios/README.md) asks for the camera, the microphone and
+notifications; each question comes from the app, not from the start. Typical examples
+include:
 
 | API           | Common Apple setup                                                     |
 | ------------- | ---------------------------------------------------------------------- |

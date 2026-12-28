@@ -506,6 +506,11 @@ export function getPreferredLocales(): string[] {
   return locale ? [locale] : []
 }
 
+/** The IANA name of the time zone of the phone, such as `Asia/Tokyo`; null without a platform package. */
+export function getSystemTimeZone(): string | null {
+  return registeredAdapter('system', isSystemAdapter)?.readTimeZone?.() ?? null
+}
+
 export type ColorScheme = 'light' | 'dark'
 
 export function getColorScheme(): ColorScheme {
