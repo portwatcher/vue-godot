@@ -267,6 +267,12 @@ export function load(url, context, nextLoad) {
           }
         }
 
+        export class OS {
+          static get_name() {
+            return 'Linux'
+          }
+        }
+
         export class DisplayServer {
           static get_display_safe_area() {
             return mockDisplayServerState().safeArea

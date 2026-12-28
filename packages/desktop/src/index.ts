@@ -10,6 +10,7 @@ export type { DesktopFeature } from './features.js'
 export { attachDesktopWindow, getMainDesktopWindow, openDesktopWindow, resetMainDesktopWindow } from './window/controller.js'
 export type { DesktopWindow, DesktopWindowFlags, DesktopWindowOptions, DesktopWindowResizeOptions } from './window/controller.js'
 export {
+  NO_WINDOW_INSETS,
   anchorFraction,
   anchoredFrame,
   clampFrame,
@@ -21,11 +22,13 @@ export {
   restoreFrame,
   screenAt,
   screenKey,
+  windowInsets,
 } from './window/geometry.js'
 export type {
   CoordinateModel,
   DesktopCorner,
   DesktopWindowFrame,
+  DesktopWindowInsets,
   DesktopWindowPosition,
   SavedWindowFrame,
   ScreenInfo,

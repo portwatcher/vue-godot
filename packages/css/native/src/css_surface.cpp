@@ -1779,7 +1779,11 @@ void CssSurface::_notification(int what) {
 			// Godot turns it on for each class that has `_input`.
 			set_process_input(false);
 			break;
+		case NOTIFICATION_WM_WINDOW_FOCUS_IN:
+			keyboard_elsewhere = false;
+			break;
 		case NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			keyboard_elsewhere = true;
 			dropped = held;
 			set_process_input(dropped != 0);
 			break;
@@ -1818,6 +1822,10 @@ void CssSurface::_notification(int what) {
 			if (has_focus()) {
 				const DisplayServer *display = DisplayServer::get_singleton();
 				const CharString text = display->ime_get_text().utf8();
+				// Each window has a control with the focus, and Godot tells all of them. The text is for the window with the keyboard.
+				if (keyboard_elsewhere && text.length() > 0) {
+					break;
+				}
 				touch_clock();
 				vgcss_compose(engine, utf8_of(text), size_t(text.length()), uint32_t(MAX(0, display->ime_get_selection().x)));
 				pump();
@@ -1927,6 +1935,17 @@ void CssSurface::text_input(const VgcssTextInput &input) {
 	typing = next;
 }
 
+Transform2D CssSurface::get_window_transform() const {
+	if (!is_inside_tree()) {
+		return Transform2D();
+	}
+	const Viewport *viewport = get_viewport();
+	// Godot warns about a picture that no container shows, such as the one of a screen in the 3D world.
+	const Node *parent = viewport->get_parent();
+	const bool alone = viewport->is_class("SubViewport") && !(parent && parent->is_class("SubViewportContainer"));
+	return (alone ? viewport->get_final_transform() : viewport->get_screen_transform()) * get_global_transform_with_canvas();
+}
+
 void CssSurface::follow_typing() {
 	if (!typing) {
 		return;
@@ -1951,12 +1970,14 @@ void CssSurface::follow_typing() {
 	if (input.restart) {
 		grab_focus();
 	}
-	const Rect2 caret = get_screen_transform().xform(input.caret);
+	const Rect2 caret = get_window_transform().xform(input.caret);
 	if (display->has_feature(DisplayServer::FEATURE_IME)) {
 		if (input.restart) {
 			display->window_set_ime_active(true, window);
 		}
 		display->window_set_ime_position(Vector2i(caret.position + Vector2(0, caret.size.y)), window);
+		// The list of an input method stays off this rectangle.
+		display->window_set_ime_rect(Rect2i(caret), window);
 	}
 	if (keyboard && input.restart) {
 		int32_t ends[2] = { int32_t(input.selection[0]), int32_t(input.selection[1]) };
@@ -2138,6 +2159,11 @@ bool CssSurface::load_table(const PackedByteArray &table, bool user_agent) {
 	return true;
 }
 
+void CssSurface::clear_tables() {
+	vgcss_clear_tables(engine);
+	queue_render();
+}
+
 void CssSurface::set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover) {
 	vgcss_set_env(engine, viewport.x, viewport.y, dark, reduced_motion, hover);
 	queue_render();
@@ -2229,6 +2255,32 @@ PackedFloat32Array CssSurface::get_line_rects(int64_t id) const {
 	return numbers_of([&](float(*out)[4], size_t capacity) { return vgcss_line_rects(engine, uint32_t(id), out, capacity); });
 }
 
+Array CssSurface::get_used_fonts() const {
+	Array out;
+	for (const TextUse &use : paragraphs) {
+		if (!use.text) {
+			continue;
+		}
+		const RID shaped = use.text->value.shaped;
+		for (int64_t i = 0; i < ts->shaped_get_run_count(shaped); i++) {
+			const RID font = ts->shaped_get_run_font_rid(shaped, i);
+			const String text = ts->shaped_get_run_text(shaped, i);
+			if (!font.is_valid() && text.replace(String::chr(0xFFFC), "").is_empty()) {
+				// A box in the text.
+				continue;
+			}
+			const Fonts::Look look = font.is_valid() ? fonts->look_of(font) : Fonts::Look();
+			Dictionary run;
+			run["text"] = text;
+			run["family"] = look.family;
+			run["weight"] = look.weight;
+			run["thicker"] = look.thicker;
+			out.push_back(run);
+		}
+	}
+	return out;
+}
+
 Dictionary CssSurface::take_stats() {
 	const VgcssStats stats = vgcss_stats(engine);
 	Dictionary out;
@@ -2254,6 +2306,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_font", "family", "data", "unicode_range"), &CssSurface::add_font, DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("warm_fonts", "languages"), &CssSurface::warm_fonts);
 	ClassDB::bind_method(D_METHOD("load_table", "table", "user_agent"), &CssSurface::load_table);
+	ClassDB::bind_method(D_METHOD("clear_tables"), &CssSurface::clear_tables);
 	ClassDB::bind_method(D_METHOD("set_environment", "viewport", "dark", "reduced_motion", "hover"), &CssSurface::set_environment);
 	ClassDB::bind_method(D_METHOD("set_scrollbars", "shows"), &CssSurface::set_scrollbars);
 	ClassDB::bind_method(D_METHOD("set_screen", "pixel_ratio", "safe_area"), &CssSurface::set_screen);
@@ -2264,6 +2317,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_element_rect", "id"), &CssSurface::get_element_rect);
 	ClassDB::bind_method(D_METHOD("get_element_rects", "ids"), &CssSurface::get_element_rects);
 	ClassDB::bind_method(D_METHOD("get_line_rects", "id"), &CssSurface::get_line_rects);
+	ClassDB::bind_method(D_METHOD("get_used_fonts"), &CssSurface::get_used_fonts);
 	ClassDB::bind_method(D_METHOD("take_stats"), &CssSurface::take_stats);
 	ClassDB::bind_method(D_METHOD("set_event_listener", "callable"), &CssSurface::set_event_listener);
 	ClassDB::bind_method(D_METHOD("listen", "id", "type", "on"), &CssSurface::listen);
@@ -2274,6 +2328,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("hit_test", "position"), &CssSurface::hit_test);
 	ClassDB::bind_method(D_METHOD("covers", "position"), &CssSurface::covers);
 	ClassDB::bind_method(D_METHOD("get_caret_rect"), &CssSurface::get_caret_rect);
+	ClassDB::bind_method(D_METHOD("get_window_transform"), &CssSurface::get_window_transform);
 	ClassDB::bind_method(D_METHOD("scroll_element_to", "id", "position", "behavior"), &CssSurface::scroll_element_to, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("scroll_element_into_view", "id", "block", "inline_axis", "smooth"), &CssSurface::scroll_element_into_view, DEFVAL(0), DEFVAL(3), DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("get_metrics", "id"), &CssSurface::get_metrics);

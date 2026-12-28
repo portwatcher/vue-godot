@@ -14,3 +14,5 @@ android.debug.arm64 = "res://addons/vuegodot_css/bin/libvuegodot_css.android.tem
 android.release.arm64 = "res://addons/vuegodot_css/bin/libvuegodot_css.android.template_release.arm64.so"
 android.debug.x86_64 = "res://addons/vuegodot_css/bin/libvuegodot_css.android.template_debug.x86_64.so"
 android.release.x86_64 = "res://addons/vuegodot_css/bin/libvuegodot_css.android.template_release.x86_64.so"
+ios.debug = "res://addons/vuegodot_css/bin/libvuegodot_css.ios.template_debug.xcframework"
+ios.release = "res://addons/vuegodot_css/bin/libvuegodot_css.ios.template_release.xcframework"

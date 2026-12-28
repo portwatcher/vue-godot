@@ -1,12 +1,14 @@
 // What only a person with an Android phone can say: whether picture and sound come together, and whether a call has an echo.
 //
 //   GODOT_BIN=<godot> node scripts/phone.mjs build <folder> [--language en|zh]
-//   CHROME_BIN=<chrome> node scripts/phone.mjs run <folder> --serial <serial> [--ask] [--only measure,flash,echo]
+//   CHROME_BIN=<chrome> node scripts/phone.mjs run <folder> (--serial <serial> | --wait) [--ask] [--only measure,flash,echo]
 //
 // `build` makes the app in test/smoke/phone.suite.ts, with the release libraries, and needs what `npm run smoke -- --android`
 // needs, but no device. `run` installs it on the phone, is the other side of the call, and removes the app at the end, also
-// after Ctrl+C or `kill`. It takes two to three minutes. Phone and computer talk over the cable only. With `--ask` the person
-// allows the microphone in the window of Android; without it the script does. It changes nothing when the app is there already.
+// after Ctrl+C or `kill`. It takes two to three minutes, and `--only echo` about one and a half: that is the call, with a user who
+// reads numbers aloud. Phone and computer talk over the cable only. `--wait` waits until somebody connects a phone and unlocks it.
+// With `--ask` the person allows the microphone in the window of Android; without it the script does. It changes nothing when the
+// app is there already, and never a setting of the phone.
 //
 // The folder gets the result as text. The sound of the microphone stays in the memory of Chrome, and is gone at the end.
 import fs from 'node:fs'
@@ -17,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { playTone } from '../../../apps/android-demo/scripts/emulator-tone.mjs'
 import { resolveGodotCommand } from '../../../scripts/smoke-utils.mjs'
-import { adb, isEmulator, selectDevice } from '../../../scripts/utils/adb.mjs'
+import { adb, isEmulator, listDevices, selectDevice } from '../../../scripts/utils/adb.mjs'
 import { APP, buildForAndroid, processId, runApp } from '../../../scripts/utils/android-suite.mjs'
 import { hasPassed, writeSuite } from '../../../scripts/utils/runtime-suite.mjs'
 import { ALONE, buildTurnServer, createAccount, startChrome, startTurnServer } from './other-side.mjs'
@@ -26,6 +28,8 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 /** Of the phone. The ones of this computer are new each time. */
 const PORTS = { chrome: 18571, turn: 18572 }
 const TIMEOUT = 240_000
+/** For somebody to find the cable. */
+const PATIENCE = 600_000
 
 const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? NaN
 
@@ -97,6 +101,33 @@ async function watchSystem(folder, seconds, signal) {
   return { screen: Math.round(median([...screens.values()])), sound: Math.round(median(sounds)) }
 }
 
+/** Or its screen is off. */
+const isLocked = () =>
+  !adb('shell', 'dumpsys', 'power').includes('mWakefulness=Awake') ||
+  /(mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen)=true/.test(adb('shell', 'dumpsys', 'window'))
+
+/** Chooses the phone that somebody connects to this computer, as soon as it is not locked. An emulator is none. */
+async function waitForPhone(signal) {
+  const end = Date.now() + PATIENCE
+  let last = ''
+  const tell = (text) => {
+    if (text !== last) console.log(`[webrtc-phone] ${text}`)
+    last = text
+  }
+  while (Date.now() < end) {
+    const phones = listDevices().filter(({ serial }) => !serial.startsWith('emulator-'))
+    if (phones.length > 1) throw new Error('There is more than one phone. Name one with --serial')
+    const [phone] = phones
+    if (phone?.state === 'device') {
+      selectDevice(phone.serial)
+      if (!isLocked()) return
+      tell('unlock the phone')
+    } else tell(phone ? `the phone is ${phone.state}: allow USB debugging on it` : 'connect the phone, and unlock it')
+    await delay(1000, undefined, { signal })
+  }
+  throw new Error('No phone came, so nothing was installed')
+}
+
 /** What the phone is, and whether a person can use it now. */
 function describePhone() {
   const property = (name) => adb('shell', 'getprop', name).trim()
@@ -104,9 +135,7 @@ function describePhone() {
   if (adb('shell', 'dumpsys', 'package', APP).includes(`Package [${APP}]`)) {
     throw new Error(`${APP} is on the phone already, so this has changed nothing. Remove it first if you do not need it.`)
   }
-  if (/(mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen)=true/.test(adb('shell', 'dumpsys', 'window'))) {
-    throw new Error('The phone is locked. Unlock it, and start this again.')
-  }
+  if (isLocked()) throw new Error('The phone is locked. Unlock it, and start this again.')
   const volume = /volume is (\d+) in range \[\d+\.\.(\d+)\]/.exec(adb('shell', 'cmd media_session volume --stream 3 --get 2>&1 || true'))
   if (volume?.[1] === '0') throw new Error('The volume for media is 0. Turn it up to about the middle, and start this again.')
   return [
@@ -135,6 +164,7 @@ async function run(folder, { only, ask, signal }) {
       }
       if (isOn) tone = playTone(process.env.EMULATOR_GRPC_PORT ?? 8554)
     },
+    quiet: async (isQuiet) => tone?.quiet(isQuiet),
   }
   // Else the ones of the last time stay when this one stops.
   for (const name of ['result.txt', 'log.txt', 'system.txt']) fs.rmSync(path.join(folder, name), { force: true })
@@ -188,6 +218,7 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     serial: { type: 'string' },
+    wait: { type: 'boolean', default: false },
     ask: { type: 'boolean', default: false },
     only: { type: 'string', default: 'measure,flash,echo' },
     /** Of the texts. The one of the phone without it. */
@@ -195,15 +226,16 @@ const { positionals, values } = parseArgs({
   },
 })
 const [command, folder] = positionals
-if (!folder || !['build', 'run'].includes(command)) throw new Error('Use: phone.mjs build <folder>, or phone.mjs run <folder> --serial <serial>')
+if (!folder || !['build', 'run'].includes(command)) throw new Error('Use: phone.mjs build <folder>, or phone.mjs run <folder> with --serial <serial> or --wait')
 if (command === 'build') {
   await build(path.resolve(folder), values.language)
 } else {
-  if (!values.serial) throw new Error('Name the phone with --serial, see "adb devices"')
-  selectDevice(values.serial)
+  if (!values.serial === !values.wait) throw new Error('Name the phone with --serial, see "adb devices", or wait for one with --wait')
   const stop = new AbortController()
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, () => stop.abort(new Error(`stopped by ${name}`)))
   try {
+    if (values.wait) await waitForPhone(stop.signal)
+    else selectDevice(values.serial)
     await run(path.resolve(folder), { only: values.only.split(','), ask: values.ask, signal: stop.signal })
   } catch (error) {
     if (!stop.signal.aborted) throw error

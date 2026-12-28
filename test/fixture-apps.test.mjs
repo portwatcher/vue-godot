@@ -486,8 +486,8 @@ test('fixture app workspaces expose the regression build contract', () => {
     )
     assert.match(
       packageJson.scripts?.dev ?? '',
-      /^npm run build:deps && vite build --watch -c vue\/vite\.config\.ts$/,
-      `${fixture.id} must watch-build through its Godot Vite config`,
+      /^npm run build:deps && vue-godot dev$/,
+      `${fixture.id} must have the development server of the CLI`,
     )
     assert.match(
       packageJson.scripts?.['build:deps'] ?? '',

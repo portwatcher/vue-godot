@@ -1,0 +1,6 @@
+native/third_party/
+native/.sconsign.dblite
+native/build/
+native/**/*.os
+addon/vuegodot_ios/bin/*
+!addon/vuegodot_ios/bin/.gitkeep

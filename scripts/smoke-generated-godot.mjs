@@ -100,30 +100,13 @@ await runGodotProjectUntilMarker(
 
 const watcher = startNpmDevWatch(projectDir)
 try {
-  await waitFor(
-    () =>
-      watcher.state.exited ||
-      /built in \d/.test(watcher.state.stdout + watcher.state.stderr),
-    'initial generated app Vite watch build',
-  )
-  if (watcher.state.exited) {
-    throw new Error(
-      [
-        'Generated app watcher exited before rebuild',
-        watcher.state.stdout,
-        watcher.state.stderr,
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    )
-  }
+  await watcher.ready()
 
   writeSmokeApp(projectDir, UPDATED_MARKER)
   await waitFor(
     () => directoryContainsText(path.join(projectDir, 'dist'), UPDATED_MARKER),
-    'generated app watch rebuild output',
+    'the update of the saved file',
   )
-  assertStableViteChunkNames(projectDir)
 } finally {
   await watcher.stop()
 }

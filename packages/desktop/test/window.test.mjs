@@ -195,6 +195,112 @@ test('remembered frames are saved on move and restored next time', () => {
   assert.deepEqual(desktop.parseWindowState('not json'), {})
 })
 
+/** One screen of 1920 x 1080 with Windows at 150 %, where a window has a title bar of 45 pixels. */
+function setupWindows() {
+  const all = setup()
+  Object.assign(state().display, {
+    name: 'Windows',
+    screens: [{ position: [0, 0], size: [1920, 1080], usable: [0, 0, 1920, 1008], scale: 1, dpi: 144 }],
+    maxScale: 1,
+    decorations: [11, 45, 11, 11],
+  })
+  installNative({}, [])
+  return all
+}
+const pixels = ({ node }) => [node.position.x, node.position.y, node.size.x, node.size.y]
+
+test('a window that is too tall keeps its title bar on the screen', () => {
+  setupWindows()
+  const size = { width: 1040, height: 720 }
+  const position = { x: 44 / 1.5, y: 0 }
+  const main = desktop.getMainDesktopWindow({ size, position })
+  assert.deepEqual(pixels(main), [44, 45, 1560, 963])
+  main.setFrame({ y: 0, height: 300 })
+  assert.deepEqual(pixels(main), [44, 45, 1560, 450])
+  main.resize(size, { anchor: 'bottom' })
+  assert.deepEqual(pixels(main), [44, 45, 1560, 963])
+  main.resize(size, { keepOnScreen: false })
+  assert.deepEqual(pixels(main), [44, 45, 1560, 1080])
+
+  // Without borders the window has the whole usable area.
+  assert.deepEqual(pixels(desktop.openDesktopWindow({ size, position, borderless: true })), [44, 0, 1560, 1008])
+})
+
+test('the title bar of a new window gets its room when the window is there', () => {
+  const { clock } = setupWindows()
+  const store = desktop.createMemoryWindowStateStore()
+  const options = { size: { width: 400, height: 300 }, position: 'top-left', remember: 'panel', rememberStore: store }
+  const win = desktop.openDesktopWindow({ ...options, visible: false })
+  assert.deepEqual(pixels(win), [0, 0, 600, 450])
+  win.show()
+  assert.deepEqual(pixels(win), [0, 45, 600, 450])
+  clock.tick(1000)
+  assert.equal(store.load('panel'), null, 'the user did not move it')
+
+  // Later the place is the one of the user.
+  win.node.position = new godot.Vector2i(-200, 10)
+  win.hide()
+  win.show()
+  assert.deepEqual(pixels(win), [-200, 10, 600, 450])
+
+  // Also one that starts minimized.
+  state().display.modes[0] = 1
+  const main = desktop.getMainDesktopWindow({ size: options.size, position: 'top-left' })
+  assert.deepEqual(pixels(main), [0, 0, 600, 450])
+  main.show()
+  assert.deepEqual(pixels(main), [0, 45, 600, 450])
+})
+
+test('a remembered window does not move from one start to the next', () => {
+  const { clock } = setup()
+  state().display.decorations = [0, 56, 0, 0]
+  const store = desktop.createMemoryWindowStateStore()
+  const options = { size: { width: 400, height: 300 }, remember: 'main', rememberStore: store }
+  const open = () => desktop.openDesktopWindow(options)
+  // The title bar touches the menu bar.
+  const first = open()
+  first.node.position = new godot.Vector2i(201, 76 + 56)
+  clock.tick(1000)
+  first.dispose()
+  for (let start = 0; start < 3; start++) {
+    const win = open()
+    assert.deepEqual(pixels(win), [201, 132, 800, 600])
+    clock.tick(1000)
+    win.dispose()
+  }
+})
+
+test('the size of the user comes back, and the app sets the size of a window that nobody can resize', () => {
+  const { clock } = setup()
+  const store = desktop.createMemoryWindowStateStore()
+  const size = { width: 400, height: 300 }
+  const saved = { screen: 0, x: 100, y: 200, width: 640, height: 480, screenKey: '0:1728x1117' }
+  const sizeWith = (flags) => {
+    store.save('main', saved)
+    const win = desktop.openDesktopWindow({ size, remember: 'main', rememberStore: store, ...flags })
+    const { width, height } = win.getFrame()
+    win.dispose()
+    return [width, height]
+  }
+  assert.deepEqual(sizeWith({}), [640, 480])
+  assert.deepEqual(sizeWith({ resizable: true }), [640, 480])
+  assert.deepEqual(sizeWith({ resizable: false }), [400, 300])
+  assert.deepEqual(sizeWith({ borderless: true }), [400, 300])
+
+  // The frame of a maximized window is not kept: the next one is not maximized.
+  store.save('main', saved)
+  const win = desktop.openDesktopWindow({ size, remember: 'main', rememberStore: store })
+  state().display.modes[win.id] = 2
+  win.node.position = new godot.Vector2i(0, 76)
+  win.node.size = new godot.Vector2i(3456, 2158)
+  clock.tick(1000)
+  assert.equal(store.load('main').width, 640)
+  state().display.modes[win.id] = 0
+  win.node.size = new godot.Vector2i(1000, 800)
+  clock.tick(1000)
+  assert.deepEqual([store.load('main').width, store.load('main').height], [500, 400])
+})
+
 test('on-demand keyboard: key only while a text field is active, focus handed back', () => {
   const { clock, native } = setup()
   const frames = clock

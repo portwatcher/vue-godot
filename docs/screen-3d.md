@@ -53,14 +53,14 @@ control paints all of it.
 ```ts
 import { PageScreen3D } from '@vue-godot/dom/godot'
 import { createWindowApp } from '@vue-godot/dom/vue'
+import loadStyles from './television.css?table' // with `vueGodotCss()` of @vue-godot/css/vite
 
 const television = new PageScreen3D({
   resolution: [1280, 720],
   width: 1.6,
   prepare(host) {
     host.addFont('Inter', fontBytes)
-    host.loadTable(userAgentTable, 'user-agent')
-    host.loadTable(appTable)
+    loadStyles(host)
   },
 })
 const app = createWindowApp(television.document, Television) // like `createApp`
@@ -138,6 +138,13 @@ screen.dispose()
   for a form that is used with Tab.
 - The window with the candidates of an input method stands next to the caret on the mesh and follows
   the camera.
+- On a phone the keyboard opens with a press on a text field and closes with a press beside it. Enter
+  closes it for an `<Input>`, because the `LineEdit` of Godot does that. **On a web page Enter leaves it
+  open**, in a window too, as in a browser: call `blur()` on the field, for example when its form gets
+  `submit`.
+
+Fingers, the keyboard and a Pinyin input method were checked by hand on a phone with Android 11, with Vue
+components and with a web page. An iPhone was not tried.
 
 ## Lists, menus and dialogs
 

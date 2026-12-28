@@ -14,6 +14,15 @@
 #include <vector>
 #endif
 
+#if defined(MACOS_ENABLED) || defined(IOS_ENABLED)
+#include "core_foundation.h"
+
+#include <CoreText/CoreText.h>
+
+#include <string>
+#include <unordered_map>
+#endif
+
 namespace godot::system_fonts {
 
 #ifdef __ANDROID__
@@ -240,11 +249,67 @@ String path_of(const String &name, int weight, bool italic) {
 
 #else
 
+#if defined(MACOS_ENABLED) || defined(IOS_ENABLED)
+
+namespace {
+
+using core_foundation::Owned;
+
+/// The family that the system takes for a name, without a download. It is Helvetica for a name that it does not know.
+String family_for(const String &name) {
+	const Owned<CFStringRef> text = core_foundation::text_of(name.utf8().get_data());
+	if (!text) {
+		return String();
+	}
+	const void *key = kCTFontFamilyNameAttribute, *value = text.get();
+	const Owned<CFDictionaryRef> attributes(CFDictionaryCreate(nullptr, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+	const Owned<CTFontDescriptorRef> wanted(CTFontDescriptorCreateWithAttributes(attributes.get()));
+	const Owned<CTFontRef> font(CTFontCreateWithFontDescriptorAndOptions(wanted.get(), 0.0, nullptr, kCTFontOptionsPreventAutoDownload));
+	if (!font) {
+		return String();
+	}
+	const Owned<CFStringRef> family(CTFontCopyFamilyName(font.get()));
+	return String::utf8(core_foundation::text_of(family.get()).c_str());
+}
+
+/// Whether a family is on this device. Godot also asks macOS for a font that is not: macOS then tries to download it when it is
+/// one of its own, such as STHeiti, and did not answer within a minute.
+bool is_installed(const String &name) {
+	// No types of Godot: this lives longer than Godot does. It starts with fonts that every Mac has, because each question
+	// takes up to 1 ms at the start of an app.
+	static std::unordered_map<std::string, bool> known;
+#ifdef MACOS_ENABLED
+	if (known.empty()) {
+		for (const char *always : { "apple sd gothic neo", "arial", "courier new", "georgia", "heiti sc", "heiti tc", "helvetica", "helvetica neue", "hiragino kaku gothic pron", "hiragino sans", "hiragino sans gb", "menlo", "monaco", "pingfang hk", "pingfang sc", "pingfang tc", "times", "times new roman" }) {
+			known[always] = true;
+		}
+	}
+#endif
+	const String wanted = name.to_lower();
+	const std::string key = wanted.utf8().get_data();
+	const auto found = known.find(key);
+	if (found != known.end()) {
+		return found->second;
+	}
+	// A list of all families would take 10 ms, and it has neither Times nor the names in other languages.
+	const String family = family_for(name).to_lower();
+	return known[key] = !family.is_empty() && (family != "helvetica" || wanted == "helvetica");
+}
+
+} // namespace
+
+#endif
+
 PackedStringArray paths_for_text(const String &name, const String &text, const String &locale, const String &script, int weight, bool italic) {
 	return OS::get_singleton()->get_system_font_path_for_text(name, text, locale, script, weight, 100, italic);
 }
 
 String path_of(const String &name, int weight, bool italic) {
+#if defined(MACOS_ENABLED) || defined(IOS_ENABLED)
+	if (!is_installed(name)) {
+		return String();
+	}
+#endif
 	return OS::get_singleton()->get_system_font_path(name, weight, 100, italic);
 }
 

@@ -144,6 +144,50 @@ jobs:
           npm run build --workspace=packages/css
           npm run smoke --workspace=packages/css
 
+      # Godot cannot read the font that this system names for Chinese, and gets no answer about fonts like STHeiti.
+      - name: Chinese text has one font
+        run: npm run chinese --workspace=packages/css
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      # Chinese on an iPhone: the font that Core Text writes for Godot.
+      - name: The written system font
+        run: node --test packages/css/test/apple-outlines.test.mjs
+
+      - name: Add the Rust targets
+        working-directory: packages/css/native
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - name: Build vuegodot_css (device and simulator, release)
+        run: npm run build:native --workspace=packages/css -- --platform ios
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-ios
+          path: packages/css/addon/vuegodot_css/bin/
+          if-no-files-found: error
+
   windows:
     # Visual Studio 2022 with the x64 C++ tools and the Windows SDK.
     runs-on: windows-2022
@@ -187,7 +231,7 @@ jobs:
         id: package
         run: npm run build --workspace=packages/css
 
-      # Each of the three checks runs, also when one before it failed.
+      # Each of the four checks runs, also when one before it failed.
       - name: Draw pages and compare boxes and pictures with Chrome (release library)
         shell: bash
         run: npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders scrolled origins --picture --min 95
@@ -200,6 +244,10 @@ jobs:
       - name: Smoke test with real input events
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: npm run smoke --workspace=packages/css
+
+      - name: Chinese text has one font
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npm run chinese --workspace=packages/css
 
       - name: Keep the pictures
         if: always()

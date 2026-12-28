@@ -67,6 +67,58 @@ test('remembered frames survive screen changes', () => {
   assert.equal(g.screenKey(retina), '0:1728x1117')
 })
 
+// A computer with Windows at 150 %: what Godot said about a window of 1040 x 720 points, whose title bar was above the screen.
+const laptop = {
+  index: 0,
+  bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+  usable: { x: 0, y: 0, width: 1920, height: 1008 },
+  scale: 1.5,
+  primary: true,
+}
+const content = { x: 44, y: 0, width: 1560, height: 1008 }
+const decorated = { x: 33, y: -45, width: 1582, height: 1064 }
+
+test('the title bar of a window that is too tall stays on the screen', () => {
+  const insets = g.windowInsets(content, decorated, laptop.scale, 'Windows')
+  assert.deepEqual(insets, { left: 0, top: 30, right: 0, bottom: 0 })
+  const wanted = { screen: 0, x: 44 / 1.5, y: 0, width: 1040, height: 720, screenKey: g.screenKey(laptop) }
+  const pixels = g.frameToPixels(g.restoreFrame(wanted, [laptop], insets), [laptop])
+  assert.deepEqual(pixels, { position: { x: 44, y: 45 }, size: { width: 1560, height: 963 } })
+  assert.equal(pixels.position.y + pixels.size.height, laptop.usable.height)
+  for (const position of ['center', 'top-left', 'bottom-right', { x: 20, y: 0 }]) {
+    const frame = g.resolveFrame([laptop], { width: 1040, height: 720 }, position, 0, insets)
+    assert.deepEqual([frame.y, frame.height], [30, 642], JSON.stringify(position))
+  }
+})
+
+test('borders leave room on every side; Windows also counts strips that nobody sees', () => {
+  const insets = g.windowInsets(content, decorated, 1, 'X11')
+  assert.deepEqual(insets, { left: 11, top: 45, right: 11, bottom: 11 })
+  const screen = { ...laptop, scale: 1 }
+  assert.deepEqual(g.clampFrame({ screen: 0, x: 0, y: 0, width: 5000, height: 5000 }, screen, insets), {
+    screen: 0, x: 11, y: 45, width: 1920 - 22, height: 1008 - 56,
+  })
+  assert.deepEqual(g.clampFrame({ screen: 0, x: 5000, y: 5000, width: 100, height: 100 }, screen, insets), {
+    screen: 0, x: 1920 - 111, y: 1008 - 111, width: 100, height: 100,
+  })
+  // Windows puts a window at the left half of the screen, with the strips outside.
+  const half = { screen: 0, x: 1, y: 45, width: 958, height: 962 }
+  assert.deepEqual(g.clampFrame(half, screen, g.windowInsets(content, decorated, 1, 'Windows')), half)
+  // A display server that gives nonsense, or nothing.
+  assert.deepEqual(g.windowInsets(content, { x: 100, y: 100, width: 0, height: 0 }, 1, 'X11'), g.NO_WINDOW_INSETS)
+})
+
+test('a window that fits stays where it is', () => {
+  const titleBar = { left: 0, top: 28, right: 0, bottom: 0 }
+  for (const frame of [
+    { screen: 0, x: 0, y: 28, width: 1728, height: 1051 },
+    { screen: 0, x: 311.5, y: 28, width: 800, height: 600 },
+    { screen: 0, x: 928, y: 479, width: 800, height: 600 },
+  ]) {
+    assert.deepEqual(g.restoreFrame({ ...frame, screenKey: g.screenKey(retina) }, [retina], titleBar), frame)
+  }
+})
+
 test('framesEqual tolerates half a point', () => {
   const a = { screen: 0, x: 1, y: 2, width: 3, height: 4 }
   assert.ok(g.framesEqual(a, { ...a, x: 1.4 }))

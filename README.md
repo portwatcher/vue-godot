@@ -69,7 +69,9 @@ npm run dev
 
 Open `project.godot` in an
 [official Godot editor](https://godotengine.org/download/) and press **F5**.
-Use `npm run build` for a one-time build. godot-js-runtime is a native add-on, not an npm
+While `npm run dev` runs, each saved `.vue` file shows in the running app, and its
+state stays when Vue can keep it: see [hot update](./docs/hot-update.md).
+Run `npm run build` before you export. godot-js-runtime is a native add-on, not an npm
 package; Vue Godot never downloads, upgrades, or removes it.
 
 The `app` profile includes HTML-like components, browser APIs, and native
@@ -201,6 +203,7 @@ builds, exports, and platform constraints.
 | [`@vue-godot/device`](./packages/device/README.md)             | Register typed native capability adapters                   |
 | [`@vue-godot/desktop`](./packages/desktop/README.md)           | Desktop windows, click passthrough, tray, browser sign-in   |
 | [`@vue-godot/android`](./packages/android/README.md)           | Android sign-in pages, links, secure storage, insets, back  |
+| [`@vue-godot/ios`](./packages/ios/README.md)                   | The same services on iOS                                    |
 | [`@vue-godot/updater`](./packages/updater/README.md)           | Update an installed app with signed packs                   |
 | [`@vue-godot/cli`](./packages/cli/README.md)                   | Create projects, integrate Vue, and generate types          |
 | [`vue-godot`](./packages/vue-godot/README.md)                  | Run the CLI with `npx vue-godot`                            |

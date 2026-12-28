@@ -12,8 +12,8 @@ npm install @vue-godot/css
 ```
 
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
-`vuegodot_css`. Unpack `vuegodot-css-v0.0.13.zip` of the GitHub release
-[`vuegodot_css-v0.0.13`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.13) (Android arm64
+`vuegodot_css`. Unpack `vuegodot-css-v0.0.17.zip` of the GitHub release
+[`vuegodot_css-v0.0.17`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.17) (Android arm64
 and x86_64, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
@@ -37,10 +37,62 @@ npm run build:native --workspace=packages/css -- --platform android --arch x86_6
 
 An app that you export in debug mode also needs the libraries of `--target template_debug`. So does the editor. `--target all` builds both.
 
+### iOS
+
+No release has the libraries for iOS yet. Build them on a Mac with Xcode, for the device and the simulator of this Mac:
+
+```bash
+rustup target add --toolchain 1.94.0 aarch64-apple-ios aarch64-apple-ios-sim
+npm run build:native --workspace=packages/css -- --platform ios --target all
+```
+
+`--simulator arm64,x86_64` builds both simulators and also needs the target `x86_64-apple-ios`. Without these two files an export
+for iOS stops, because `vuegodot_css.gdextension` names them.
+
+iOS 18 and later have Chinese letters in a format of Apple only, which Godot cannot read. The engine then asks Core Text for the
+outlines and writes a TrueType font of them into the caches of the app. This takes about a second for each weight, once. The font
+stays on the device of the user.
+
 Turn on the project setting `internationalization/locale/include_text_server_data`. Without it, exported apps cannot wrap Chinese,
 Japanese and other text without spaces.
 
-## Quick start
+## With Vite
+
+`vueGodotCss()` compiles all CSS of the app, after Tailwind, Sass and the scoped styles of Vue. The tables are inside the script, so an
+export needs no more files.
+
+```ts
+// vite.config.ts
+import tailwindcss from '@tailwindcss/vite'
+import vue from '@vitejs/plugin-vue'
+import { vueGodotCss } from '@vue-godot/css/vite'
+
+export default defineConfig({
+  plugins: [tailwindcss(), vue(), vueGodotCss()], // after vue()
+})
+```
+
+```ts
+import { SurfaceHost } from '@vue-godot/css/host'
+import loadStyles from 'virtual:vue-godot-css'
+import './app.css'
+
+const host = new SurfaceHost()
+loadStyles(host)
+```
+
+| Module | Its function loads into a `SurfaceHost` |
+|---|---|
+| `virtual:vue-godot-css` | The look of plain HTML elements, then the CSS that the app imports, in the order of a browser |
+| `./page.css?table` | The look of plain HTML elements, then this file. For a [screen in the 3D world](../../docs/screen-3d.md) with styles of its own |
+
+- A CSS import with `?inline`, `?raw` or `?url` is no part of the page, as in Vite.
+- `/// <reference types="@vue-godot/css/client" />` in a file such as `env.d.ts` gives TypeScript both modules.
+- The terminal names the selectors and properties that the engine leaves out, each once.
+- During `npm run dev` new styles show on the open page: see [hot update](../../docs/hot-update.md). This needs version 0.0.17 of the add-on.
+  Tables that you load with `host.loadTable()` beside these are gone after the first change.
+
+## Quick start without Vite
 
 At build time, compile the final CSS, after Tailwind and Vue's scoped styles:
 
@@ -87,6 +139,8 @@ The engine gets the batch at the next read, or in a microtask. The user-agent ta
 | | `STATE_BITS` | Bits for `ChangeBatch.setState`, such as `hover` and `disabled` |
 | | `ElementHost` and related types | The element interface for renderers. The design document says which parts work |
 | `@vue-godot/css/host` | `SurfaceHost` | `ElementHost` over `CssSurface`, with `control` (the Godot node), `goBack()` (Android) and `setScrollbars('overlay' \| 'none')` (for a mouse). Runs only in Godot |
+| `@vue-godot/css/vite` | `vueGodotCss()` | [The plugin](#with-vite) for Vite 6 or later. Runs only in Node.js |
+| `@vue-godot/css/client` | types only | `virtual:vue-godot-css` and `*.css?table` for TypeScript |
 | `@vue-godot/css/compiler` | `compileCss(source, options?)` | Compiles final CSS. Returns `table` (bytes), `stats` and `warnings`. Runs only in Node.js |
 
 ### `CssSurface`
@@ -95,9 +149,10 @@ The Godot class of the add-on, a `Control`.
 
 | Method | Description |
 |---|---|
-| `warm_fonts(languages)` | Reads the system fonts for East Asian languages ahead, in other threads: `"zh-Hans,ja"`. They stay in memory. Of a font collection (`.ttc`, `.otc`) the engine reads only the faces that share the letters of the wanted one: 14 of the 75 MB of PingFang on macOS for each weight that is used. All faces of the font of Android share their letters, so the engine reads all of its 32 MB. On Android the engine reads `/system/etc/fonts.xml` itself, because the first question to Godot takes 0.2 s on a phone. For Japanese it also loads the rules of `line-break: strict` |
+| `warm_fonts(languages)` | Reads the system fonts for East Asian languages ahead, in other threads: `"zh-Hans,ja"`. They stay in memory. Of a font collection (`.ttc`, `.otc`) the engine reads only the faces that share the letters of the wanted one: 14 of the 75 MB of PingFang on macOS for each weight that is used. Some Macs, such as new ones with macOS 15 or 26, have a PingFang that Godot cannot open. The engine then reads the font that stands in for it. All faces of the font of Android share their letters, so the engine reads all of its 32 MB. On Android the engine reads `/system/etc/fonts.xml` itself, because the first question to Godot takes 0.2 s on a phone. For Japanese it also loads the rules of `line-break: strict` |
 | `add_font(family, data, unicode_range)` | Adds a font file. A variable font covers every weight. `unicode_range` is the CSS descriptor and can be empty; the files of one family then share the text |
-| `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
+| `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app. Its rules come after those of the tables before it |
+| `clear_tables()` | Forgets every table, and the elements get their styles from the ones that you load next. Scroll positions, typed text and the focus stay. For the [hot update](../../docs/hot-update.md) of a page. Since 0.0.17 |
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
 | `set_scrollbars(shows)` | Scroll bars for a mouse. On by default; `SurfaceHost.setScrollbars('none')` turns them off |
 | `set_screen(pixel_ratio, safe_area)` | Physical pixels for each CSS pixel, and `env(safe-area-inset-*)`: top, right, bottom, left |
@@ -110,6 +165,7 @@ The Godot class of the add-on, a `Control`.
 | `hit_test(position)` | The element at a point |
 | `covers(position)` | Whether the document takes a press there. `false` where it has no element, or only ones with `pointer-events: none`: the press is for what is behind the surface |
 | `get_caret_rect()` | The caret of the text control that has the focus, in the viewport. The size is -1 without one |
+| `get_window_transform()` | From the surface to the pixels of its native window, as `DisplayServer.window_set_ime_position()` counts them. `get_screen_transform()` also has the place of the window on the screen when the project does not embed its windows |
 | `get_computed_value(id, property, pseudo)` | The resolved value as text. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after` |
 | `set_texture(id, texture)` | Shows a `Texture2D` in the content box, with `object-fit` and rounded corners. `null` takes it away |
 | `set_control(id, control)` | Keeps a `Control` on the content box. `null`, removing the element or freeing the surface only takes it out of the tree: the caller frees it |
@@ -124,17 +180,19 @@ The Godot class of the add-on, a `Control`.
 | `get_selected_text()` | The selected text as it goes to the clipboard |
 | `get_text_rects(start, start_offset, end, end_offset)` | x, y, width and height of each line of the text between two such places |
 | `picture_changed` | A signal, at most once in a frame and before Godot draws: the picture of the document is another one. A `SubViewport` that shows the surface has to draw only then, or after the `draw` signal, which tells about blurred backgrounds. A new frame of a video texture and what a control of `set_control()` draws do not count. Godot draws a frame after each one, also in its low processor mode |
+| `get_used_fonts()` | Which fonts the texts of the page have, for tests: `text`, `family`, `weight` and `thicker` for each piece with one font. `family` is empty for letters that no font has. `thicker` says that the engine makes a font bold that has no bold file. A text of several elements can come once for each |
 | `take_stats()`, `get_heap_bytes()` | Counters for the benchmark. `texts` is the number of shaped texts, `idle_text_bytes` the memory of those that no element shows, at most 4 MiB. `waiting` is about how much of a page that went away is not freed yet. `late` tells whether parts of a long page that do not show are not drawn yet |
 
 ## Tests and tools
 
 | Command | Description |
 |---|---|
-| `npm test` | Compiler, batch and font collection tests. The last ones need a C++ compiler |
+| `npm test` | Compiler, Vite plugin, batch and font collection tests. The last ones need a C++ compiler. On a Mac it also draws every letter of the font that the engine writes for iOS, and compares it with the font of the system |
 | `npm run test:core` | Rust tests of the core, without Godot. `random.rs` changes documents at random: nothing may panic or go on for ever, every box has a place, and the result is that of a new document. `VGCSS_RANDOM_SECONDS=300` makes it longer, `VGCSS_RANDOM_SEED` starts at another document |
 | `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file`. `--min 95` makes it a test that fails below 95 %, `--shipped` loads the add-on as an app does |
 | `npm run fonts` | Checks the reader of font collections with the fonts of this computer: the names, every table, and with `--letters PingFang` every letter in Godot |
+| `npm run chinese` | Checks that each Chinese text has one font and one weight, with and without a `lang`, and that all letters of a bold one are bold. Also checks that every letter has a glyph, in Japanese, Korean, symbols and emoji too, and that Godot prints no error about a font. On a Mac it also draws a page that names fonts which macOS would have to download. Prints the fonts of headless Chrome next to a text that fails, with `-- --all` next to each |
 | `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, a window that loses the keyboard during a press, line ends, the boxes of legends, a change of the density, the cache of shaped texts, and that the first picture of a long page is complete |
 | `npm run selection` | Selects text with the mouse at random places in headless Chrome and in the engine, and compares the ends, the copied text and the boxes, on a page with many kinds of boxes and one with hard texts. `-- --page letters --count 400 --seed 1` |
 | `npm run scrollbars` | Shows, drags and presses the scroll bars of many kinds of boxes in headless Chrome and in the engine, and compares the pictures and the scroll positions. Needs a Mac, because Chrome has bars over the content only there. `--seed 1`, `--count 60`, `--ratio 2` |
@@ -147,7 +205,7 @@ The Godot class of the add-on, a `Control`.
 On a Mac these scripts show no window, no icon in the Dock, and do not come to the front: `scripts/windowless.mjs` runs an
 editor build of Godot in the mode of the game view, from a copy of the app in `~/Library/Caches/vue-godot`.
 
-`parity`, `smoke`, `selection` and `bench` need `GODOT_BIN`, an installed Google Chrome (or another build of it in `CHROME_BIN`) and the native build. They run on macOS and Windows; on Windows Godot opens a window for `--picture`. `bench:android` also needs the
+`parity`, `chinese`, `smoke`, `selection` and `bench` need `GODOT_BIN`, an installed Google Chrome (or another build of it in `CHROME_BIN`) and the native build. They run on macOS and Windows; on Windows Godot opens a window for `--picture`. `bench:android` also needs the
 Android build, the Android export templates of Godot and a keystore in the `GODOT_ANDROID_KEYSTORE_RELEASE_*` variables.
 
 ## Third-party software

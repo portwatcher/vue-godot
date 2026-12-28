@@ -8,6 +8,7 @@ import { picture, save } from '../../../../../packages/browser/test/runtime/scre
 import { below } from '../nodes'
 import { openPage } from '../page/television'
 import NodePanel from './NodePanel.vue'
+import loadBenchStyles from './page/bench.css?table'
 import PagePanel from './page/PagePanel.vue'
 import { step } from './state'
 
@@ -46,7 +47,7 @@ function open({ route, screens }: Case, room: Node3D): () => void {
     return () => app.unmount()
   }
   const pages = PLACES.slice(0, screens).map((position) => {
-    const page = openPage(PagePanel, 'bench.vgcss', { resolution: RESOLUTION, width: WIDTH })
+    const page = openPage(PagePanel, loadBenchStyles, { resolution: RESOLUTION, width: WIDTH })
     page.screen.node.position = position
     room.add_child(page.screen.node)
     return page

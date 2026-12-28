@@ -214,7 +214,7 @@ keys work on it.
 import { PageScreen3D } from '@vue-godot/dom/godot'
 import { createWindowApp } from '@vue-godot/dom/vue'
 
-const television = new PageScreen3D({ resolution: [1280, 720], width: 1.6, prepare: (host) => host.loadTable(appTable) })
+const television = new PageScreen3D({ resolution: [1280, 720], width: 1.6, prepare: loadStyles })
 const app = createWindowApp(television.document, Television)
 app.mount(television.document.body)
 room.add_child(television.node)

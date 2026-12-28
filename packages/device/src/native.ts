@@ -1,5 +1,5 @@
 // Tools for packages that connect a native add-on to this package
-// (@vue-godot/desktop, @vue-godot/android). Apps do not need them.
+// (@vue-godot/desktop, @vue-godot/android, @vue-godot/ios). Apps do not need them.
 export {
   readBoolean,
   readField,

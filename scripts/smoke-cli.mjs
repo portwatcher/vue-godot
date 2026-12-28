@@ -1,10 +1,10 @@
-import { spawn } from 'node:child_process'
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { runDoctor } from '../packages/cli/dist/index.js'
 import {
   assertGeneratedOutputIgnoredByGodot,
+  assertNoDevelopmentCode,
   assertStableViteChunkNames,
   assertVueSourceIgnoredByGodot,
   createPackedPackageOverrides,
@@ -14,42 +14,8 @@ import {
   npmCommand,
   requireBuiltCli,
   run,
-  canKillProcessGroup,
-  stopProcess,
+  startNpmDevWatch,
 } from './smoke-utils.mjs'
-
-function hashDirectory(dir) {
-  const hash = crypto.createHash('sha256')
-
-  function visit(currentDir, relativeBase = '') {
-    const entries = fs.readdirSync(currentDir, { withFileTypes: true })
-    entries.sort((a, b) => a.name.localeCompare(b.name))
-
-    for (const entry of entries) {
-      const absolutePath = path.join(currentDir, entry.name)
-      const relativePath = path.join(relativeBase, entry.name)
-
-      if (entry.isDirectory()) {
-        visit(absolutePath, relativePath)
-        continue
-      }
-
-      if (entry.isFile()) {
-        hash.update(relativePath)
-        hash.update('\0')
-        hash.update(fs.readFileSync(absolutePath))
-        hash.update('\0')
-      }
-    }
-  }
-
-  visit(dir)
-  return hash.digest('hex')
-}
-
-function countMatches(value, pattern) {
-  return [...value.matchAll(pattern)].length
-}
 
 function assertHtmlVolarPluginConfigured(target) {
   const tsconfigPath = path.join(target, 'vue/tsconfig.json')
@@ -192,57 +158,22 @@ async function smokeWatchRebuild(target, env) {
   }
   assertStableViteChunkNames(target)
 
-  const state = {
-    stdout: '',
-    stderr: '',
-    exited: false,
-  }
-  const child = spawn(npmCommand, ['run', 'dev'], {
-    cwd: target,
-    env,
-    detached: canKillProcessGroup,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-
-  child.stdout.setEncoding('utf-8')
-  child.stderr.setEncoding('utf-8')
-  child.stdout.on('data', (chunk) => {
-    state.stdout += chunk
-  })
-  child.stderr.on('data', (chunk) => {
-    state.stderr += chunk
-  })
-  child.on('close', () => {
-    state.exited = true
-  })
-
+  const { state, ready, stop } = startNpmDevWatch(target, env)
   try {
-    await waitForWatchCondition(state, 'initial Vite watch build', () =>
-      /built in \d/.test(state.stdout + state.stderr),
-    )
-
-    const initialBuildCount = countMatches(
-      state.stdout + state.stderr,
-      /built in \d/g,
-    )
-    const beforeHash = hashDirectory(distDir)
+    await ready()
     const replacement = `Hello from Vue Godot HTML smoke ${Date.now()}`
     fs.writeFileSync(appVuePath, source.replace(initialMarker, replacement))
-
-    await waitForWatchCondition(state, 'Vite watch rebuild output', () => {
-      const output = state.stdout + state.stderr
-      return (
-        countMatches(output, /built in \d/g) > initialBuildCount &&
-        hashDirectory(distDir) !== beforeHash &&
-        directoryContainsText(distDir, replacement)
-      )
-    })
-    assertStableViteChunkNames(target)
+    await waitForWatchCondition(state, 'the update of the saved file', () =>
+      directoryContainsText(distDir, replacement),
+    )
+    if (runDoctor({ targetDir: target, exportsOnly: true }).errorCount === 0) {
+      throw new Error('A development build must not pass the check before an export')
+    }
 
     console.log('[smoke-cli] html-app npm run dev rebuild smoke passed')
   } finally {
     fs.writeFileSync(appVuePath, source)
-    await stopProcess(child)
+    await stop()
   }
 }
 
@@ -272,6 +203,7 @@ function smokeProject(cliPath, workspaceDir, name, createArgs, env) {
     stdio: 'inherit',
   })
   assertGodotJsBoundary(target)
+  assertNoDevelopmentCode(target)
   assertStableViteChunkNames(target)
   return target
 }

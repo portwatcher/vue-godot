@@ -20,8 +20,8 @@ npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
 The native features need the add-on in `addons/vuegodot_desktop/`.
-Download `vuegodot-desktop-v0.0.7.zip` from the
-[`vuegodot_desktop-v0.0.7`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.7)
+Download `vuegodot-desktop-v0.0.8.zip` from the
+[`vuegodot_desktop-v0.0.8`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.8)
 GitHub release (check it against the release's `SHA256SUMS`) and unpack it
 into `addons/`, or build it with `npm run build:native --workspace=packages/desktop`
 in this repository. Without it these features report `missing-plugin`;
@@ -36,7 +36,8 @@ everything else works.
 | 0.0.6 | `desktop-native-v0.0.5` (built from `@vue-godot/desktop` 0.0.6) |
 | 0.0.7 | `vuegodot_desktop-v0.0.6` (built from `@vue-godot/desktop` 0.0.7; the first with Windows x64) |
 | 0.0.8 | `vuegodot_desktop-v0.0.7` (built from `@vue-godot/desktop` 0.0.8; needs Godot 4.8) |
-| 0.0.9 | `vuegodot_desktop-v0.0.7` (the same add-on) |
+| 0.0.9 | `vuegodot_desktop-v0.0.8` (built from `@vue-godot/desktop` 0.0.9; the first with the list of microphones, and on macOS with input before the next frame and file dialogs that end with a hidden main window) |
+| 0.0.10, 0.0.11 | `vuegodot_desktop-v0.0.8`, the same as for 0.0.9 |
 
 The release tag has the add-on's name since 0.0.6; it was `desktop-native-v*` before.
 
@@ -125,6 +126,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `wheel` (`DesktopWheelEvent`, inside the hit region), `keyboard-change`, `ready`. |
 | `onWindowWheel(window, handler, { contains, endAfterMs, ignoreMomentum })` | function | Mouse wheel, two-finger scrolling and pinch as one `DesktopWheelEvent` (`steps`, `source`, `phase`, `momentum`, `position`, `delta`, `inverted`, `modifiers`); with the add-on (feature `wheel-phases`) with the system's phases. |
 | `anchorFraction(anchor)` / `anchoredFrame(frame, size, anchor)` | function | The geometry of `resize()`: an anchor (`bottom`, `top-left`… or `{ x, y }` fractions) and the frame that keeps it in place. |
+| `clampFrame(frame, screen, insets?)` / `resolveFrame(screens, size, position?, margin?, insets?)` / `restoreFrame(saved, screens, insets?)` / `windowInsets(content, decorated, scale, displayServerName)` | function | The geometry of a window that has to be on a screen. `insets` (`DesktopWindowInsets`, in points) is the room for its title bar and borders, see [Windows in points](#windows-in-points). Without it a window has none (`NO_WINDOW_INSETS`). |
 | `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. The drag starts past `thresholdPt` (3 pt); the distance moved until then is applied too, so the pressed point stays under the mouse, also when one motion event carries the whole move. |
 | `createHitRegion(window, options)` / `useHitRegion()` / `v-hit-area` | function, composable, directive | Click passthrough outside the union of hit shapes. |
 | `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. Supports `template?: boolean` / `:template` / `setTemplate()` for macOS template images (feature `tray-template-icon`). |
@@ -187,9 +189,27 @@ coordinates: on macOS every coordinate is points × the largest screen scale;
 on Windows and X11 each screen has its own factor (DPI / 96), on Wayland the
 screen scale. With `contentScale: 'points'` (default) the window's
 `content_scale_factor` follows the screen, so Controls are laid out in points
-too. `remember` stores the screen and frame in
+too.
+
+A size and a position are those of the content, without title bar and borders.
+`size`, `position`, `remember`, `setFrame()` and `resize()` keep the whole
+window in the usable area: a window that is too tall gets shorter, and its
+title bar stays on the screen. Godot says how high the title bar is only while
+there is an OS window, so `show()` corrects a window that was hidden or
+minimized until then. A window that fits stays where it is. On Windows only
+the title bar counts: the strips beside and below a window that Windows adds to
+its rectangle are invisible, and lie outside the screen when it touches the edge.
+
+`remember` stores the screen and frame in
 `user://vue-godot-desktop/windows.json` and restores them on the same screen,
 on the same monitor at another index, or clamped on the primary screen.
+Together with `size`:
+
+- A window that the user can resize gets the size that it had last. `size` is
+  its first size. While it is maximized or full screen nothing is stored, so
+  the next start uses the frame from before.
+- A `borderless` window, or one with `resizable: false`, always gets `size`. The
+  app decides it, as for a desktop pet, and only the place is remembered.
 
 ## Hiding, Spaces and full-screen apps (macOS)
 
@@ -461,7 +481,8 @@ fractions of the window from its top-left) and moves the result into the
 screen's usable area unless `keepOnScreen: false`. With the add-on (feature
 `anchored-resize`, macOS) size and position change in one `NSWindow` frame
 change and Godot's window delegate updates the Window node at once; elsewhere
-the size changes first, then the position. A screen proof (`proof-wheel.mjs`)
+the size changes first, then the position. The add-on counts only the content
+of the window there, and not its title bar. A screen proof (`proof-wheel.mjs`)
 showed one call keeping the bottom and the centre in place, and Godot's node
 with the new size one frame later; whether the transparent content shows one
 stretched frame in between cannot be seen without a picture.
@@ -941,7 +962,7 @@ capture.stop() // the device is released and the microphone indicator goes off
   its track ends when the app calls `startMicrophoneCapture()`, and the other
   way around.
 - **The list of the microphones** is `navigator.mediaDevices.enumerateDevices()`
-  (add-on newer than 0.0.7, feature `microphone-list`). It opens no device,
+  (add-on 0.0.8 or newer, feature `microphone-list`). It opens no device,
   asks for no permission, and has names only after the permission. The first
   entry is the default input device, which is the only one that the capture
   opens. `deviceId` is a hash of the system's own id, the same after a restart.
@@ -1226,6 +1247,7 @@ What stays with the app:
 npm test --workspace=packages/desktop          # unit tests with a fake engine
 npm run build:native --workspace=packages/desktop
 npm run smoke:native --workspace=packages/desktop   # stock Godot, headless
+npm run smoke:title-bar --workspace=packages/desktop   # window frames in godot-js-runtime, headless; -- --window with real windows
 npm run smoke --workspace=desktop-companion-demo     # godot-js-runtime + add-on + Vue app, headless
 npm run proof:macos --workspace=desktop-companion-demo   # real windows (moves the mouse)
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   # read-only, another app in full screen
@@ -1271,10 +1293,11 @@ against an idle baseline. It never asks for the permission and runs only with
 `VGD_CAPTURE_MEASURE=1`.
 
 CI: `desktop-native.yml` builds the add-on and runs `smoke:native` (stock
-Godot, no JavaScript runtime); `desktop-demo-smoke.yml` builds the JavaScript
-runtime and the add-on from the tree and runs the demo's headless smoke, so a
-runtime change that breaks the desktop layer fails there. The demo smoke fails
-on any JavaScript error in the Godot log, also one thrown inside a Godot
+Godot, no JavaScript runtime), and `smoke:title-bar` with real windows on macOS
+and Windows in the newest released runtime; `desktop-demo-smoke.yml` builds the
+JavaScript runtime and the add-on from the tree and runs the demo's headless
+smoke, so a runtime change that breaks the desktop layer fails there. The demo
+smoke fails on any JavaScript error in the Godot log, also one thrown inside a Godot
 callback or an interrupted Promise job. `VGD_SMOKE_SKIP_KEYCHAIN=1` skips the
 Keychain round trip on runners without an unlocked login keychain.
 

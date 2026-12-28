@@ -84,11 +84,12 @@ unregister()
 | `@vue-godot/device/audio-session` | `requestAudioFocus({ usage, mayDuck })` gives an `AudioFocus`, or `null` when the system refuses. `getAudioRoute()`, `onAudioRouteChange()`. |
 | `@vue-godot/device/microphone-stream` | `createMicrophoneMediaDevicesAdapter(pluginName, getStatus, listMicrophones?)`: `getUserMedia({ audio })` over the registered microphone capture and permission adapters, for platform packages. `listMicrophones` returns `{ id, name }` of each microphone, the standard one first, for `enumerateDevices()`; `null` from an add-on that is too old. |
 | `@vue-godot/device/network` | `getNetworkState()` and `onNetworkChange()`: online, validated, type, metered. `null` without an adapter. |
+| `@vue-godot/device/mobile` | What the layers of Android and iOS share: the adapters over a native singleton with the same methods and signals on both systems. For platform packages; apps use `@vue-godot/android` or `@vue-godot/ios`. |
 | `@vue-godot/device/native` | Variant readers, signal connection, scheduler and a serial queue for packages that bridge a native add-on. Apps do not need it. |
 | `@vue-godot/device/sensors`                        | Godot-backed accelerometer, gravity, gyroscope, magnetometer, motion, and orientation snapshot helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.               |
 | `@vue-godot/device/system`                         | Godot-backed platform, feature, URL open, window lifecycle, deep-link, share, and native-notification helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.        |
 
-Helpers that came with the Android layer, in the subpaths above:
+Helpers that came with the phone layers, in the subpaths above:
 
 | API | Behavior |
 | --- | --- |
@@ -249,7 +250,8 @@ methods for its media: `openVideo()` returns a `DeviceVideoOutput` (`texture`, `
 
 ## Browser Sessions, Insets And Back
 
-[`@vue-godot/android`](../android/README.md) implements these for Android.
+[`@vue-godot/android`](../android/README.md) implements these for Android,
+[`@vue-godot/ios`](../ios/README.md) for iOS.
 
 ```ts
 import { onBack } from '@vue-godot/device/back'

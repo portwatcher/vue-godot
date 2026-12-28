@@ -210,6 +210,8 @@ const viewportSteps = [
   }],
   [{ do: 'type', text: 'abc' }, (s) => assert.ok(s.caret[0] > caret[0] + 10 && s.caret[1] === caret[1], `after the text: ${s.caret}`)],
   [{ do: 'wheel', at: middle(scroll), wait: 0.4 }, (s) => assert.equal(s.caret[1], caret[1] - NOTCH, 'the caret moves with the page')],
+  // An input method opens its list at the first place. The second one is for a window that opens beside something on the screen.
+  [{ do: 'place' }, (s) => assert.deepEqual(s.places, ['(30.0, 15.0) (1.5, 1.5)', '(330.0, 215.0) (1.5, 1.5)'], 'the place in the window')],
   // The last step only takes the bar away.
   [{ do: 'wait', seconds: 1.6 }, (s) => assert.ok(s.pictures > 5, `the bar fades: ${s.pictures}`)],
 ].map(([step, check]) => [step, (s) => {

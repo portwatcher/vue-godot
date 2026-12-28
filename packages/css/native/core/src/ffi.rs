@@ -363,6 +363,14 @@ pub unsafe extern "C" fn vgcss_load(engine: *mut Engine, data: *const u8, length
     i32::from((*engine).load(bytes(data, length), user_agent).is_err())
 }
 
+/// Forgets every table. New ones have to follow before the next frame.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_clear_tables(engine: *mut Engine) {
+    (*engine).clear_tables();
+}
+
 /// # Safety
 /// `engine` must be live.
 #[no_mangle]

@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { diagnoseAndroidProject } from './android.js'
 import { diagnoseDesktopProject } from './desktop.js'
+import { STUB_MARK } from './dev/protocol.js'
 import { addonLibraries } from './godotConfig.js'
 
 import {
@@ -841,15 +842,29 @@ function diagnoseProjectShape(checks: DoctorCheck[], targetDir: string): void {
   }
 
   const appBundle = path.join(targetDir, 'dist', 'app.js')
-  if (fs.existsSync(appBundle)) {
-    addCheck(checks, 'ok', 'Built app bundle found', [
-      path.relative(targetDir, appBundle),
-    ])
-  } else {
+  if (!fs.existsSync(appBundle)) {
     addCheck(checks, 'warning', 'Built app bundle not found', [
       'Run npm run build before opening or exporting the project.',
     ])
+  } else if (!isDevelopmentBuild(targetDir)) {
+    addCheck(checks, 'ok', 'Built app bundle found', [
+      path.relative(targetDir, appBundle),
+    ])
   }
+}
+
+/** Whether `vue-godot dev` wrote the script of the app last. */
+function isDevelopmentBuild(targetDir: string): boolean {
+  const appBundle = path.join(targetDir, 'dist', 'app.js')
+  return fs.existsSync(appBundle) && fs.readFileSync(appBundle, 'utf-8').includes(STUB_MARK)
+}
+
+function diagnoseDevelopmentBuild(checks: DoctorCheck[], targetDir: string, status: DoctorStatus): void {
+  if (!isDevelopmentBuild(targetDir)) return
+  addCheck(checks, status, 'dist/app.js is a development build', [
+    'npm run dev wrote it, and an exported app cannot run it.',
+    'Run npm run build before you export.',
+  ])
 }
 
 const migrateRuntimeCommand = 'npx vue-godot integrate --migrate-runtime'
@@ -1362,6 +1377,7 @@ export function diagnoseProject(options: DoctorOptions): DoctorReport {
     }
   }
 
+  diagnoseDevelopmentBuild(checks, targetDir, options.exportsOnly ? 'error' : 'warning')
   const selectedFeatures = diagnoseExportSettings(checks, targetDir, source)
 
   if (!options.exportsOnly) {

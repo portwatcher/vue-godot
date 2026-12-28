@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.13`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.13)). It gives
+GitHub release [`vuegodot_css-v0.0.17`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.17)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -36,6 +36,7 @@ transform on that item, without JavaScript, cascade or layout.
 | Path | Content |
 |---|---|
 | `packages/css/src/compiler` | CSS to rule table. Build time only |
+| `packages/css/src/vite.ts` | Vite plugin: collects the CSS of the app and puts its tables into the script. `tables.ts` loads them, `dev-tables.ts` also changes them on an open page ([hot update](./hot-update.md)) |
 | `packages/css/src/ops.ts` | `ChangeBatch`, the write protocol |
 | `packages/css/src/contract.ts` | `ElementHost`, the whole element interface as types |
 | `packages/css/src/ua.css` | Default styles of the HTML elements |
@@ -49,7 +50,7 @@ transform on that item, without JavaScript, cascade or layout.
 ### Platforms
 
 macOS (arm64 and x86_64), Windows x64 and Android (arm64 and x86_64). The core has no code for one system. The shell has
-one part for Android, the choice of a system font. On Windows both link the C++ runtime statically, and the build fails when the library
+parts for Android and for Windows, the choice of a system font. On Windows both link the C++ runtime statically, and the build fails when the library
 asks for its DLL. CI draws pages on Windows with the release library, compares the boxes and the pictures with Chrome, loads the debug
 library through the shipped `.gdextension`, and sends real input events.
 
@@ -58,6 +59,18 @@ library through the shipped `.gdextension`, and sends real input events.
 - A family can have several files, each with its `unicode-range`. The engine splits a text into parts by file.
 - Text that no added font covers comes from the system. For Chinese, Japanese and Korean the order is: a system family that
   `font-family` names, the font of the language (`lang` of the nearest ancestor), then the choice of the system, sans-serif first.
+- The font of the language has a fixed name on macOS and on Windows: there Microsoft YaHei, Microsoft JhengHei, Yu Gothic and Malgun
+  Gothic. When `lang` names none of these languages, kana and hangul decide, then the language of the device, then simplified Chinese.
+- On macOS the engine asks Godot only for families that are on this Mac. For one that macOS offers as a download, such as STHeiti or
+  Yuanti SC, Godot got no answer within a minute. The engine finds a font that is installed later only after the next start of the app.
+- On some Macs, such as new ones with macOS 15 or 26, PingFang is a file with its outlines only in a table of Apple, `hvgl`, which Godot
+  cannot read. The engine sees this in the list of tables, without reading the 56 MB. It then takes Hiragino Sans GB for simplified and
+  Heiti TC for traditional Chinese, which every Mac has. Hiragino Sans GB has two weights: 500 looks like 400. Heiti TC has no bold one,
+  so the engine draws it thicker. When Godot cannot read a font for another reason, the engine tries it once. After such a font it also
+  turns off Godot's own search for fonts, which would read the file again.
+- On Windows kana and hangul do not decide: the font of the device's language gives every letter that it has. The font of a Chinese
+  word then does not depend on what came before it on the page. Asked for one letter without a language, Windows names a Japanese font
+  for 源 and a traditional Chinese one for 资, and at a weight of 500 only the first is bold. `npm run chinese` checks this.
 - An exported app needs the project setting `internationalization/locale/include_text_server_data`. Without it Godot has no line-breaking
   data, and Chinese, Japanese and Korean break only at spaces. It adds about 3 MB to an APK. `CssSurface` prints a warning when the data
   is missing. The editor always has it.
@@ -487,7 +500,7 @@ It costs nothing while nothing is selected: a paint looks at one flag.
 | Element | Content |
 |---|---|
 | `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`; without that call the size of the texture counts. The caller also sends `load` and `error` |
-| `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS |
+| `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS. The list of an input method opens under the caret, and text that is being composed shows only in the window with the keyboard |
 | `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list An option that is too long ends at the content box, with an ellipsis for `text-overflow: ellipsis`. `appearance: base-select` has no effect: Chrome lets a long text run over the arrow there. |
 | `progress`, and `input` of the types `range`, `color` and `file` | Drawn from their parts, see below |
 | `svg` | Drawn by the engine from its own subtree, see below |
@@ -729,7 +742,9 @@ as while it stands still.
 
 `npm run bench:android --workspace=packages/css`: an exported release APK (arm64, Compatibility renderer) in the Android 16
 emulator on the same Mac, screen 1080x2400. First run after start, middle of five starts. **An emulator is not a phone**: it runs on
-the CPU cores of the Mac and translates every OpenGL call. There are no numbers from a phone yet.
+the CPU cores of the Mac and translates every OpenGL call. This test has not run on a phone.
+In `npm run test:phone` of `packages/dom` one with Android 11 needed 6.5 ms for the layout of 1,002 elements (median of 15 mounts;
+the first took 23 ms).
 
 | Step | Login card (33 elements) | List (1,004 elements) |
 |---|---|---|

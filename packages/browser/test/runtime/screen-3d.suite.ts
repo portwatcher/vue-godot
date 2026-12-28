@@ -1036,6 +1036,25 @@ export default createSuite(() => [
     },
   ],
   [
+    'a screen that is gone keeps nothing of the app',
+    async () => {
+      const live = async () => {
+        const room = new Room()
+        const mesh = new QuadMesh()
+        const held = new StandardMaterial3D()
+        const screen = new Screen3D({ mesh, onKeyboard: () => void held.albedo_color })
+        room.add(screen)
+        await frames(2)
+        const ids = idsOf({ mesh, held })
+        screen.dispose()
+        await frames(2)
+        await room.close()
+        return ids
+      }
+      await gone(await live(), 'dispose()')
+    },
+  ],
+  [
     'the caret of a text field has a place in the world',
     inRoom(async (room) => {
       const { screen, field } = form()

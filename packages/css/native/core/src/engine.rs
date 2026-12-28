@@ -365,6 +365,13 @@ impl Engine {
         Ok(())
     }
 
+    /// Forgets the rules of every table. The nodes stay as they are, with their scroll positions, texts and the focus, and
+    /// get their styles from the tables that come next.
+    pub fn clear_tables(&mut self) {
+        self.sheet = Sheet::default();
+        self.update_media();
+    }
+
     fn update_media(&mut self) {
         let env = MediaEnv {
             width: self.env.width,
