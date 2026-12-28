@@ -25,11 +25,16 @@ const EXTRA_FONTS = {
   'text-looks': [{ family: 'Inter Optical', file: require.resolve('@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2') }],
 }
 
+/** Rules for `<html>`, which a fixture cannot give a class. */
+const EXTRA_CSS = {
+  'moved-page': 'html { background: #cde; translate: 0 -300px; rotate: 8deg }',
+}
+
 /** Pixels that a notch of a mouse wheel scrolls, as in Chrome on the same system. */
 export const NOTCH = process.platform === 'darwin' ? 40 : 100
 
 /** The public pages, which every tool uses by default. */
-export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options', 'z-index-clip', 'inline-boxes', 'lists', 'input-case', 'underlines', 'bold-faces', 'text-areas', 'markers', 'nowrap', 'punctuation', 'same-texts', 'scrolled', 'origins']
+export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options', 'z-index-clip', 'inline-boxes', 'lists', 'input-case', 'underlines', 'bold-faces', 'text-areas', 'markers', 'nowrap', 'punctuation', 'same-texts', 'scrolled', 'origins', 'moved-page']
 /** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
 export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500', 'transition-none']
 
@@ -120,9 +125,10 @@ export async function tailwind(html, extraClasses = []) {
 }
 
 export function pageDocument(html, css, fonts = [FONT]) {
+  // Without the minimum, Chrome makes a page that is wider than the window smaller, as phones do.
   const face = ({ family, file }) =>
     `@font-face{font-family:'${family}';font-weight:100 900;src:url(data:font/woff2;base64,${fs.readFileSync(file).toString('base64')}) format('woff2-variations')}`
-  return `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+  return `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, minimum-scale=1">
 <style>${fonts.map(face).join('')}</style>
 <style>${css}</style></head><body>${html}</body></html>`
 }
@@ -281,7 +287,7 @@ export async function preparePage(name, { css, html, extraClasses, viewport = [4
   fs.mkdirSync(artifacts, { recursive: true })
   const source = html ?? fixtureHtml(name)
   const loaded = [FONT, ...(EXTRA_FONTS[name] ?? []), ...fonts]
-  const sheet = css ?? (await tailwind(source, extraClasses))
+  const sheet = css ?? (await tailwind(source, extraClasses)) + (EXTRA_CSS[name] ?? '')
   const compiled = compileCss(sheet)
   const ua = compileCss(fs.readFileSync(path.join(packageRoot, 'src/ua.css'), 'utf8'))
   const chrome = await readInChrome(pageDocument(source, sheet, loaded), { width: viewport[0], height: viewport[1], ratio, play })

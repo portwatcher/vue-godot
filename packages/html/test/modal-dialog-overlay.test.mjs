@@ -6,6 +6,14 @@ import { h } from '@vue/runtime-core'
 register(new URL('./godot-browser-loader.mjs', import.meta.url).href)
 
 const { Dialog, Div, Modal, Overlay } = await import('../dist/index.js')
+const {
+  emulatedMouseEvent,
+  keyEvent,
+  KEY_ENTER,
+  mouseButtonEvent,
+  mouseMotionEvent,
+  touchEvent,
+} = await import('./input-events.mjs')
 
 function renderComponent(component, props = {}, emitted = [], children = []) {
   const render = component.setup(props, {
@@ -173,11 +181,42 @@ test('Overlay renders a full-parent PanelContainer with backdrop events', () => 
     gap: 8,
   })
 
-  const event = { type: 'click' }
+  const event = mouseButtonEvent({ button_index: 1, pressed: true })
   vnode.props.onGuiInput(event)
+  vnode.props.onGuiInput(mouseButtonEvent({ button_index: 1, pressed: false }))
   assert.deepEqual(emitted, [
     ['click', event],
     ['backdropClick', event],
+    ['update:modelValue', false],
+  ])
+})
+
+test('Overlay takes only a press of the main button or a finger as a click', () => {
+  const emitted = []
+  const vnode = renderComponent(
+    Overlay,
+    { modelValue: true, closeOnClick: true },
+    emitted,
+  )
+
+  for (const event of [
+    mouseMotionEvent(),
+    mouseButtonEvent({ button_index: 2, pressed: true }),
+    mouseButtonEvent({ button_index: 4, pressed: true }),
+    keyEvent({ keycode: KEY_ENTER, pressed: true }),
+  ]) {
+    vnode.props.onGuiInput(event)
+  }
+  assert.deepEqual(emitted, [])
+
+  const touch = touchEvent({ pressed: true })
+  vnode.props.onGuiInput(touch)
+  vnode.props.onGuiInput(emulatedMouseEvent({ pressed: true }))
+  vnode.props.onGuiInput(touchEvent({ pressed: false }))
+  vnode.props.onGuiInput(emulatedMouseEvent({ pressed: false }))
+  assert.deepEqual(emitted, [
+    ['click', touch],
+    ['backdropClick', touch],
     ['update:modelValue', false],
   ])
 })

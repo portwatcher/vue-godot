@@ -667,7 +667,7 @@ impl Engine {
         }
         let (basis, calcs) = (inputs.parent_size.width, self.calcs.borrow());
         let calc = |handle: CalcHandle, basis: f32| calcs.resolve(handle, basis);
-        let edges = (style.padding.resolve_or_zero(basis, calc) + style.border.resolve_or_zero(basis, calc)).horizontal_axis_sum();
+        let edges = edges(style, basis, calc).width;
         let adjust = if style.box_sizing == BoxSizing::ContentBox { edges } else { 0.0 };
         let least = style.min_size.width.maybe_resolve(basis, calc).map_or(0.0, |v| v + adjust);
         inputs.known_dimensions.width = Some(edges.max(least));
@@ -709,6 +709,19 @@ impl Engine {
         state.limits = Some(Box::new(style));
         state.cache.clear();
         state.baselines.clear();
+    }
+
+    /// The content of a box is never smaller than 0, so a known size holds at least the padding and the border. A percentage
+    /// in the box would count from a negative number otherwise.
+    fn hold_edges(&self, node: usize, inputs: &mut LayoutInput) {
+        let known = &mut inputs.known_dimensions;
+        if known.width.is_none() && known.height.is_none() {
+            return;
+        }
+        let calcs = self.calcs.borrow();
+        let least = edges(self.box_style(node), inputs.parent_size.width, |handle, basis| calcs.resolve(handle, basis));
+        known.width = known.width.map(|v| v.max(least.width));
+        known.height = known.height.map(|v| v.max(least.height));
     }
 
     /// Margin box of an inline-level box in lines of this width. Without a width of its own it is as wide as its content,
@@ -1072,7 +1085,8 @@ impl Engine {
         let limits = self.own_limits(node as usize);
         let limited = limits.as_deref().unwrap_or(&style.layout);
         let mut output = compute_leaf_layout(inputs, limited, resolve, |known, space| {
-            self.measure_ifc(node, &mut ifc, known, space)
+            // The space can be smaller than the padding and the border.
+            self.measure_ifc(node, &mut ifc, known, space.map(|v| v.map_definite_value(|v| v.max(0.0))))
         });
         if inputs.run_mode == RunMode::PerformLayout {
             self.place(node, &style, limited, &mut ifc, inputs.parent_size.width, &mut output);
@@ -1555,9 +1569,14 @@ fn fits_content(width: Dimension) -> bool {
     width.is_auto() || width.into_raw().tag() == CompactLength::FIT_CONTENT_KEYWORD_TAG
 }
 
+/// The padding and the border together, on both axes. Percentages count from the width of the parent, `basis`.
+fn edges(style: &TStyle<Ident>, basis: Option<f32>, calc: impl Fn(CalcHandle, f32) -> f32) -> Size<f32> {
+    (style.padding.resolve_or_zero(basis, &calc) + style.border.resolve_or_zero(basis, &calc)).sum_axes()
+}
+
 /// Minimum and maximum sizes change both sides of a picture, so that it keeps its ratio.
 fn limit_picture(natural: Size<f32>, style: &TStyle<Ident>, parent: Size<Option<f32>>, calc: impl Fn(CalcHandle, f32) -> f32) -> Size<f32> {
-    let edges = (style.padding.resolve_or_zero(parent.width, &calc) + style.border.resolve_or_zero(parent.width, &calc)).sum_axes();
+    let edges = edges(style, parent.width, &calc);
     let edges = if style.box_sizing == BoxSizing::BorderBox { edges } else { Size::ZERO };
     let (min, max) = (style.min_size.maybe_resolve(parent, &calc), style.max_size.maybe_resolve(parent, &calc));
     // Never down to 0: a minimum could not bring the ratio back.
@@ -1704,8 +1723,9 @@ impl taffy::LayoutPartialTree for Engine {
         // `calc(100% - 2rem)` can be below 0, and a size cannot.
         inputs.known_dimensions = inputs.known_dimensions.map(|v| v.map(|v| v.max(0.0)));
         self.contain_width(usize::from(node), &mut inputs);
-        compute_cached_layout(self, node, inputs, |tree, node, inputs| {
+        compute_cached_layout(self, node, inputs, |tree, node, mut inputs| {
             tree.resolve_limits(node);
+            tree.hold_edges(usize::from(node), &mut inputs);
             let slot = &tree.nodes[usize::from(node)];
             let mut output = if slot.flags & flag::REPLACED != 0 {
                 let mut natural = tree.natural_size(usize::from(node) as NodeId);

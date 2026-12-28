@@ -1,7 +1,5 @@
 // Keys in the text fields of a mounted app.
-import '@vue-godot/browser/register'
-import { htmlPlugin, Input, Textarea } from '@vue-godot/html'
-import { createApp } from '@vue-godot/runtime-tscn'
+import { Input, Textarea } from '@vue-godot/html'
 import {
   defineComponent,
   h,
@@ -10,14 +8,10 @@ import {
   type Component,
   type Ref,
 } from '@vue/runtime-core'
-import { Camera3D, Control, Key, LineEdit, TextEdit, Vector2 } from 'godot'
-import {
-  equal,
-  frames,
-  Player,
-  root,
-} from '../../../browser/test/runtime/screen-3d-world'
+import { Key, LineEdit, TextEdit, Vector2 } from 'godot'
+import { equal, frames } from '../../../browser/test/runtime/screen-3d-world'
 import { createSuite, type RuntimeCase } from '../../../browser/test/runtime/suite-runner'
+import { MountedApp } from './mounted-app'
 
 const { KEY_LEFT, KEY_BACKSPACE, KEY_ENTER, KEY_SPACE, KEY_PERIOD } = Key
 /** Keys of letters and digits. */
@@ -43,23 +37,13 @@ const nodeOf = (tag: 'LineEdit' | 'TextEdit') =>
   })
 
 /** One text field of an app, and a person at the keyboard. */
-class Desk {
-  private readonly parent = new Control()
-  private readonly player = new Player(new Camera3D())
-  private readonly app
-
+class Desk extends MountedApp {
   constructor(component: Component, props: () => Record<string, unknown>) {
-    root().add_child(this.parent)
-    this.app = createApp({
-      render: () =>
-        h(component, props()),
-    })
-    this.app.use(htmlPlugin)
-    this.app.mount(this.parent)
+    super(() => h(component, props()))
   }
 
   get field(): LineEdit | TextEdit {
-    const field = this.parent.get_child(0)
+    const field = this.node
     if (field instanceof LineEdit || field instanceof TextEdit) return field
     throw new Error('no field')
   }
@@ -76,12 +60,6 @@ class Desk {
   async typeAtOnce(...codes: number[]): Promise<void> {
     for (const code of codes) this.player.type(code)
     await frames(1)
-  }
-
-  close(): void {
-    this.app.unmount()
-    this.parent.queue_free()
-    this.player.camera.free()
   }
 }
 

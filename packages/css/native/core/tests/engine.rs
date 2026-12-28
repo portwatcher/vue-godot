@@ -4,6 +4,7 @@ use common::Page;
 use vuegodot_css_core::dom::state;
 use vuegodot_css_core::engine::{flag, hosted, Env};
 use vuegodot_css_core::host::hold;
+use vuegodot_css_core::paint::bounds;
 use vuegodot_css_core::style::Case;
 use vuegodot_css_core::table::{media_matches, MediaEnv};
 use vuegodot_css_core::value::Rgba;
@@ -2392,4 +2393,108 @@ fn a_text_that_lost_its_anonymous_box_leaves_the_next_one_with_that_number_alone
     // The box around the other one still has its layout, so nothing would shape this text again.
     let cached = page.engine.nodes[other].layout.as_ref().is_some_and(|state| !state.cache.is_empty());
     assert!(cached, "the layout of the other box stays");
+}
+
+#[test]
+fn a_later_direction_reaches_the_boxes_inside() {
+    let boxes = |page: &mut Page| [4, 5, 7].map(|id| page.rect(id));
+    let page = |outer: &str| {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", outer), (3, 2, "div", "", "display: flex"),
+            (4, 3, "div", "", "width: 20px; height: 10px"), (5, 3, "div", "", "width: 30px; height: 10px"),
+            (6, 2, "div", "", "direction: ltr"), (7, 6, "div", "", "width: 40px; height: 10px")]);
+        let places = boxes(&mut page);
+        (page, places)
+    };
+    let (mut changed, left) = page("");
+    let (_, right) = page("direction: rtl");
+    assert_eq!((left[0][0], right[0][0]), (0.0, 380.0));
+    // The box with a direction of its own keeps it.
+    assert_eq!(left[2], right[2]);
+    changed.engine.set_attribute(2, "style", Some("direction: rtl"));
+    assert_eq!(boxes(&mut changed), right);
+    changed.engine.set_attribute(2, "style", Some(""));
+    assert_eq!(boxes(&mut changed), left);
+}
+
+#[test]
+fn a_percentage_in_a_box_without_room_is_never_negative() {
+    // All sizes are smaller than the paddings and borders, so there is no room for content.
+    for own in ["width: 50px; height: 20px", "max-width: 50px; max-height: 20px", "width: 0; height: 0"] {
+        for edges in ["padding: 40px 0 0 300px", "border: solid red; border-width: 40px 0 0 300px", "padding: 40px 0 0 200px; border-left: 100px solid red"] {
+            for (around, inside) in [("block", "inline-block"), ("block", "block"), ("flex", "block"), ("grid", "block"), ("inline-block", "inline-block")] {
+                let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &format!("display: {around}; box-sizing: border-box; {own}; {edges}")),
+                    (3, 2, "div", "", &format!("display: {inside}; padding: 10% 0 0 100%"))]);
+                page.engine.create_text(4, "xxx");
+                page.engine.insert(4, 3, 0);
+                let ([x, y, w, h], look) = (page.rect(3), format!("{inside} in {around}, {own}, {edges}"));
+                let [_, _, width, height] = page.rect(2);
+                assert_eq!((x, width), (300.0, 300.0), "{look}");
+                assert!(y >= 40.0 && height >= 40.0 && w >= 0.0 && h >= 0.0, "{look}: {:?}", [x, y, w, h]);
+                // The column of a grid is as wide as the text.
+                let basis = if around == "grid" { "24px" } else { "0px" };
+                assert_eq!(page.engine.computed(3, "padding-left", 0), basis, "{look}");
+            }
+        }
+    }
+}
+
+/// The rows with the numbers from 0 whose text shows in the window.
+fn shown_rows(page: &mut Page) -> Vec<u32> {
+    page.flush();
+    let _ = page.finish();
+    let mut rows: Vec<u32> = page.parts([400.0, 800.0]).iter().filter_map(|(_, what)| what.split(' ').next()?.strip_prefix("row")?.parse().ok()).collect();
+    rows.sort_unstable();
+    rows
+}
+
+#[test]
+fn the_window_does_not_move_with_the_root() {
+    let page = |root: &str| {
+        let mut nodes = vec![(1, 0, "div", "", root)];
+        nodes.extend((0..40).map(|row| (10 + row, 1, "div", "", "height: 100px")));
+        let mut page = Page::new(&nodes);
+        for row in 0..40 {
+            page.engine.create_text(100 + row, &format!("row{row}"));
+            page.engine.insert(100 + row, 10 + row, 0);
+        }
+        page
+    };
+    let cases = [("", 0..8), ("translate: 0 -300px", 3..11), ("transform: translateY(-2000px)", 20..28), ("margin-top: -300px", 3..11), ("margin-top: -900px", 9..17), ("translate: 0 100px", 0..7),
+        ("scale: 0.5; transform-origin: 0 0", 0..16), ("scale: 2; transform-origin: 0 0", 0..4), ("scale: 0", 0..0)];
+    for (root, rows) in cases {
+        assert_eq!(shown_rows(&mut page(root)), rows.clone().collect::<Vec<_>>(), "{root}");
+        let mut later = page("");
+        shown_rows(&mut later);
+        later.engine.set_attribute(1, "style", Some(root));
+        assert_eq!(shown_rows(&mut later), rows.collect::<Vec<_>>(), "{root}, later");
+    }
+    let mut turned = page("rotate: 90deg; transform-origin: 200px 400px");
+    turned.flush();
+    let window = turned.log.borrow().states[&turned.engine.item_of(turned.engine.node_of(1))].clip_rect;
+    assert_eq!(window.map(f32::round), [-200.0, 200.0, 800.0, 400.0]);
+}
+
+#[test]
+fn the_colour_of_the_page_fills_the_window_wherever_the_root_is() {
+    /// Whether the colour of the page covers the window, and is not much larger: some computers do not draw all of a very large rectangle.
+    fn check(page: &mut Page, what: &str) {
+        page.flush();
+        let item = page.engine.item_of(page.engine.node_of(1));
+        let log = page.log.borrow();
+        let fill = log.boxes_in[&item].iter().find(|b| b.fill.a > 0.0).expect("the colour of the page");
+        let [x, y, w, h] = bounds(&log.matrix_of(item), [fill.x, fill.y, fill.x + fill.w, fill.y + fill.h]);
+        assert!(x <= 0.01 && y <= 0.01 && x + w >= 399.99 && y + h >= 799.99, "{what}: {:?}", [x, y, w, h]);
+        assert!(w * h <= 4.0 * 400.0 * 800.0, "{what}: {:?}", [x, y, w, h]);
+    }
+    let page = |root: &str, body: &str| {
+        let own = if body.is_empty() { "background: red" } else { "" };
+        Page::new(&[(1, 0, "html", "", &format!("display: block; {own}; {root}")), (2, 1, "body", "", &format!("display: block; height: 20px; {body}"))])
+    };
+    for (root, body) in [("", ""), ("margin: 50px", ""), ("translate: 30px -300px", ""), ("scale: 0.2", ""), ("rotate: 30deg", ""), ("", "background: red; margin: 50px")] {
+        check(&mut page(root, body), &format!("{root}, {body}"));
+        let mut later = page("", body);
+        check(&mut later, "at first");
+        later.engine.set_attribute(1, "style", Some(&format!("display: block; {}; {root}", if body.is_empty() { "background: red" } else { "" })));
+        check(&mut later, &format!("{root}, {body}, later"));
+    }
 }

@@ -452,6 +452,13 @@ Supported media queries are limited to `min-width`, `max-width`, `min-height`,
 a Godot resize signal when an app needs responsive class rules to re-resolve
 after the window crosses a viewport bucket.
 
+`:hover`, `:focus` and `:focus-visible` work on `<A>`, `<Button>`, `<Form>` and
+`<Pressable>`, and `:active` on all of these but `<Form>`. `:focus` of a
+`<Form>` is for the form itself, not for a field in it. Unlike in a browser,
+`:hover` ends while the mouse is over a control inside that takes the mouse,
+such as an `<Input>` in a `<Form>`. A `color` in a rule with a state changes
+the text of an `<A>` in that state.
+
 `defaultStyles` can be `'none'`, `'browser'`, or `'native-app'`. The browser
 preset provides conservative web-like defaults for migration demos. The
 native-app preset provides app-friendly touch target, typography, surface, and
@@ -532,6 +539,8 @@ TalkBack, VoiceOver, or desktop screen readers by itself.
 
 Focusable controls (`<A>`, `<Button>`, `<Form>`, `<Input>`, `<Pressable>`, `<Select>`, `<Switch>`, and `<Textarea>`) accept `autoFocus` and `autofocus`. When enabled, the component calls Godot `grab_focus()` on the mounted backing node. Disabled controls skip auto-focus.
 
+An `<A>` takes the focus from a click, Tab and the arrow keys, as a link in a browser does, and `ui_accept` clicks it. The `LinkButton` of Godot takes it only for a screen reader; `:focus_mode="Control.FocusMode.FOCUS_ACCESSIBILITY"` on the `<A>` gives that back.
+
 The same controls also accept Godot focus graph NodePath strings: `focusNext`, `focusPrevious`, `focusNeighborLeft`, `focusNeighborTop`, `focusNeighborRight`, and `focusNeighborBottom`. These map to `focus_next`, `focus_previous`, and directional `focus_neighbor_*` props, so keyboard Tab traversal and controller/D-pad traversal can be made explicit.
 
 `<Overlay>`, `<Modal>`, and `<Dialog>` accept `trapFocus` and `restoreFocus`, both enabled by default. When opened, they remember the current Godot focus owner, grab focus for the overlay/window root, and restore the previous focus owner when closed or unmounted. `<Overlay>` also applies self-looping Godot focus graph props on its backdrop root so Tab and directional focus cannot fall through to controls behind it. This is Godot-native containment, not browser DOM tab-order emulation.
@@ -566,7 +575,7 @@ Use explicit focus graph props for predictable traversal:
 </Button>
 ```
 
-Use Godot project input actions for shortcuts. Focused `<Pressable>` controls activate from `gui_input`; focused `<Form>` emits `submit` from `ui_accept` and optional `reset` from `ui_cancel`. For escape/back behavior, route `ui_cancel` to the current screen's `back()` handler, or handle Android/system back at the Godot project layer and call the same navigation function.
+Use Godot project input actions for shortcuts. A focused `<Pressable>`, `<Button>` or `<A>` is pressed by `ui_accept`; a focused `<Form>` emits `submit` from `ui_accept` and optional `reset` from `ui_cancel`. A key that is held does it once. In Godot 4.8 `ui_accept` is Enter and Space and `ui_cancel` is Escape; for a gamepad, add its button to `ui_accept` in the input map of the project. For escape/back behavior, route `ui_cancel` to the current screen's `back()` handler, or handle Android/system back at the Godot project layer and call the same navigation function.
 
 ```vue
 <Form :reset-on-cancel="true" @submit="save" @reset="back">
@@ -932,6 +941,8 @@ It supports `active`, `size`, `fill`, and `style`. When `active` is `false`, the
 
 Checkbox inputs now also accept `label`, which maps to the underlying Godot button text.
 
+A `disabled` range does not move by mouse, wheel or keys (`HSlider.editable` is off).
+
 ### Form and label scope
 
 `<Form>` maps to a focusable Godot `PanelContainer` with an inner `<Div>` content wrapper:
@@ -951,7 +962,7 @@ Checkbox inputs now also accept `label`, which maps to the underlying Godot butt
 </Form>
 ```
 
-It supports `disabled`, `submitOnAccept`, `resetOnCancel`, `style`, and `contentStyle`. When focused, `ui_accept` emits `submit` by default. `ui_cancel` emits `reset` only when `resetOnCancel` is enabled. This is a Godot input-action mapping, not a browser DOM submit event.
+It supports `disabled`, `submitOnAccept`, `resetOnCancel`, `style`, and `contentStyle`. When focused, `ui_accept` emits `submit` by default. `ui_cancel` emits `reset` only when `resetOnCancel` is enabled. This is a Godot input-action mapping, not a browser DOM submit event: Godot gives a key only to the control with the focus, so Enter in an `<Input>` of the form does not submit it.
 
 `<Label>` maps to Godot `Label` for text-only use, or to an inner `<Div>` wrapper when it also contains controls:
 
@@ -1031,6 +1042,8 @@ Routes are plain objects with `name`, optional `title`, `params`, and `meta`. Sl
 
 It supports `disabled`, `longPressDelay`, `minTouchTarget`, `style`, and default slot content. Events are `press`, `click`, `longPress`, `pressIn`, `pressOut`, `hoverIn`, `hoverOut`, `focus`, `blur`, and `stateChange`. The default slot also receives `{ hovered, pressed, focused, disabled }`.
 
+It is pressed by what presses a button in a browser: the main mouse button, a finger, Enter and Space (the action `ui_accept`). Other mouse buttons, the wheel and other keys do nothing. The release makes the `press`; there is none when the mouse leaves first, after a `longPress`, or when the system takes the finger away, as for a gesture of the system.
+
 ### SafeAreaView layout scope
 
 `<SafeAreaView>` pads content away from display cutouts and other unsafe edges. Godot reports them in pixels of the window (`DisplayServer.get_display_safe_area()`), and the padding is in the units of `Control` nodes. The component converts them with the transform that the root window really has, so the padding is right for each stretch mode and aspect, with `Window.content_scale_factor`, and with stretch disabled:
@@ -1106,7 +1119,7 @@ It supports `behavior` (`"padding"`, `"position"`, or `"height"`), `enabled`, `k
 </Overlay>
 ```
 
-It supports `v-model`, `closeOnClick`, `blockInput`, `trapFocus`, `restoreFocus`, `style`, and `contentStyle`, and emits `click` and `backdropClick`. It is a Godot `Control` overlay, not a DOM portal. Focus containment uses the backdrop root as a Godot focus sentinel; provide explicit focus graph props on inner controls when a complex overlay needs custom traversal.
+It supports `v-model`, `closeOnClick`, `blockInput`, `trapFocus`, `restoreFocus`, `style`, and `contentStyle`, and emits `click` and `backdropClick`. Both come once for each press of the main mouse button or a finger, and `closeOnClick` closes it then. The mouse moving over it, other buttons, the wheel and keys do nothing; to close it with Escape, handle `ui_cancel` in the app. It is a Godot `Control` overlay, not a DOM portal. Focus containment uses the backdrop root as a Godot focus sentinel; provide explicit focus graph props on inner controls when a complex overlay needs custom traversal.
 
 `<Modal>` maps to Godot `Window` and supports `v-model`, `title`, `width`, `height`, `minWidth`, `minHeight`, `exclusive`, `transient`, `popup`, `unresizable`, `trapFocus`, `restoreFocus`, and `style`:
 
