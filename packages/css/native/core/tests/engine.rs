@@ -2393,3 +2393,24 @@ fn a_text_that_lost_its_anonymous_box_leaves_the_next_one_with_that_number_alone
     let cached = page.engine.nodes[other].layout.as_ref().is_some_and(|state| !state.cache.is_empty());
     assert!(cached, "the layout of the other box stays");
 }
+
+#[test]
+fn a_later_direction_reaches_the_boxes_inside() {
+    let boxes = |page: &mut Page| [4, 5, 7].map(|id| page.rect(id));
+    let page = |outer: &str| {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", outer), (3, 2, "div", "", "display: flex"),
+            (4, 3, "div", "", "width: 20px; height: 10px"), (5, 3, "div", "", "width: 30px; height: 10px"),
+            (6, 2, "div", "", "direction: ltr"), (7, 6, "div", "", "width: 40px; height: 10px")]);
+        let places = boxes(&mut page);
+        (page, places)
+    };
+    let (mut changed, left) = page("");
+    let (_, right) = page("direction: rtl");
+    assert_eq!((left[0][0], right[0][0]), (0.0, 380.0));
+    // The box with a direction of its own keeps it.
+    assert_eq!(left[2], right[2]);
+    changed.engine.set_attribute(2, "style", Some("direction: rtl"));
+    assert_eq!(boxes(&mut changed), right);
+    changed.engine.set_attribute(2, "style", Some(""));
+    assert_eq!(boxes(&mut changed), left);
+}
