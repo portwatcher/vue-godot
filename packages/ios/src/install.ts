@@ -25,6 +25,7 @@ export const installIos = createMobileInstaller({
         ? `write the reason that iOS shows to the user into ${EXPORT_OPTIONS[service]} of the export preset`
         : 'nothing is missing',
     deepLinkHelp: `set ${SCHEMES_SETTING}, enable addons/${IOS_PLUGIN_NAME} in Project Settings > Plugins`,
+    customSchemesOnly: true,
     pluginHelp: `put addons/${IOS_PLUGIN_NAME} with its built libraries into the project and export again.`,
   },
 })

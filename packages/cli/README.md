@@ -284,9 +284,9 @@ Volar sees one unambiguous component definition.
 
 ### `doctor`
 
-Check local project setup, package specs and installed versions, the manually
-installed godot-js-runtime add-on, stock-Godot declarations,
-Vite/Volar configuration (including the `commonJsBundleFormat()` plugin, an
+Check the Node.js version (20 or newer), local project setup, package specs and
+installed versions, the manually installed godot-js-runtime add-on, stock-Godot
+declarations, Vite/Volar configuration (including the `commonJsBundleFormat()` plugin, an
 error on Vite 7 and later), export settings, migration risks, and
 plugin-backed API hints.
 
@@ -302,6 +302,18 @@ vue-godot doctor [dir] [options]
 | ---------------- | -------------------------------------------------------------------------- |
 | `--exports-only` | Only what matters for an export: permission warnings, a `dist/app.js` from `vue-godot dev` (error), and the desktop, Android and WebRTC checks below |
 | `--migration`    | Scan CSS/Vue source for web-to-Godot migration risks                       |
+
+For the device APIs that the source uses, `doctor` warns about:
+
+- **Android permissions** that no export preset has. A service of `@vue-godot/android`
+  that is on, such as `vue_godot_android/services/camera`, adds its permission itself.
+- **iOS texts**: every iOS preset needs `privacy/camera_usage_description` for the camera
+  and `privacy/microphone_usage_description` for the microphone. The plist keys in
+  `application/additional_plist_content` count too.
+- **Adapters** that nothing registers: neither `registerDeviceCapability()`, nor
+  `installAndroid()` and `installIos()` (camera, microphone, notifications), nor
+  `installDesktop()` (microphone). `getUserMedia()` with `video` always needs an adapter
+  of your own.
 
 For projects that depend on `@vue-godot/desktop`, `doctor` also checks:
 transparency and separate-window project settings against the features the

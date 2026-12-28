@@ -97,9 +97,10 @@ reads the texts of the exported app first, so a call rejects instead.
   `redirectPrefix`. iOS then asks the user whether the app may use the site to sign in.
   A page of `openInAppBrowser()` opens without this question.
 - **No https links.** Universal Links need a signed app and a file on the site; the
-  add-on has no setting for them. An https address in `redirectPrefix` rejects with
-  `export-misconfiguration`, also beside a custom scheme, so give only the custom scheme
-  on iOS.
+  add-on has no setting for them. An https address in `redirectPrefix` is ignored beside a
+  custom scheme, so one list serves both phones; the site must come back by the custom
+  scheme on iOS. Without a custom scheme in the list, or with one that is not in
+  `vue_godot_ios/deep_links/schemes`, the call rejects with `export-misconfiguration`.
 - **`leaveApp()` does nothing**: an app for iOS does not close itself. A back swipe that
   no handler takes does nothing.
 - **`setSystemBars()`** changes only the color of the text in the status bar. iOS has no

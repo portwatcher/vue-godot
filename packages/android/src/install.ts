@@ -17,6 +17,7 @@ export const installAndroid = createMobileInstaller({
     isServiceOn,
     serviceHelp: (service) => `set ${serviceSetting(service)}=true`,
     deepLinkHelp: DEEP_LINK_HELP,
+    customSchemesOnly: false,
     pluginHelp: `enable addons/${ANDROID_PLUGIN_NAME} in Project Settings > Plugins and export with gradle_build/use_gradle_build. Run \`vue-godot doctor\`.`,
   },
 })
