@@ -10,6 +10,9 @@ import {
 import { installBuiltRuntime, repoRoot } from '../smoke-utils.mjs'
 import { addProbe } from './hot-update-app.mjs'
 
+/** A timer that nobody ends. It has to stop with the code that started it. */
+const TICKS = "setInterval(() => Engine.set_meta('ticks', Number(Engine.get_meta('ticks', 0)) + 1), 50)"
+
 export const START = {
   title: 'one',
   /** Code in the `setup` of the root component and of the counter. */
@@ -45,7 +48,7 @@ const HTML_LOOK = `
   }`
 
 const mainScript = ({ imports, setup, look, state }) => `import { createApp } from '@vue-godot/runtime-tscn'
-import { MarginContainer, Node, VBoxContainer } from 'godot'
+import { Engine, MarginContainer, Node, VBoxContainer } from 'godot'
 import App from './App.vue'
 ${imports}
 ${state.mainCode}
@@ -133,7 +136,7 @@ const html = {
   hasRouter: true,
   files: (state) => ({
     'main.ts': mainScript({
-      imports: "import { htmlPlugin } from '@vue-godot/html'\nimport { router } from './router'\nimport './app.css'",
+      imports: `import { htmlPlugin } from '@vue-godot/html'\nimport { router } from './router'\nimport './app.css'\n${TICKS}`,
       setup: 'app.use(htmlPlugin)\n    app.use(router)\n    void router.push(router.options.history.location)',
       look: HTML_LOOK,
       state,
@@ -194,12 +197,13 @@ export default defineConfig(({ mode }) => ({
     'main.ts': `import { document } from './platform'
 import { SurfaceHost } from '@vue-godot/css/host'
 import { createApp, type App as VueApp } from 'vue'
-import { Control } from 'godot'
+import { Control, Engine } from 'godot'
 import loadStyles from 'virtual:vue-godot-css'
 import loadSheet from './sheet.css?table'
 import App from './App.vue'
 import { router } from './router'
 import './app.css'
+${TICKS}
 ${state.mainCode}
 
 const environment = { width: 800, height: 600, pixelRatio: 1, dark: false, reducedMotion: true, hover: true, safeArea: [0, 0, 0, 0] as [number, number, number, number] }
@@ -249,7 +253,8 @@ import { installDom } from '@vue-godot/dom'
 export const document = installDom()
 `,
     'router.ts': router,
-    'app.css': '@import "tailwindcss";\n',
+    // This project is in a folder that Git ignores, so Tailwind has to hear where the sources are.
+    'app.css': '@import "tailwindcss" source("./");\n',
     'sheet.css': `.card { row-gap: ${state.padding}px; }\n`,
     'App.vue': `<template>
   <div class="card flex flex-col ml-[${state.padding}px]">
@@ -301,7 +306,7 @@ export function createApp(route, directory) {
   if (route === 'web') {
     const scene = path.join(directory, 'app.tscn')
     fs.writeFileSync(scene, fs.readFileSync(scene, 'utf-8').replace('type="VBoxContainer"', 'type="Control"'))
-    const addon = process.env.VUEGODOT_CSS_ADDON ?? path.join(repoRoot, 'packages/css/addon/vuegodot_css')
+    const addon = process.env.CSS_ADDON ?? path.join(repoRoot, 'packages/css/addon/vuegodot_css')
     fs.cpSync(addon, path.join(directory, 'addons/vuegodot_css'), { recursive: true })
   }
   // The editor would write the list of the add-ons at its first start.

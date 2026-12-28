@@ -2,7 +2,7 @@
 //
 //   GODOT_BIN=… GODOT_JS_RUNTIME_ADDON=… node scripts/smoke-hot-update.mjs [nodes] [html] [web] [--saves 100]
 //
-// `web` needs the add-on of @vue-godot/css, from `npm run build:native --workspace=packages/css` or in VUEGODOT_CSS_ADDON.
+// `web` needs the add-on of @vue-godot/css, from `npm run build:native --workspace=packages/css` or in CSS_ADDON.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -95,6 +95,15 @@ async function checkRoute(route, godot) {
     await save('repair', { readyCode: '' }, ['title three', 'app 0', `${child} 6`])
     log(`a change of the root script opens the app again${hasRouter ? ' on the same page' : ''}`)
 
+    // `setInterval` belongs to @vue-godot/browser, which only the apps with a router use.
+    const ticks = async () => {
+      const from = await app.ask('meta', { key: 'ticks' })
+      const start = Date.now()
+      await app.settle(500)
+      return ((await app.ask('meta', { key: 'ticks' })) - from) / ((Date.now() - start) / 1000)
+    }
+    const ticksBefore = hasRouter ? await ticks() : 0
+
     // Three kinds of saves in turn. The first round fills caches that stay.
     const counts = []
     for (let i = 0; i < SAVES; i++) {
@@ -112,6 +121,10 @@ async function checkRoute(route, godot) {
         const growth = counts.at(-1)[name] - counts[0][name]
         assert(growth <= most, `${name} grew by ${growth} in ${SAVES} saves`)
       }
+    }
+    if (hasRouter) {
+      const ticksNow = await ticks()
+      assert(ticksBefore > 10 && ticksNow < ticksBefore * 1.3, `a timer of old code goes on: ${ticksBefore} and now ${ticksNow} ticks in a second`)
     }
     log(`${SAVES} more saves left nothing behind`)
     for (const [kind, list] of Object.entries(times)) log(`${kind}: ${median(list)} ms from the save to the screen, at most ${Math.max(...list)} (${list.length} saves)`)

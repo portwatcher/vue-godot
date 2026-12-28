@@ -92,8 +92,9 @@ export class DevOutput {
     this.leaving = []
     fs.rmSync(this.folder, { recursive: true, force: true })
     fs.mkdirSync(this.folder, { recursive: true })
-    // The editor must not import these files, and an export must not contain them.
+    // The editor must not import these files, and an export must not contain them. Git and Tailwind have nothing to find here either.
     fs.writeFileSync(path.join(this.folder, '.gdignore'), '')
+    fs.writeFileSync(path.join(this.folder, '.gitignore'), '*\n')
     fs.cpSync(this.client, path.join(this.folder, DEV_FILES.client), { recursive: true })
   }
 

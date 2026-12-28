@@ -33,6 +33,7 @@ export function vueGodotCss(): Plugin[] {
   const texts = new Map<string, string>()
   /** During development: the CSS in the code that Vite has of each table module. */
   const compiled = new Map<string, string>()
+  /** What the terminal has shown already. */
   const warned = new Set<string>()
   let isDevelopment = false
 
@@ -44,11 +45,10 @@ export function vueGodotCss(): Plugin[] {
   }
   const compile = (css: string, warn: (message: string) => void): string => {
     const { table, warnings } = compileCss(css)
-    for (const { kind, message } of warnings) {
-      const text = `${kind}: ${message}`
-      if (!isDevelopment || !warned.has(text)) warn(text)
-      warned.add(text)
-    }
+    // Tailwind alone has twenty selectors for parts of other browsers. A list says it in one line, and once.
+    const news = warnings.map(({ kind, message }) => `${kind} ${message}`).filter((text) => !warned.has(text))
+    for (const text of news) warned.add(text)
+    if (news.length > 0) warn(`The CSS engine leaves out: ${news.join(', ')}`)
     return base64(table)
   }
 
