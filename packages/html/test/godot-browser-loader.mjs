@@ -101,6 +101,67 @@ export function load(url, context, nextLoad) {
           }
         }
 
+        // As in Godot, only the action event has the name of an action.
+        const ACTION_KEYS = { ui_accept: [4194309, 32], ui_cancel: [4194305] }
+
+        export class InputEvent {
+          static DEVICE_ID_EMULATION = -1
+
+          static is_instance(value) {
+            return value instanceof this
+          }
+
+          device = 0
+          pressed = false
+
+          is_action() {
+            return false
+          }
+
+          is_action_pressed(action, allowEcho = false) {
+            return this.is_action(action) && this.pressed && (allowEcho || !this.echo)
+          }
+
+          is_action_released(action) {
+            return this.is_action(action) && !this.pressed
+          }
+        }
+
+        export class InputEventAction extends InputEvent {
+          action = ''
+
+          is_action(action) {
+            return this.action === action
+          }
+        }
+
+        export class InputEventKey extends InputEvent {
+          keycode = 0
+          echo = false
+
+          is_action(action) {
+            return ACTION_KEYS[action]?.includes(this.keycode) === true
+          }
+        }
+
+        export class InputEventMouseMotion extends InputEvent {}
+
+        export class InputEventMouseButton extends InputEvent {
+          button_index = 0
+          canceled = false
+        }
+
+        export class InputEventScreenTouch extends InputEvent {
+          index = 0
+          canceled = false
+        }
+
+        export const MouseButton = {
+          MOUSE_BUTTON_LEFT: 1,
+          MOUSE_BUTTON_RIGHT: 2,
+          MOUSE_BUTTON_WHEEL_UP: 4,
+        }
+
         export class Callable {
           constructor(value) {
             const source = value instanceof Callable ? value._source : value

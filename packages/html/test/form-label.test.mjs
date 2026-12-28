@@ -6,6 +6,8 @@ import { h } from '@vue/runtime-core'
 register(new URL('./godot-browser-loader.mjs', import.meta.url).href)
 
 const { Div, Form, Label } = await import('../dist/index.js')
+const { actionEvent, keyEvent, KEY_A, KEY_ENTER, KEY_ESCAPE, KEY_SPACE } =
+  await import('./input-events.mjs')
 
 function defaultSlotChildren(vnode) {
   return typeof vnode.children?.default === 'function'
@@ -75,16 +77,26 @@ test('Form emits submit and reset for Godot UI actions', () => {
     [],
     emitted,
   )
-  const submitEvent = { pressed: true, action: 'ui_accept' }
-  const resetEvent = { pressed: true, action: 'ui_cancel' }
+  const enter = keyEvent({ keycode: KEY_ENTER, pressed: true })
+  const space = keyEvent({ keycode: KEY_SPACE, pressed: true })
+  const escape = keyEvent({ keycode: KEY_ESCAPE, pressed: true })
+  const action = actionEvent({ action: 'ui_accept', pressed: true })
 
-  vnode.props.onGuiInput(submitEvent)
-  vnode.props.onGuiInput({ pressed: true, echo: true, action: 'ui_accept' })
-  vnode.props.onGuiInput(resetEvent)
+  vnode.props.onGuiInput(enter)
+  vnode.props.onGuiInput(
+    keyEvent({ keycode: KEY_ENTER, pressed: true, echo: true }),
+  )
+  vnode.props.onGuiInput(keyEvent({ keycode: KEY_ENTER, pressed: false }))
+  vnode.props.onGuiInput(space)
+  vnode.props.onGuiInput(keyEvent({ keycode: KEY_A, pressed: true }))
+  vnode.props.onGuiInput(escape)
+  vnode.props.onGuiInput(action)
 
   assert.deepEqual(emitted, [
-    ['submit', submitEvent],
-    ['reset', resetEvent],
+    ['submit', enter],
+    ['submit', space],
+    ['reset', escape],
+    ['submit', action],
   ])
 })
 
@@ -100,8 +112,8 @@ test('Form ignores input when disabled', () => {
   )
 
   assert.equal(vnode.props.focus_mode, 0)
-  vnode.props.onGuiInput({ pressed: true, action: 'ui_accept' })
-  vnode.props.onGuiInput({ pressed: true, action: 'ui_cancel' })
+  vnode.props.onGuiInput(keyEvent({ keycode: KEY_ENTER, pressed: true }))
+  vnode.props.onGuiInput(keyEvent({ keycode: KEY_ESCAPE, pressed: true }))
   assert.deepEqual(emitted, [])
 })
 

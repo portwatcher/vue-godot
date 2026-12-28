@@ -6,6 +6,19 @@ import { h } from '@vue/runtime-core'
 register(new URL('./godot-browser-loader.mjs', import.meta.url).href)
 
 const { Pressable } = await import('../dist/index.js')
+const {
+  emulatedMouseEvent,
+  keyEvent,
+  KEY_A,
+  KEY_ENTER,
+  KEY_SPACE,
+  mouseButtonEvent,
+  mouseMotionEvent,
+  touchEvent,
+} = await import('./input-events.mjs')
+
+const namesOf = (emitted) =>
+  emitted.map(([name]) => name).filter((name) => name !== 'stateChange')
 
 function renderPressable(props = {}, emitted = [], slotStates = []) {
   const render = Pressable.setup(props, {
@@ -59,8 +72,8 @@ test('Pressable renders a focusable PanelContainer with state slot props', () =>
 test('Pressable emits hover, focus, press, and click events', () => {
   const emitted = []
   const vnode = renderPressable({}, emitted)
-  const downEvent = { pressed: true, button_index: 1 }
-  const upEvent = { pressed: false, button_index: 1 }
+  const downEvent = mouseButtonEvent({ pressed: true, button_index: 1 })
+  const upEvent = mouseButtonEvent({ pressed: false, button_index: 1 })
 
   vnode.props.onMouseEntered()
   vnode.props.onFocusEntered()
@@ -108,8 +121,8 @@ test('Pressable emits hover, focus, press, and click events', () => {
 test('Pressable emits longPress without a follow-up press', async () => {
   const emitted = []
   const vnode = renderPressable({ longPressDelay: 0 }, emitted)
-  const downEvent = { pressed: true, keycode: 32 }
-  const upEvent = { pressed: false, keycode: 32 }
+  const downEvent = keyEvent({ pressed: true, keycode: KEY_SPACE })
+  const upEvent = keyEvent({ pressed: false, keycode: KEY_SPACE })
 
   vnode.props.onGuiInput(downEvent)
   await new Promise((resolve) => setTimeout(resolve, 5))
@@ -146,7 +159,53 @@ test('Pressable ignores input when disabled', () => {
 
   vnode.props.onMouseEntered()
   vnode.props.onFocusEntered()
-  vnode.props.onGuiInput({ pressed: true, button_index: 1 })
+  vnode.props.onGuiInput(mouseButtonEvent({ pressed: true, button_index: 1 }))
 
   assert.deepEqual(emitted, [])
+})
+
+test('Pressable is pressed by what presses a button in a browser', () => {
+  const emitted = []
+  const { onGuiInput } = renderPressable({}, emitted).props
+  const pressAndRelease = (create, fields) => {
+    onGuiInput(create({ ...fields, pressed: true }))
+    onGuiInput(create({ ...fields, pressed: false }))
+  }
+
+  onGuiInput(mouseMotionEvent())
+  pressAndRelease(mouseButtonEvent, { button_index: 2 })
+  pressAndRelease(mouseButtonEvent, { button_index: 4 })
+  pressAndRelease(keyEvent, { keycode: KEY_A })
+  assert.deepEqual(emitted, [])
+
+  const once = ['pressIn', 'pressOut', 'press', 'click']
+  pressAndRelease(mouseButtonEvent, { button_index: 1 })
+  pressAndRelease(touchEvent)
+  pressAndRelease(keyEvent, { keycode: KEY_ENTER })
+  assert.deepEqual(namesOf(emitted), [...once, ...once, ...once])
+})
+
+test('Pressable takes a tap once, with the mouse events that Godot makes of it', () => {
+  const emitted = []
+  const { onGuiInput } = renderPressable({}, emitted).props
+
+  for (const pressed of [true, false]) {
+    onGuiInput(touchEvent({ pressed }))
+    onGuiInput(emulatedMouseEvent({ pressed }))
+  }
+
+  assert.deepEqual(namesOf(emitted), ['pressIn', 'pressOut', 'press', 'click'])
+})
+
+test('Pressable does not end a press for another button, and a canceled touch is no press', () => {
+  const emitted = []
+  const { onGuiInput } = renderPressable({}, emitted).props
+
+  onGuiInput(touchEvent({ pressed: true }))
+  onGuiInput(mouseButtonEvent({ pressed: false, button_index: 2 }))
+  onGuiInput(keyEvent({ pressed: false, keycode: KEY_A }))
+  assert.deepEqual(namesOf(emitted), ['pressIn'])
+
+  onGuiInput(touchEvent({ pressed: false, canceled: true }))
+  assert.deepEqual(namesOf(emitted), ['pressIn', 'pressOut'])
 })

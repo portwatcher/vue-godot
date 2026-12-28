@@ -6,7 +6,7 @@ import {
 } from '../utils/backgroundStyle.js'
 import { useBackgroundTexture } from '../utils/backgroundTexture.js'
 import { applyCommonControlStyleProps } from '../utils/controlStyle.js'
-import { FocusMode, readPressedState } from '../utils/controlInput.js'
+import { FocusMode, readButtonPress } from '../utils/controlInput.js'
 import {
   applyAutoFocusProp,
   applyFocusTraversalProps,
@@ -185,11 +185,11 @@ export const Pressable = defineComponent({
           if (props.disabled === true) {
             return
           }
-          const pressedState = readPressedState(event)
-          if (pressedState === true) {
+          const input = readButtonPress(event)
+          if (input === 'press') {
             beginPress(event)
-          } else if (pressedState === false) {
-            endPress(event, true)
+          } else if (input) {
+            endPress(event, input === 'release')
           }
         },
       }

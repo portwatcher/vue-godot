@@ -180,7 +180,9 @@ test('Input disabled controls suppress model updates', () => {
   assert.equal(text.props.editable, false)
   assert.equal(checkbox.props.disabled, true)
   assert.equal(radio.props.disabled, true)
-  assert.equal(range.props.disabled, true)
+  // A slider of Godot has no `disabled`.
+  assert.equal(range.props.editable, false)
+  assert.equal('disabled' in range.props, false)
 
   text.props.onTextChanged('ignored')
   checkbox.props.onToggled(true)
