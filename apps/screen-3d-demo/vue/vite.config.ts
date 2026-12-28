@@ -45,8 +45,6 @@ export default defineConfig({
   plugins: [
     // godot-js-runtime reads app.js as CommonJS only behind its format banner
     commonJsBundleFormat(),
-    // Compiles the CSS of the web pages for the engine of @vue-godot/css
-    vueGodotCss(),
     // A web page compiles as for a browser
     vue({ include: pages }),
     vue({
@@ -64,6 +62,8 @@ export default defineConfig({
         },
       },
     }),
+    // Compiles the CSS of the web pages for the engine of @vue-godot/css. After vue()
+    vueGodotCss(),
   ],
   define: {
     'process.env.NODE_ENV': '"production"',

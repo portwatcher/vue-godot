@@ -3,12 +3,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import vue from '@vitejs/plugin-vue'
 import { build } from 'vite'
 import { compileCss } from '../dist/compiler/index.js'
 import { vueGodotCss } from '../dist/vite.js'
 
 /** Builds an app of these files. Returns the code and what the terminal shows. */
-async function bundle(files) {
+async function bundle(files, plugins = [vueGodotCss()]) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vue-godot-css-')))
   try {
     for (const [name, text] of Object.entries({ 'package.json': '{ "name": "app" }', ...files })) fs.writeFileSync(path.join(root, name), text)
@@ -17,12 +18,12 @@ async function bundle(files) {
       configFile: false,
       root,
       logLevel: 'silent',
-      plugins: [vueGodotCss()],
+      plugins,
       build: {
         write: false,
         minify: false,
         lib: { entry: 'main.js', formats: ['cjs'], fileName: () => 'app.js' },
-        rollupOptions: { external: ['godot'], onwarn: ({ message }) => warnings.push(message) },
+        rollupOptions: { external: ['godot', 'vue'], onwarn: ({ message }) => warnings.push(message) },
       },
     })
     return { code: output.filter(({ type }) => type === 'chunk').map(({ code }) => code).join('\n'), warnings }
@@ -71,4 +72,15 @@ test('the terminal shows once what the engine leaves out', async () => {
   })
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /The CSS engine leaves out: .*-moz-range-thumb/)
+})
+
+test('scoped styles keep their scope', async () => {
+  const files = {
+    'main.js': "import load from 'virtual:vue-godot-css'\nimport App from './App.vue'\nexport { load, App }",
+    'App.vue': '<template><p class="a"></p></template>\n<style scoped>.a { color: red }</style>\n',
+  }
+  const { code } = await bundle(files, [vue(), vueGodotCss()])
+  const [, scope] = /\["__scopeId", "(data-v-\w+)"\]/.exec(code)
+  assert.deepEqual(tablesIn(code), [tableOf(`\n.a[${scope}] { color: red }\n`.trim())])
+  await assert.rejects(bundle(files, [vueGodotCss(), vue()]), /has to come after vue\(\)/)
 })

@@ -42,4 +42,4 @@ Templates of Godot nodes and of web pages compile in different ways, so
 [`vite.config.ts`](vue/vite.config.ts) has the Vue plugin twice: files in a `page` folder are web
 pages. Here `vue` is the whole package and not only its core, because a web page needs the DOM part.
 [`platform.ts`](vue/src/platform.ts) comes first: Vue reads `document` once, when it is loaded.
-The font and the compiled CSS go to `dist/`. For an export, add `dist/*` to the files to include.
+`vueGodotCss()` compiles the CSS of the page, and the script has the tables and the font inside. So an export needs no more files.

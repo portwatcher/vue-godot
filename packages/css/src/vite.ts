@@ -113,6 +113,13 @@ export function vueGodotCss(): Plugin[] {
   const collect: Plugin = {
     name: 'vue-godot-css',
     // Without `enforce` it runs after the plugin of Vite that makes CSS of Sass and puts imports together, and before the one that takes the CSS away.
+    // Vue adds the attributes of scoped styles between the two, in the place that the config gives it.
+    configResolved({ plugins }) {
+      const names = plugins.map(({ name }) => name)
+      if (names.lastIndexOf('vite:vue') > names.indexOf(collect.name)) {
+        throw new Error('vueGodotCss() has to come after vue() in the plugins of the Vite config. Before it, <style scoped> would count for the whole page.')
+      }
+    },
     transform(code, id) {
       if (CSS_FILE.test(id) && !/[?&](?:raw|url)\b/.test(id)) texts.set(id, code)
     },

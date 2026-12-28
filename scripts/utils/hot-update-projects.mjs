@@ -175,7 +175,7 @@ import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'
 import { defineConfig } from 'vite'
 
 export default defineConfig(({ mode }) => ({
-  plugins: [commonJsBundleFormat(), tailwindcss(), vueGodotCss(), vue()],
+  plugins: [commonJsBundleFormat(), tailwindcss(), vue(), vueGodotCss()],
   define: {
     'process.env': {},
     'process.env.NODE_ENV': JSON.stringify(mode),
