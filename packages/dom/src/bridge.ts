@@ -15,6 +15,7 @@ import {
   CompositionEvent,
   dispatch,
   Event,
+  type EventTarget,
   FocusEvent,
   InputEvent,
   KeyboardEvent,
@@ -60,6 +61,8 @@ const AGAIN_MS = 500
 const AGAIN_PX = 16
 /** Wanted without any listener: default actions, `activeElement` and dialogs need them. */
 const ALWAYS: readonly HostEventType[] = ['click', 'keydown', 'focusin', 'focusout', 'input', 'change', 'dismiss']
+/** The user works in the window. A `pointerdown` comes only when somebody listens to it. */
+const USES = new Set<HostEventType>(['pointerdown', 'click', 'keydown'])
 /** Wanted for `:hover` and `:active`: always with a mouse, and on a touch screen when a script asks for the first time. */
 const STATES: readonly HostEventType[] = ['pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel']
 
@@ -78,6 +81,13 @@ export interface ScreenLink {
   /** A texture of the page has a new picture. The engine draws nothing for it. */
   pictureChanged(): void
 }
+
+/**
+ * A press or a key came although the window of this page did not say that it has the keyboard. The user works in it then, until it loses
+ * the keyboard or another window of the app is in use: a window that never takes the keyboard, or only for a text field, would keep the
+ * events of the focus from its page for ever.
+ */
+let inUse: Bridge | null = null
 
 /**
  * Connects one document with one engine surface.
@@ -163,7 +173,9 @@ export class Bridge {
     if (this.host) throw new Error('The document already has a host')
     this.host = host
     host.onEvent = (event) => this.receive(event)
-    host.onWindowBlur = () => this.closeLists()
+    host.onWindowBlur = () => this.leaveWindow()
+    host.onWindowFocus = () => this.setInUse(inUse === this ? this : null)
+    this.hasWindow = this.hasWindowNow
     const root = this.document.documentElement
     this.write(root, 0)
     host.batch.setRoot(root._id)
@@ -190,6 +202,8 @@ export class Bridge {
     this.host?.flush()
     host.onEvent = null
     host.onWindowBlur = null
+    host.onWindowFocus = null
+    if (inUse === this) inUse = null
     this.host = null
     this.lost = null
     this.captures.clear()
@@ -332,6 +346,55 @@ export class Bridge {
     this.screen?.keysChanged()
   }
 
+  // -------------------------------------------------------------- window
+  /** For `document.hasFocus()`. While it is false no element gets an event of the focus, as in Chrome. */
+  hasWindow = true
+  private isShown = true
+  private get hasWindowNow(): boolean {
+    return this.isShown && (inUse === this || (this.host?.isWindowFocused ?? true))
+  }
+  /** Ends the use of the window before, and says which one the user works in. */
+  private setInUse(next: Bridge | null): void {
+    const old = inUse
+    inUse = next
+    if (old !== next) old?.checkWindow()
+    this.checkWindow()
+  }
+  /** Tells the page when that changed. `document.activeElement` stays, and gets the focus back with the window. */
+  private checkWindow(): void {
+    const has = this.hasWindowNow
+    if (has === this.hasWindow) return
+    this.hasWindow = has
+    const { active } = this
+    const view = this.document._window
+    if (has) {
+      this.send(view, new FocusEvent('focus'))
+      // Not to an element that a listener of `window` gave the focus: that one has its events.
+      if (active && this.active === active) this.sendFocus(active, true)
+      return
+    }
+    if (active) {
+      if (active._commitText()) this.send(active, new Event('change', { bubbles: true }))
+      this.sendFocus(active, false)
+    }
+    this.send(view, new FocusEvent('blur'))
+  }
+  /** The app is in the background, or back. The engine may not have the time to say that the window lost the keyboard. */
+  show(on: boolean): void {
+    this.isShown = on
+    if (!on) this.leaveWindow()
+    else this.checkWindow()
+  }
+  private leaveWindow(): void {
+    if (inUse === this) inUse = null
+    this.closeLists()
+    this.checkWindow()
+  }
+  private sendFocus(target: Element, gained: boolean, relatedTarget: Element | null = null): void {
+    this.send(target, new FocusEvent(gained ? 'focus' : 'blur', { composed: true, relatedTarget }))
+    this.send(target, new FocusEvent(gained ? 'focusin' : 'focusout', { bubbles: true, composed: true, relatedTarget }))
+  }
+
   // ----------------------------------------------------------- top layer
   leaveTopLayer(element: Element): void {
     const at = this.layers.indexOf(element)
@@ -352,7 +415,7 @@ export class Bridge {
   }
   /**
    * The window lost the keyboard, or the user pressed next to the 3D screen. As in Chrome, a list, a palette, a menu and the text of a `title` close, and the page learns nothing
-   * of it. Its dialogs and the message below a control stay.
+   * of that. Its dialogs and the message below a control stay.
    */
   closeLists(): void {
     this.tooltip.leave()
@@ -518,7 +581,7 @@ export class Bridge {
     return { prevented: this.deliver(event, node) }
   }
 
-  private send(target: Node, event: Event): boolean {
+  private send(target: EventTarget, event: Event): boolean {
     event.isTrusted = true
     return dispatch(target, event)
   }
@@ -531,6 +594,7 @@ export class Bridge {
 
   /** Returns true when the engine has to skip its own reaction. */
   private deliver(event: HostEvent, target: Element): boolean {
+    if (!this.hasWindow && USES.has(event.type)) this.setInUse(this)
     switch (event.type) {
       case 'pointerover':
       case 'pointerout':
@@ -580,8 +644,7 @@ export class Bridge {
         // The element that gets the focus comes next.
         if (!gained && relatedTarget) this.active = null
         else this.setActive(gained ? target : null)
-        this.send(target, new FocusEvent(gained ? 'focus' : 'blur', { composed: true, relatedTarget }))
-        this.send(target, new FocusEvent(event.type, { bubbles: true, composed: true, relatedTarget }))
+        if (this.hasWindow) this.sendFocus(target, gained, relatedTarget)
         return false
       }
       case 'beforeinput':

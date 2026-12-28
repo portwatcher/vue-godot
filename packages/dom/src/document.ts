@@ -92,11 +92,14 @@ export class Document extends ParentNode {
   setEnvironment(environment: Environment): void {
     this._window.setEnvironment(environment, this._bridge.host)
   }
-  /** Call it when the app goes to the background and comes back. */
+  /** Call it when the app goes to the background and comes back. The window has no focus while it is hidden. */
   setVisibility(state: 'visible' | 'hidden'): void {
     if (state === this.visibilityState) return
+    const isShown = state === 'visible'
+    if (!isShown) this._bridge.show(false)
     this.visibilityState = state
     this.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    if (isShown) this._bridge.show(true)
   }
 
   // ---------------------------------------------------------------- back
@@ -187,8 +190,9 @@ export class Document extends ParentNode {
   get activeElement(): Element {
     return this._bridge.active ?? this.body
   }
+  /** Whether the window of this document has the keyboard. */
   hasFocus(): boolean {
-    return this.visibilityState === 'visible'
+    return this._bridge.hasWindow
   }
   get hidden(): boolean {
     return this.visibilityState === 'hidden'

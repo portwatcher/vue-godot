@@ -296,6 +296,10 @@ export interface ElementHost {
    * the document stays where it is.
    */
   onWindowBlur: (() => void) | null
+  /** The window has the keyboard again, or for the first time. Not after a loss that ended in the same frame. */
+  onWindowFocus: (() => void) | null
+  /** Whether the window has the keyboard, as the calls of `onWindowBlur` and `onWindowFocus` say. True without a window. */
+  readonly isWindowFocused: boolean
 
   // ------------------------------------------------------------- top layer
   /** Paints the element and its `::backdrop` above the whole document, in the order of the calls. */
