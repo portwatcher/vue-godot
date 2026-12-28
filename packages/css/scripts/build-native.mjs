@@ -1,19 +1,22 @@
 // Builds the vuegodot_css GDExtension: the Rust core, then the godot-cpp shell.
 //
-//   node scripts/build-native.mjs [--platform macos|windows|android] [--target template_debug|template_release|all] [--arch arm64|x86_64]
+//   node scripts/build-native.mjs [--platform macos|windows|android|ios] [--target template_debug|template_release|all]
+//                                 [--arch arm64|x86_64] [--simulator arm64|x86_64|arm64,x86_64]
 //
 // macOS libraries need a Mac, Windows ones need Windows x64 with Visual Studio 2022 (the x64 C++ tools and the Windows
 // SDK); Android ones build on macOS and Linux. Android needs the Rust target of the architecture (`rustup target add`)
 // and the NDK of deps.lock.json, from ANDROID_NDK_ROOT or the Android SDK. CI builds with that one; without it a local
-// build takes NDK 27.1 and says so. Linux and iOS would use the same two steps with another Rust target and another SCons
-// platform.
+// build takes NDK 27.1 and says so. Linux would use the same two steps with another Rust target and another SCons platform.
+//
+// iOS needs a Mac with Xcode and the Rust target of each slice. The result is an XCFramework for the device (always arm64) and
+// for the simulators of `--simulator`, by default the one of this Mac.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { buildShell, hostPlatform, run, TARGETS } from '../../../scripts/utils/native-addon.mjs'
+import { buildIosShell, buildShell, hostPlatform, IOS_VERSION, iosSlices, run, TARGETS } from '../../../scripts/utils/native-addon.mjs'
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const nativeRoot = path.join(packageRoot, 'native')
@@ -22,6 +25,7 @@ const RUST_TARGETS = {
   windows: { x86_64: 'x86_64-pc-windows-msvc' },
   android: { arm64: 'aarch64-linux-android', x86_64: 'x86_64-linux-android' },
 }
+const IOS_RUST_TARGETS = { 'device-arm64': 'aarch64-apple-ios', 'simulator-arm64': 'aarch64-apple-ios-sim', 'simulator-x86_64': 'x86_64-apple-ios' }
 const LOCK_FILE = path.resolve(packageRoot, '../godot-js-runtime/native/deps.lock.json')
 const NDK_VERSION = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8')).toolchains.androidNdk
 const LOCAL_NDK_VERSION = '27.1.12297006'
@@ -48,39 +52,56 @@ function pinnedRustc() {
   return {}
 }
 
+/** Builds the core and gives the path of its library for the SConstruct. */
+function buildCore(rustTarget, env = {}) {
+  run('cargo', ['build', '--release', '--locked', '--jobs', String(jobs), '--target', rustTarget, '--manifest-path', 'core/Cargo.toml'], {
+    cwd: nativeRoot,
+    env: { ...process.env, ...pinnedRustc(), ...env },
+  })
+  return `core/target/${rustTarget}/release/${rustTarget.endsWith('-msvc') ? 'vuegodot_css_core.lib' : 'libvuegodot_css_core.a'}`
+}
+
 const { values } = parseArgs({
   options: {
     platform: { type: 'string', default: process.platform === 'win32' ? 'windows' : 'macos' },
     target: { type: 'string', default: 'template_release' },
     arch: { type: 'string', default: process.arch === 'arm64' ? 'arm64' : 'x86_64' },
+    simulator: { type: 'string', default: process.arch === 'arm64' ? 'arm64' : 'x86_64' },
   },
 })
-const rustTarget = RUST_TARGETS[values.platform]?.[values.arch]
-if (!rustTarget) throw new Error(`Unknown platform or architecture: ${values.platform} ${values.arch}`)
-const android = values.platform === 'android'
-const windows = values.platform === 'windows'
-if (android ? process.platform === 'win32' : values.platform !== hostPlatform()) {
-  throw new Error(`Cannot build ${values.platform} libraries on ${process.platform}`)
-}
 const jobs = Math.min(6, os.availableParallelism())
+const targets = values.target === 'all' ? TARGETS : [values.target]
+const bin = path.join(packageRoot, 'addon/vuegodot_css/bin')
 
-run('cargo', ['build', '--release', '--locked', '--jobs', String(jobs), '--target', rustTarget, '--manifest-path', 'core/Cargo.toml'], {
-  cwd: nativeRoot,
-  env: {
-    ...process.env,
-    ...pinnedRustc(),
-    // godot-cpp links the C++ runtime statically, so the core must not ask for the DLL of it.
-    ...(windows ? { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static' } : {}),
-  },
-})
-const core = windows ? 'vuegodot_css_core.lib' : 'libvuegodot_css_core.a'
-await buildShell({
-  nativeRoot,
-  bin: path.join(packageRoot, 'addon/vuegodot_css/bin'),
-  platform: values.platform,
-  arch: values.arch,
-  targets: values.target === 'all' ? TARGETS : [values.target],
-  jobs,
-  sconsArguments: [...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []), `core=core/target/${rustTarget}/release/${core}`],
-  env: android ? androidEnvironment() : process.env,
-})
+if (values.platform === 'ios') {
+  if (process.platform !== 'darwin') throw new Error('iOS libraries need a Mac with Xcode')
+  await buildIosShell({
+    nativeRoot,
+    bin,
+    name: 'vuegodot_css',
+    slices: iosSlices(values.simulator.split(',')),
+    targets,
+    jobs,
+    sconsArguments: ({ folder }) => [`core=${buildCore(IOS_RUST_TARGETS[folder], { IPHONEOS_DEPLOYMENT_TARGET: IOS_VERSION })}`],
+  })
+} else {
+  const rustTarget = RUST_TARGETS[values.platform]?.[values.arch]
+  if (!rustTarget) throw new Error(`Unknown platform or architecture: ${values.platform} ${values.arch}`)
+  const android = values.platform === 'android'
+  const windows = values.platform === 'windows'
+  if (android ? process.platform === 'win32' : values.platform !== hostPlatform()) {
+    throw new Error(`Cannot build ${values.platform} libraries on ${process.platform}`)
+  }
+  // godot-cpp links the C++ runtime statically, so the core must not ask for the DLL of it.
+  const core = buildCore(rustTarget, windows ? { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static' } : {})
+  await buildShell({
+    nativeRoot,
+    bin,
+    platform: values.platform,
+    arch: values.arch,
+    targets,
+    jobs,
+    sconsArguments: [...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []), `core=${core}`],
+    env: android ? androidEnvironment() : process.env,
+  })
+}

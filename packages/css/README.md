@@ -37,6 +37,22 @@ npm run build:native --workspace=packages/css -- --platform android --arch x86_6
 
 An app that you export in debug mode also needs the libraries of `--target template_debug`. So does the editor. `--target all` builds both.
 
+### iOS
+
+No release has the libraries for iOS yet. Build them on a Mac with Xcode, for the device and the simulator of this Mac:
+
+```bash
+rustup target add --toolchain 1.94.0 aarch64-apple-ios aarch64-apple-ios-sim
+npm run build:native --workspace=packages/css -- --platform ios --target all
+```
+
+`--simulator arm64,x86_64` builds both simulators and also needs the target `x86_64-apple-ios`. Without these two files an export
+for iOS stops, because `vuegodot_css.gdextension` names them.
+
+iOS 18 and later have Chinese letters in a format of Apple only, which Godot cannot read. The engine then asks Core Text for the
+outlines and writes a TrueType font of them into the caches of the app. This takes about a second for each weight, once. The font
+stays on the device of the user.
+
 Turn on the project setting `internationalization/locale/include_text_server_data`. Without it, exported apps cannot wrap Chinese,
 Japanese and other text without spaces.
 
@@ -132,7 +148,7 @@ The Godot class of the add-on, a `Control`.
 
 | Command | Description |
 |---|---|
-| `npm test` | Compiler, batch and font collection tests. The last ones need a C++ compiler |
+| `npm test` | Compiler, batch and font collection tests. The last ones need a C++ compiler. On a Mac it also draws every letter of the font that the engine writes for iOS, and compares it with the font of the system |
 | `npm run test:core` | Rust tests of the core, without Godot. `random.rs` changes documents at random: nothing may panic or go on for ever, every box has a place, and the result is that of a new document. `VGCSS_RANDOM_SECONDS=300` makes it longer, `VGCSS_RANDOM_SEED` starts at another document |
 | `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file`. `--min 95` makes it a test that fails below 95 %, `--shipped` loads the add-on as an app does |

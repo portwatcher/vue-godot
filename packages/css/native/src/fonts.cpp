@@ -2,6 +2,10 @@
 
 #include "system_fonts.h"
 
+#ifdef IOS_ENABLED
+#include "apple_outlines.h"
+#endif
+
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/os.hpp>
 
@@ -137,20 +141,20 @@ bool is_apple_only(const String &path) {
 
 struct Script {
 	/// Name of the script for the system, the suffix of the fonts that hold several languages in one file, and the
-	/// fonts of macOS and of Windows.
+	/// fonts of macOS and iOS, and of Windows.
 	const char *code;
 	const char *suffix;
-	const char *mac;
+	const char *apple;
 	const char *windows;
-	/// The font of macOS where Godot cannot read the first one. Every Mac has it.
+	/// The font of macOS where Godot cannot read the first one. Every Mac has it, and no iPhone.
 	const char *mac_spare = nullptr;
 
 	/// The fonts that this system always has for the script, best first. Empty where the system has to be asked for each letter.
 	PackedStringArray fonts() const {
 		const String system = OS::get_singleton()->get_name();
 		PackedStringArray out;
-		if (system == "macOS") {
-			out.push_back(mac);
+		if (system == "macOS" || system == "iOS") {
+			out.push_back(apple);
 			if (mac_spare != nullptr) {
 				out.push_back(mac_spare);
 			}
@@ -227,6 +231,20 @@ font_collection::Read parts_of(FILE *file) {
 long size_of(FILE *file) {
 	return std::fseek(file, 0, SEEK_END) == 0 ? std::ftell(file) : 0;
 }
+
+PackedByteArray bytes_of(const std::vector<uint8_t> &data) {
+	PackedByteArray out;
+	out.resize(int64_t(data.size()));
+	std::copy(data.begin(), data.end(), out.ptrw());
+	return out;
+}
+
+#ifdef IOS_ENABLED
+/// Where the fonts of `apple_outlines` stay. iOS can empty it when the device has no room.
+std::string written_folder() {
+	return OS::get_singleton()->get_cache_dir().path_join("vuegodot_css").utf8().get_data();
+}
+#endif
 
 /// `U+0-FF, U+4??`
 std::vector<std::pair<char32_t, char32_t>> parse_ranges(const String &text) {
@@ -394,10 +412,28 @@ void Fonts::set_drawing(bool now) {
 	}
 }
 
+bool Fonts::needs_writing(const String &path) {
+#ifdef IOS_ENABLED
+	if (const bool *known = unwritten.getptr(path)) {
+		return *known;
+	}
+	// The file is in a folder of the system that an app does not have to be able to read.
+	const bool out = path.get_file().to_lower().begins_with("pingfang") && (!FileAccess::file_exists(path) || is_apple_only(path));
+	return unwritten.insert(path, out)->value;
+#else
+	return false;
+#endif
+}
+
 /// Whether Godot can read a font file, as far as its list of tables tells. Asks each file once.
 bool Fonts::can_read(const String &path) {
 	if (const bool *known = readable.getptr(path)) {
 		return *known;
+	}
+	if (needs_writing(path)) {
+		readable.insert(path, true);
+		stop_fallback();
+		return true;
 	}
 	if (is_apple_only(path)) {
 		refuse(path);
@@ -410,6 +446,10 @@ bool Fonts::can_read(const String &path) {
 /// Never opens this file again.
 void Fonts::refuse(const String &path) {
 	readable.insert(path, false);
+	stop_fallback();
+}
+
+void Fonts::stop_fallback() {
 	if (refuses) {
 		return;
 	}
@@ -433,6 +473,17 @@ Fonts::Named Fonts::first_of(const PackedStringArray &names, int weight, bool it
 
 /// Which bytes of a file have the face that `open_system` will take.
 Fonts::Source Fonts::source_of(const String &path, const String &name, int weight) {
+#ifdef IOS_ENABLED
+	if (needs_writing(path)) {
+		// The name is the one of a font, or only the ending of its language.
+		const String suffix = name.substr(name.rfind(" "));
+		Source out;
+		out.written = "pingfang";
+		out.written += suffix == " tc" || suffix == " hk" ? suffix.utf8().get_data() : " sc";
+		out.key = vformat("%s#%s/%d", path, out.written.c_str(), apple_outlines::weight_of_cut(weight));
+		return out;
+	}
+#endif
 	if (!collections.has(path)) {
 		std::shared_ptr<const font_collection::Collection> known;
 		if (FILE *file = std::fopen(path.utf8().get_data(), "rb")) {
@@ -462,6 +513,17 @@ Fonts::Source Fonts::source_of(const String &path, const String &name, int weigh
 void Fonts::read_ahead(const String &path, const String &name, int weight) {
 	const Source source = source_of(path, name, weight);
 	const bool known = files.has(source.key) || std::any_of(readings.begin(), readings.end(), [&](const auto &reading) { return reading->key == source.key; });
+#ifdef IOS_ENABLED
+	if (!known && !source.written.empty()) {
+		readings.push_back(std::make_unique<Reading>());
+		Reading *reading = readings.back().get();
+		reading->key = source.key;
+		reading->thread = std::thread([reading, family = source.written, weight, folder = written_folder()] {
+			reading->written = apple_outlines::truetype(family, weight, folder);
+		});
+		return;
+	}
+#endif
 	FILE *file = known ? nullptr : std::fopen(path.utf8().get_data(), "rb");
 	if (file == nullptr) {
 		return;
@@ -486,12 +548,14 @@ void Fonts::read_ahead(const String &path, const String &name, int weight) {
 	});
 }
 
-const PackedByteArray &Fonts::contents(const String &path, const Source &source) {
+const PackedByteArray &Fonts::contents(const String &path, const Source &source, int weight) {
 	for (size_t i = 0; i < readings.size(); i++) {
 		if (readings[i]->key == source.key) {
 			readings[i]->thread.join();
 			if (readings[i]->complete) {
 				files[source.key] = readings[i]->data;
+			} else if (!readings[i]->written.empty()) {
+				files[source.key] = bytes_of(readings[i]->written);
 			}
 			readings.erase(readings.begin() + int64_t(i));
 			break;
@@ -499,6 +563,11 @@ const PackedByteArray &Fonts::contents(const String &path, const Source &source)
 	}
 	if (!files.has(source.key)) {
 		PackedByteArray data;
+#ifdef IOS_ENABLED
+		if (!source.written.empty()) {
+			data = bytes_of(apple_outlines::truetype(source.written, weight, written_folder()));
+		} else
+#endif
 		if (source.part.size == 0) {
 			data = FileAccess::get_file_as_bytes(path);
 		} else if (FILE *file = std::fopen(path.utf8().get_data(), "rb")) {
@@ -577,7 +646,7 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 		collections[path] = nullptr;
 		return open_system(path, name, font, sample);
 	};
-	const PackedByteArray data = contents(path, source);
+	const PackedByteArray data = contents(path, source, font.weight);
 	if (data.is_empty()) {
 		return source.part.size > 0 ? open_whole() : RID();
 	}
@@ -637,7 +706,7 @@ RID Fonts::open_named(const String &family, const Font &font) {
 	OS *os = OS::get_singleton();
 	String name = family;
 	if (family == "monospace") {
-		name = os->get_name() == "macOS" ? "menlo" : "monospace";
+		name = os->get_name() == "macOS" || os->get_name() == "iOS" ? "menlo" : "monospace";
 	}
 	const String path = system_fonts::path_of(name, font.weight, font.italic);
 	if (path.is_empty()) {

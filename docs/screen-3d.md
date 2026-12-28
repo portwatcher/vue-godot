@@ -144,7 +144,7 @@ screen.dispose()
   `submit`.
 
 Fingers, the keyboard and a Pinyin input method were checked by hand on a phone with Android 11, with Vue
-components and with a web page. An iPhone was not tried, and the engine for web pages has no library for iOS.
+components and with a web page. An iPhone was not tried.
 
 ## Lists, menus and dialogs
 

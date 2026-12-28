@@ -118,6 +118,8 @@ private:
 		font_collection::Part part;
 		/// See `font_collection::Collection::cost`.
 		int64_t cost = 0;
+		/// The family that `apple_outlines` writes in place of the file.
+		std::string written;
 	};
 	/// Contents of the system fonts by `Source::key`. They are large, and several weights use the same bytes.
 	HashMap<String, PackedByteArray> files;
@@ -128,6 +130,7 @@ private:
 		String key;
 		font_collection::Part part;
 		PackedByteArray data;
+		std::vector<uint8_t> written;
 		FILE *file = nullptr;
 		bool complete = false;
 		std::thread thread;
@@ -151,6 +154,10 @@ private:
 	bool drawing = false;
 	/// The system fonts by path, and whether Godot can read them.
 	HashMap<String, bool> readable;
+#ifdef IOS_ENABLED
+	/// The ones that `apple_outlines` has to write.
+	HashMap<String, bool> unwritten;
+#endif
 	/// Whether there is one that it cannot read.
 	bool refuses = false;
 	bool is_dense() const { return pixel_ratio >= 1.5f; }
@@ -162,10 +169,13 @@ private:
 	};
 	bool can_read(const String &path);
 	void refuse(const String &path);
+	void stop_fallback();
+	/// Whether `apple_outlines` has to write this file for Godot.
+	bool needs_writing(const String &path);
 	Named first_of(const PackedStringArray &names, int weight, bool italic);
 	Source source_of(const String &path, const String &name, int weight);
 	void read_ahead(const String &path, const String &name, int weight);
-	const PackedByteArray &contents(const String &path, const Source &source);
+	const PackedByteArray &contents(const String &path, const Source &source, int weight);
 	RID cut(const PackedByteArray &data, int weight, bool italic, float optical_size = 0.0f) const;
 	RID cut_of(int face, int weight, bool italic, int twice_size = 0);
 	Member member_of(int face, int weight, bool italic);

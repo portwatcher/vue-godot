@@ -14,10 +14,11 @@
 #include <vector>
 #endif
 
-#ifdef MACOS_ENABLED
+#if defined(MACOS_ENABLED) || defined(IOS_ENABLED)
+#include "core_foundation.h"
+
 #include <CoreText/CoreText.h>
 
-#include <memory>
 #include <string>
 #include <unordered_map>
 #endif
@@ -248,19 +249,15 @@ String path_of(const String &name, int weight, bool italic) {
 
 #else
 
-#ifdef MACOS_ENABLED
+#if defined(MACOS_ENABLED) || defined(IOS_ENABLED)
 
 namespace {
 
-struct Release {
-	void operator()(CFTypeRef object) const { CFRelease(object); }
-};
-template <typename T>
-using Owned = std::unique_ptr<std::remove_pointer_t<T>, Release>;
+using core_foundation::Owned;
 
-/// The family that macOS takes for a name, without a download. It is Helvetica for a name that macOS does not know.
+/// The family that the system takes for a name, without a download. It is Helvetica for a name that it does not know.
 String family_for(const String &name) {
-	const Owned<CFStringRef> text(CFStringCreateWithCString(nullptr, name.utf8().get_data(), kCFStringEncodingUTF8));
+	const Owned<CFStringRef> text = core_foundation::text_of(name.utf8().get_data());
 	if (!text) {
 		return String();
 	}
@@ -272,21 +269,22 @@ String family_for(const String &name) {
 		return String();
 	}
 	const Owned<CFStringRef> family(CTFontCopyFamilyName(font.get()));
-	char out[256];
-	return family && CFStringGetCString(family.get(), out, sizeof(out), kCFStringEncodingUTF8) ? String::utf8(out) : String();
+	return String::utf8(core_foundation::text_of(family.get()).c_str());
 }
 
-/// Whether a family is on this Mac. Godot also asks macOS for a font that is not: macOS then tries to download it when it is
+/// Whether a family is on this device. Godot also asks macOS for a font that is not: macOS then tries to download it when it is
 /// one of its own, such as STHeiti, and did not answer within a minute.
 bool is_installed(const String &name) {
 	// No types of Godot: this lives longer than Godot does. It starts with fonts that every Mac has, because each question
 	// takes up to 1 ms at the start of an app.
 	static std::unordered_map<std::string, bool> known;
+#ifdef MACOS_ENABLED
 	if (known.empty()) {
 		for (const char *always : { "apple sd gothic neo", "arial", "courier new", "georgia", "heiti sc", "heiti tc", "helvetica", "helvetica neue", "hiragino kaku gothic pron", "hiragino sans", "hiragino sans gb", "menlo", "monaco", "pingfang hk", "pingfang sc", "pingfang tc", "times", "times new roman" }) {
 			known[always] = true;
 		}
 	}
+#endif
 	const String wanted = name.to_lower();
 	const std::string key = wanted.utf8().get_data();
 	const auto found = known.find(key);
@@ -307,7 +305,7 @@ PackedStringArray paths_for_text(const String &name, const String &text, const S
 }
 
 String path_of(const String &name, int weight, bool italic) {
-#ifdef MACOS_ENABLED
+#if defined(MACOS_ENABLED) || defined(IOS_ENABLED)
 	if (!is_installed(name)) {
 		return String();
 	}

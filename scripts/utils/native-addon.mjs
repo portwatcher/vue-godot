@@ -100,6 +100,55 @@ export async function buildShell({ nativeRoot, bin, platform, arch, targets, job
   }
 }
 
+/** What an iOS library runs on. The official Godot 4.8 template has the simulator engine for x86_64 only. */
+const IOS_SLICES = [
+  { folder: 'device-arm64', arch: 'arm64', simulator: false },
+  { folder: 'simulator-arm64', arch: 'arm64', simulator: true },
+  { folder: 'simulator-x86_64', arch: 'x86_64', simulator: true },
+]
+/** The oldest iOS of the Godot 4.8 template. */
+export const IOS_VERSION = '15.0'
+
+/** The slices of an iOS library: the device and the simulators of `simulators`, such as `['arm64', 'x86_64']`. */
+export function iosSlices(simulators) {
+  for (const arch of simulators) {
+    if (!IOS_SLICES.some((slice) => slice.simulator && slice.arch === arch)) throw new Error(`Unknown simulator: ${arch}`)
+  }
+  return IOS_SLICES.filter(({ simulator, arch }) => !simulator || simulators.includes(arch))
+}
+
+/**
+ * Builds `lib<name>.ios.<target>.xcframework` into `bin` for each of `targets`. It holds dynamic libraries: each has its own
+ * godot-cpp, and two static ones in one app would share the state of a single one. The SConstruct writes each library to
+ * `nativeRoot/build/ios/<folder>`, with `ios_folder` as the folder. Godot makes frameworks of them at the export.
+ */
+export async function buildIosShell({ nativeRoot, bin, name, slices, targets, jobs, sconsArguments = () => [] }) {
+  for (const slice of slices) {
+    await buildShell({
+      nativeRoot, bin, platform: 'ios', arch: slice.arch, targets, jobs,
+      sconsArguments: [
+        `ios_simulator=${slice.simulator ? 'yes' : 'no'}`, `ios_min_version=${IOS_VERSION}`, `ios_folder=${slice.folder}`,
+        ...sconsArguments(slice),
+      ],
+    })
+  }
+  const build = path.join(nativeRoot, 'build/ios')
+  for (const target of targets) {
+    const library = `lib${name}.ios.${target}`
+    const file = (folder) => path.join(build, folder, `${library}.dylib`)
+    const simulators = slices.filter(({ simulator }) => simulator)
+    // One slice for each system, thus one file for all simulators.
+    fs.mkdirSync(path.join(build, 'simulator'), { recursive: true })
+    if (simulators.length > 0) run('lipo', ['-create', ...simulators.map(({ folder }) => file(folder)), '-output', file('simulator')])
+    const output = path.join(bin, `${library}.xcframework`)
+    fs.rmSync(output, { recursive: true, force: true })
+    run('xcodebuild', [
+      '-create-xcframework', '-library', file('device-arm64'),
+      ...(simulators.length > 0 ? ['-library', file('simulator')] : []), '-output', output,
+    ])
+  }
+}
+
 /** Windows itself has no Visual C++ runtime, so a library that needs one does not load on every computer. */
 export function requireStaticRuntime(file) {
   const needs = /(?:vcruntime|msvcp|ucrtbase|api-ms-win-crt-)[\w-]*\.dll/i.exec(fs.readFileSync(file, 'latin1'))
