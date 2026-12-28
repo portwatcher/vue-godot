@@ -195,6 +195,9 @@ abstract class TextControl extends FormControl {
     this.committed = value
     return true
   }
+  override _commitText(): boolean {
+    return this._commit()
+  }
 
   /** Null when the control has no text cursor, for example a checkbox or a number field. */
   private selection(): { selectionStart: number | null; selectionEnd: number | null } {

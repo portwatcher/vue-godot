@@ -335,7 +335,8 @@ release focus from the field.
 A page of `@vue-godot/dom` is one control for Godot. It takes the keyboard (the fallback path) while a text field in it has the
 focus or the list of a `<select>` is open, and gives it back after a click elsewhere, after a click in the list, or with Escape when
 there is nothing to close. When the window loses the keyboard to another window, the page closes its list, and the app that had the
-keyboard before does not come back: the window that the user chose keeps it. Buttons, links, check boxes and sliders of the page never take it. A custom control can do the same: set the
+keyboard before does not come back: the window that the user chose keeps it. Buttons, links, check boxes and sliders of the page never take it. For the page itself, `document.hasFocus()` is also true after a
+press in a window without the keyboard, see [the focus of the window](../../docs/dom.md#the-focus-of-the-window). A custom control can do the same: set the
 meta `KEYBOARD_INPUT_META` and emit the signal `KEYBOARD_INPUT_SIGNAL` (made with `add_user_signal()`) at each change. Escape then
 goes to the control, which ends the input itself.
 

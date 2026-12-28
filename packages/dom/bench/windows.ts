@@ -202,12 +202,12 @@ export default class Windows extends Control {
     const state = (list: HTMLSelectElement): unknown[] => [lists(), list.value, list.ownerDocument.activeElement === list, window.has_focus(), told.splice(0)]
     equal('the first press opens a list and moves the mark', state(choice), [[0, 1], 'a', true, true, ['focus']])
     await press('first', text)
-    equal('a press in another window closes the list and takes nothing', state(choice), [[0, 0], 'a', true, false, []])
+    equal('a press in another window closes the list and takes only the focus', state(choice), [[0, 0], 'a', true, false, ['blur']])
     await press('first', own)
     equal('a list in the first window', state(own), [[1, 0], 'one', true, false, ['focus']])
     window.grab_focus()
     await this.frames(3)
-    equal('it closes when the second window gets the keyboard', state(own), [[0, 0], 'one', true, true, []])
+    equal('it closes when the second window gets the keyboard', state(own), [[0, 0], 'one', true, true, ['blur', 'focus']])
     choice.showPicker()
     window.focus_exited.emit()
     window.focus_entered.emit()
@@ -223,6 +223,48 @@ export default class Windows extends Control {
     window.focus_entered.emit()
     for (const list of [choice, own]) for (const type of TOLD) list.removeEventListener(type, tell)
     page.remove()
+    log.length = 0
+
+    // ------------------------------------------ the focus of the windows
+    const heard: string[] = []
+    const FOCUS = ['change', 'focus', 'blur', 'focusin', 'focusout'] as const
+    const both = [pages.first, pages.second].map((each, index) => {
+      const view = each.defaultView
+      const hear = (event: { type: string; target: unknown }): void =>
+        void heard.push(`${index} ${event.type} ${event.target === view ? 'window' : (event.target as Element).localName} ${each.hasFocus()}`)
+      for (const type of FOCUS) view.addEventListener(type, hear as never, true)
+      return { view, hear }
+    })
+    const focused = (): boolean[] => [document.hasFocus(), pages.second.hasFocus()]
+    await press('first', find('first', 'input'))
+    // The test gives the press to the viewport, so Godot does not move the keyboard for it.
+    await press('second', find('second', 'input'))
+    equal('a press in a window without the keyboard counts as its use', focused(), [true, true])
+    window.grab_focus()
+    await mice.second.key('End')
+    heard.length = 0
+    await mice.second.key('x')
+    await press('first', find('first', 'h1'))
+    // The press comes before Godot says which window has the keyboard, so the two pages do not hear in the order of Chrome.
+    const of = (index: number): string[] => heard.filter((entry) => entry.startsWith(`${index}`)).map((entry) => entry.slice(2))
+    equal('the page that loses the keyboard hears it as in Chrome', of(1), ['change input false', 'blur input false', 'focusout input false', 'blur window false'])
+    equal('the page that gets it hears of its window before the press', of(0), [
+      'focus window true', 'focus input true', 'focusin input true', 'blur input true', 'focusout input true',
+    ])
+    equal('one page has the focus', [heard.splice(0).length, focused()], [9, [true, false]])
+    find('second', 'input').blur()
+    find('second', '.btn-primary').focus()
+    equal('a script moves the focus in the window behind, without events', [heard.splice(0), pages.second.activeElement.localName], [[], 'button'])
+    window.grab_focus()
+    await this.frames(3)
+    equal('the element hears of the focus with its window', [heard.splice(0), focused()], [
+      ['0 blur window false', '1 focus window true', '1 focus button true', '1 focusin button true'], [false, true],
+    ])
+    window.focus_exited.emit()
+    window.focus_entered.emit()
+    await this.frames(3)
+    equal('nothing for a loss that ends in the same frame', heard.splice(0), [])
+    for (const { view, hear } of both) for (const type of FOCUS) view.removeEventListener(type, hear as never, true)
     log.length = 0
 
     shown.value = false

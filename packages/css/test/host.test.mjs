@@ -117,13 +117,15 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     return { errors, calls }
   }
 
-  await t.test('it says when its window lost the keyboard', () => {
+  await t.test('it says when its window loses the keyboard and gets it back', () => {
     globalThis.fakeQueue = []
     const { host, surface } = create()
-    const window = () => ({ focus_entered: signal(), focus_exited: signal() })
-    const [first, second] = [window(), window()]
+    const window = (focused) => ({ focus_entered: signal(), focus_exited: signal(), has_focus: () => focused })
+    const [first, second, third] = [window(true), window(true), window(false)]
     let count = 0
-    host.onWindowBlur = () => count++
+    let back = 0
+    host.onWindowBlur = () => (assert.equal(host.isWindowFocused, false), count++)
+    host.onWindowFocus = () => (assert.equal(host.isWindowFocused, true), back++)
     const told = () => (flushQueue(), count)
     const enter = (next) => {
       surface.answers.get_window = next
@@ -136,7 +138,10 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     // As when the app comes to the front and gives the keyboard to one of its windows after the other.
     first.focus_exited.emit()
     first.focus_entered.emit()
-    assert.equal(told(), 1)
+    assert.deepEqual([told(), back], [1, 1], 'it is back')
+    first.focus_exited.emit()
+    first.focus_entered.emit()
+    assert.deepEqual([told(), back], [1, 1], 'not for a loss that ends in the same frame')
     first.focus_exited.emit()
     first.focus_entered.emit()
     first.focus_exited.emit()
@@ -146,11 +151,28 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     surface.tree_exiting.emit()
     assert.deepEqual([told(), first.focus_entered.targets.size, first.focus_exited.targets.size], [2, 0, 0])
     enter(second)
-    second.focus_exited.emit()
-    assert.equal(told(), 3)
-    second.focus_exited.emit()
+    assert.deepEqual([told(), back], [2, 2], 'the other window has the keyboard')
+    surface.tree_exiting.emit()
+    enter(third)
+    assert.deepEqual([told(), back], [3, 2])
+    third.focus_entered.emit()
     host.dispose()
-    assert.equal(told(), 3)
+    assert.deepEqual([told(), back], [3, 2])
+  })
+
+  await t.test('a page that starts in a window without the keyboard gets no news of that', () => {
+    globalThis.fakeQueue = []
+    const { host, surface } = create()
+    const log = []
+    host.onWindowBlur = () => log.push('blur')
+    host.onWindowFocus = () => log.push('focus')
+    assert.equal(host.isWindowFocused, true, 'without a window')
+    const window = { focus_entered: signal(), focus_exited: signal(), has_focus: () => false }
+    surface.answers.get_window = window
+    surface.tree_entered.emit()
+    assert.deepEqual([flushQueue().errors, host.isWindowFocused, log.splice(0)], [[], false, []])
+    window.focus_entered.emit()
+    assert.deepEqual([flushQueue().errors, host.isWindowFocused, log], [[], true, ['focus']])
   })
 
   await t.test('a task runs once, after the promises of the event, with one pair of calls for all', () => {

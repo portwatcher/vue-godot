@@ -6,6 +6,8 @@ import { document, ENVIRONMENT, host, inStep, task } from './setup.mjs'
 
 const { body } = document
 const mount = (html) => {
+  // What the test before did. A real host sends that at the end of the turn.
+  host.flush()
   body.innerHTML = html
   host.flush()
   return body.firstChild
@@ -137,6 +139,105 @@ test('focus events and activeElement', () => {
   assert.deepEqual(log, [false, true])
   second.remove()
   assert.equal(document.activeElement, body)
+})
+
+/** What the page hears of the focus, and what `document.hasFocus()` says in each listener. */
+function hearFocus(page = document) {
+  const log = []
+  const view = page.defaultView
+  const hear = (event) => log.push(`${event.type} ${event.target === view ? 'window' : (event.target.localName ?? 'document')} ${page.hasFocus()}${event.relatedTarget ? ' related' : ''}`)
+  const TYPES = ['change', 'focus', 'blur', 'focusin', 'focusout', 'visibilitychange']
+  for (const type of TYPES) view.addEventListener(type, hear, true)
+  return { take: () => log.splice(0), stop: () => TYPES.forEach((type) => view.removeEventListener(type, hear, true)) }
+}
+const LOST = ['blur input false', 'focusout input false', 'blur window false']
+const BACK = ['focus window true', 'focus input true', 'focusin input true']
+
+test('the window loses the keyboard and gets it back, with the events of Chrome', () => {
+  const [field, button] = (mount('<input><button>Go</button>'), body.children)
+  const { take, stop } = hearFocus()
+  host.focusWindow(false)
+  assert.deepEqual([take(), document.hasFocus()], [['blur window false'], false], 'nothing has the focus')
+  host.focusWindow(true)
+  assert.deepEqual([take(), document.hasFocus()], [['focus window true'], true])
+
+  field.focus()
+  host.type(field._id, 'draft')
+  take()
+  host.focusWindow(false)
+  assert.deepEqual([take(), document.activeElement, document.visibilityState], [['change input false', ...LOST], field, 'visible'])
+  host.focusWindow(true)
+  assert.deepEqual(take(), BACK)
+  host.focusWindow(false)
+  assert.deepEqual(take(), LOST, 'the change was told')
+  host.focusWindow(true)
+  field.value = 'by script'
+  take()
+  host.focusWindow(false)
+  assert.deepEqual(take(), LOST, 'only the user makes a change')
+
+  // Scripts move the focus while the window is away.
+  button.focus()
+  field.focus()
+  button.focus()
+  assert.deepEqual([take(), document.activeElement], [[], button])
+  host.focusWindow(true)
+  assert.deepEqual(take(), BACK.map((entry) => entry.replace('input', 'button')))
+  host.focusWindow(false)
+  assert.deepEqual(take(), LOST.map((entry) => entry.replace('input', 'button')), 'a button has no change')
+  button.blur()
+  host.focusWindow(true)
+  assert.deepEqual(take(), ['focus window true'])
+
+  // A listener of `window` moves the focus on.
+  button.focus()
+  host.focusWindow(false)
+  take()
+  globalThis.addEventListener('focus', () => field.focus(), { once: true })
+  host.focusWindow(true)
+  assert.deepEqual(take(), ['focus window true', 'blur button true related', 'focusout button true related', 'focus input true related', 'focusin input true related'])
+  stop()
+})
+
+test('a page is in use from the first press on, also in a window that never takes the keyboard', () => {
+  const [field, text] = (mount('<input><p>Text</p>'), body.children)
+  const { take, stop } = hearFocus()
+  host.focusWindow(false)
+  field.focus()
+  host.pointer('pointermove', text._id, { pointerType: 'mouse' })
+  assert.deepEqual([take(), document.hasFocus()], [['blur window false'], false], 'the mouse only crosses it')
+  host.tap(text._id)
+  assert.deepEqual([take(), document.hasFocus()], [BACK, true])
+  host.focusWindow(true)
+  assert.deepEqual(take(), [], 'the window got the keyboard after the press that asked for it')
+  host.focusWindow(false)
+  assert.deepEqual([take(), document.hasFocus()], [LOST, false])
+  host.key(field._id, 'a')
+  assert.deepEqual([take(), document.hasFocus()], [BACK, true])
+  host.focusWindow(true)
+  stop()
+})
+
+test('an app in the background has no focus, whether the engine says so or not', () => {
+  const field = mount('<input>')
+  field.focus()
+  const { take, stop } = hearFocus()
+  document.setVisibility('hidden')
+  assert.deepEqual([take(), document.hasFocus()], [[...LOST, 'visibilitychange document false'], false])
+  host.focusWindow(false)
+  host.focusWindow(true)
+  assert.deepEqual([take(), document.hasFocus()], [[], false])
+  document.setVisibility('visible')
+  assert.deepEqual([take(), document.hasFocus()], [['visibilitychange document false', ...BACK], true])
+  // The window says it first and is back last.
+  host.focusWindow(false)
+  assert.deepEqual(take(), LOST)
+  document.setVisibility('hidden')
+  document.setVisibility('visible')
+  assert.deepEqual(take(), Array(2).fill('visibilitychange document false'))
+  host.focusWindow(true)
+  assert.deepEqual(take(), BACK)
+  stop()
 })
 
 test('a page that goes takes its focus, its layers and what is below the mouse along', async () => {
@@ -557,13 +658,15 @@ test('title: a mouse that rests shows it, a press, a key or another element hide
   move(p)
   move(button)
   after(button, 500)
-  host.onWindowBlur()
+  host.focusWindow(false)
   assert.deepEqual([tips(), rest()], [[], []])
+  host.focusWindow(true)
   move(p)
   move(button)
   after(button, 400)
-  host.onWindowBlur()
+  host.focusWindow(false)
   assert.deepEqual(after(button, 1000), [])
+  host.focusWindow(true)
 
   // It goes with its element, and the parent takes the place.
   move(p)

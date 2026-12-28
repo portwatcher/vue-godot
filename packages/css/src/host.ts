@@ -80,6 +80,7 @@ export class SurfaceHost implements ElementHost {
   readonly batch = new ChangeBatch()
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
   onWindowBlur: (() => void) | null = null
+  onWindowFocus: (() => void) | null = null
 
   /** The Godot control of the document. The caller adds it to the scene tree. */
   readonly control: Control
@@ -104,17 +105,18 @@ export class SurfaceHost implements ElementHost {
 
   /** The window that shows the surface now. */
   private window: Window | null = null
-  private blurred = false
-  private readonly windowFocused = new Callable(() => void (this.blurred = false))
-  // To open a list can bring the app and its window to the front. A window that loses the keyboard on the way and gets it back lost nothing.
-  private readonly windowBlurred = new Callable(() => {
-    this.blurred = true
-    this.tellBlur.call_deferred()
-  })
-  private readonly tellBlur = new Callable(() => {
-    if (!this.blurred) return
-    this.blurred = false
-    this.onWindowBlur?.()
+  private hadWindow = false
+  /** Whether that window has the keyboard, and what the page knows of it. */
+  private hasKeyboard = true
+  private toldKeyboard = true
+  private readonly windowFocused = new Callable(() => this.keyboardChanged(true))
+  private readonly windowBlurred = new Callable(() => this.keyboardChanged(false))
+  private readonly tellKeyboard = new Callable(() => {
+    const { hasKeyboard } = this
+    if (!this.window || hasKeyboard === this.toldKeyboard) return
+    this.toldKeyboard = hasKeyboard
+    if (hasKeyboard) this.onWindowFocus?.()
+    else this.onWindowBlur?.()
   })
 
   constructor() {
@@ -131,14 +133,28 @@ export class SurfaceHost implements ElementHost {
     surface.set_event_listener(new Callable((json) => this.receive(JSON.parse(String(json)) as HostEvent)))
   }
 
+  get isWindowFocused(): boolean {
+    return this.toldKeyboard
+  }
+  /** To open a list can bring the app and its window to the front. A window that loses the keyboard on the way and gets it back lost nothing. */
+  private keyboardChanged(has: boolean): void {
+    this.hasKeyboard = has
+    this.tellKeyboard.call_deferred()
+  }
+
   private followWindow(window: Window | null): void {
     const { window: old, windowFocused, windowBlurred } = this
     old?.focus_entered.disconnect(windowFocused)
     old?.focus_exited.disconnect(windowBlurred)
     this.window = window
-    this.blurred = false
-    window?.focus_entered.connect(windowFocused)
-    window?.focus_exited.connect(windowBlurred)
+    if (!window) return
+    window.focus_entered.connect(windowFocused)
+    window.focus_exited.connect(windowBlurred)
+    const has = window.has_focus()
+    if (this.hadWindow) return this.keyboardChanged(has)
+    // That is how the page starts, and not news for it.
+    this.hadWindow = true
+    this.hasKeyboard = this.toldKeyboard = has
   }
 
   private receive(event: HostEvent): boolean {
@@ -331,6 +347,7 @@ export class SurfaceHost implements ElementHost {
     this.surface = null
     this.onEvent = null
     this.onWindowBlur = null
+    this.onWindowFocus = null
     this.batch.onFirst = null
     if (isGone) return
     surface.set_event_listener(new Callable())
