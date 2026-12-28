@@ -161,6 +161,10 @@ Turn it off, or raise its limit, in these cases:
   that writes to a texture of the graphics card by itself, and work on the main
   `RenderingDevice`. Godot does not see these changes. Call `queue_redraw()` on
   the node that shows them, or turn the setting off.
+- **An iOS app with the Compatibility renderer and without the add-on of
+  [`@vue-godot/ios`](../packages/ios/README.md#the-picture-while-nothing-changes).** Its
+  screen has no lasting picture while nothing changes. Add
+  `run/low_processor_mode.ios=false`, or the add-on.
 - **Code waits for `RenderingServer.frame_post_draw`.** Without a change that
   signal does not come. Call `RenderingServer.force_draw()`, or change something
   first.
