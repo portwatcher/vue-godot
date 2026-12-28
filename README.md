@@ -160,7 +160,8 @@ We maintain Vue Godot and measured this ourselves. The page is a list of 143 row
 elements each. **Lower is better**, and the best number of a row is bold.
 
 On a MacBook with an M3 Pro, 2026-12-28. Vue Godot and the two browser engines run the same Vue
-page. NSH and PocketJS cannot, so the page was written again for each:
+page. NSH and PocketJS cannot, so the page was written again for each. The versions are Vue Godot 0.0.14,
+NSH 0.11.0 and PocketJS 0.18.0:
 
 |                                 | Vue Godot | Chromium | WebKit | NSH      | PocketJS, Solid | PocketJS, Vue |
 | ------------------------------- | --------- | -------- | ------ | -------- | --------------- | ------------- |
