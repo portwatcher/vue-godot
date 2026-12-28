@@ -3,6 +3,7 @@
 mod common;
 
 use common::Page;
+use vuegodot_css_core::paint::bounds;
 
 impl Page {
     fn frame(&mut self, now: f64) -> Vec<String> {
@@ -348,4 +349,24 @@ fn transitions_that_never_end_keep_one_flat_calc() {
     assert!(page.engine.calcs.borrow().len() < 600, "{}", page.engine.calcs.borrow().len());
     let width = page.rect(2)[2];
     assert!((200.0..=380.0).contains(&width), "{width}");
+}
+
+#[test]
+fn the_colour_of_the_page_fills_the_window_while_the_root_moves() {
+    let style = |place: &str| format!("background: red; translate: {place}; transition: translate 100ms linear");
+    let mut page = Page::new(&[(1, 0, "div", "", &style("0 0")), (2, 1, "div", "", "height: 20px")]);
+    page.frame(0.0);
+    page.style(1, &style("0 400px"));
+    let mut last = 0.0;
+    for now in [25.0, 50.0, 75.0, 150.0] {
+        page.frame(now);
+        let item = page.engine.item_of(page.engine.node_of(1));
+        let log = page.log.borrow();
+        let matrix = log.matrix_of(item);
+        assert!(matrix[5] > last, "at {now}: {} after {last}", matrix[5]);
+        last = matrix[5];
+        let [fill] = log.boxes_in[&item][..] else { panic!("{:?}", log.boxes_in[&item]) };
+        assert_eq!(bounds(&matrix, [fill.x, fill.y, fill.x + fill.w, fill.y + fill.h]), [0.0, 0.0, 400.0, 800.0], "at {now}");
+    }
+    assert_eq!(last, 400.0);
 }

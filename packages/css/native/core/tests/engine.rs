@@ -2476,14 +2476,25 @@ fn the_window_does_not_move_with_the_root() {
 
 #[test]
 fn the_colour_of_the_page_fills_the_window_wherever_the_root_is() {
-    for (root, body) in [("", ""), ("margin: 50px", ""), ("translate: 30px -300px", ""), ("scale: 0.2", ""), ("", "background: red; margin: 50px")] {
-        let own = if body.is_empty() { "background: red" } else { "" };
-        let mut page = Page::new(&[(1, 0, "html", "", &format!("display: block; {own}; {root}")), (2, 1, "body", "", &format!("display: block; height: 20px; {body}"))]);
+    /// Whether the colour of the page covers the window, and is not much larger: some computers do not draw all of a very large rectangle.
+    fn check(page: &mut Page, what: &str) {
         page.flush();
         let item = page.engine.item_of(page.engine.node_of(1));
         let log = page.log.borrow();
         let fill = log.boxes_in[&item].iter().find(|b| b.fill.a > 0.0).expect("the colour of the page");
         let [x, y, w, h] = bounds(&log.matrix_of(item), [fill.x, fill.y, fill.x + fill.w, fill.y + fill.h]);
-        assert!(x <= 0.0 && y <= 0.0 && x + w >= 400.0 && y + h >= 800.0, "{root}, {body}: {:?}", [x, y, w, h]);
+        assert!(x <= 0.01 && y <= 0.01 && x + w >= 399.99 && y + h >= 799.99, "{what}: {:?}", [x, y, w, h]);
+        assert!(w * h <= 4.0 * 400.0 * 800.0, "{what}: {:?}", [x, y, w, h]);
+    }
+    let page = |root: &str, body: &str| {
+        let own = if body.is_empty() { "background: red" } else { "" };
+        Page::new(&[(1, 0, "html", "", &format!("display: block; {own}; {root}")), (2, 1, "body", "", &format!("display: block; height: 20px; {body}"))])
+    };
+    for (root, body) in [("", ""), ("margin: 50px", ""), ("translate: 30px -300px", ""), ("scale: 0.2", ""), ("rotate: 30deg", ""), ("", "background: red; margin: 50px")] {
+        check(&mut page(root, body), &format!("{root}, {body}"));
+        let mut later = page("", body);
+        check(&mut later, "at first");
+        later.engine.set_attribute(1, "style", Some(&format!("display: block; {}; {root}", if body.is_empty() { "background: red" } else { "" })));
+        check(&mut later, &format!("{root}, {body}, later"));
     }
 }
