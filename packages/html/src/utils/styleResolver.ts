@@ -2,8 +2,8 @@ import {
   computed,
   hasInjectionContext,
   inject,
-  ref,
   shallowReactive,
+  shallowRef,
   type InjectionKey,
   type Ref,
 } from '@vue/runtime-core'
@@ -153,12 +153,7 @@ const htmlComponentStateNames: readonly HtmlComponentStateName[] = [
 const emptyHtmlStyleContext: HtmlStyleContext = {
   defaultStyles: 'none',
   stylesheets: [],
-  viewport: ref({
-    width: 0,
-    height: 0,
-    orientation: 'landscape',
-    bucket: 'static',
-  }),
+  viewport: createViewport({ width: 0, height: 0 }, () => []),
   mediaConditions: [],
   warnUnsupportedCss: true,
 }
@@ -418,6 +413,23 @@ function createViewportBucket(
   return viewport
 }
 
+/** The size for the media queries. Its value is a new one only when one of them has another answer, also a query that comes later. */
+function createViewport(
+  size: HtmlViewportSize,
+  conditions: () => readonly HtmlStyleMediaCondition[],
+): Ref<HtmlStyleViewport> {
+  const current = shallowRef(createViewportBucket(size, conditions()))
+  return computed({
+    get(before?: HtmlStyleViewport) {
+      const next = createViewportBucket(current.value, conditions())
+      return before?.bucket === next.bucket ? before : next
+    },
+    set(next) {
+      current.value = next
+    },
+  })
+}
+
 export function readHtmlViewportSize(): HtmlViewportSize {
   try {
     const windowSize = readVector2Size(DisplayServer.window_get_size())
@@ -461,11 +473,9 @@ export function createHtmlStyleContext(
     get stylesheets() {
       return stylesheets.value
     },
-    viewport: ref(
-      createViewportBucket(
-        options.viewport ?? readHtmlViewportSize(),
-        mediaConditions.value,
-      ),
+    viewport: createViewport(
+      options.viewport ?? readHtmlViewportSize(),
+      () => mediaConditions.value,
     ),
     get mediaConditions() {
       return mediaConditions.value
@@ -489,7 +499,7 @@ export function createHtmlStyleContextForViewport(
     get mediaConditions() {
       return context.mediaConditions
     },
-    viewport: ref(createViewportBucket(viewport, context.mediaConditions)),
+    viewport: createViewport(viewport, () => context.mediaConditions),
   }
 }
 
@@ -497,10 +507,7 @@ export function refreshHtmlStyleContextViewport(
   context: HtmlStyleContext,
   viewport: HtmlViewportSize = readHtmlViewportSize(),
 ): HtmlStyleViewport {
-  const nextViewport = createViewportBucket(viewport, context.mediaConditions)
-  if (nextViewport.bucket !== context.viewport.value.bucket) {
-    context.viewport.value = nextViewport
-  }
+  context.viewport.value = createViewportBucket(viewport, context.mediaConditions)
   return context.viewport.value
 }
 

@@ -327,3 +327,12 @@ test('an open app gets a sheet that is registered or replaced later', () => {
   scope.stop()
   clearRegisteredHtmlStyleSheetsForTests()
 })
+
+test('the first media query of an open app asks for the size of now', () => {
+  clearRegisteredHtmlStyleSheetsForTests()
+  const context = createHtmlStyleContext({ viewport: { width: 1200, height: 700 } })
+  refreshHtmlStyleContextViewport(context, { width: 500, height: 700 })
+  registerHtmlStyleSheet('@media (max-width: 600px) { .late { padding: 4px } }', { source: 'late.css' })
+  assert.equal(Number.parseFloat(resolveHtmlComponentStyle(context, { componentName: 'Div', class: 'late' }).style?.padding), 4)
+  clearRegisteredHtmlStyleSheetsForTests()
+})
