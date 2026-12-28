@@ -277,23 +277,7 @@ await runGodotProjectUntilMarker(
 )
 const watcher = startNpmDevWatch(projectDir, env)
 try {
-  await waitFor(
-    () =>
-      watcher.state.exited ||
-      watcher.state.stdout.includes('[vue-godot] ready'),
-    'the first development build',
-  )
-  if (watcher.state.exited) {
-    throw new Error(
-      [
-        'Generated app watcher exited before editor reload smoke',
-        watcher.state.stdout,
-        watcher.state.stderr,
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    )
-  }
+  await watcher.ready()
 
   await runEditorReloadSmoke(godot, projectDir)
   await runGodotProjectUntilMarker(

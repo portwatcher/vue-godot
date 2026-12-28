@@ -158,11 +158,9 @@ async function smokeWatchRebuild(target, env) {
   }
   assertStableViteChunkNames(target)
 
-  const { state, stop } = startNpmDevWatch(target, env)
+  const { state, ready, stop } = startNpmDevWatch(target, env)
   try {
-    await waitForWatchCondition(state, 'the first development build', () =>
-      state.stdout.includes('[vue-godot] ready'),
-    )
+    await ready()
     const replacement = `Hello from Vue Godot HTML smoke ${Date.now()}`
     fs.writeFileSync(appVuePath, source.replace(initialMarker, replacement))
     await waitForWatchCondition(state, 'the update of the saved file', () =>

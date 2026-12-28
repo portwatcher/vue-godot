@@ -234,6 +234,20 @@ export function startNpmDevWatch(projectDir, env = process.env) {
 
   return {
     state,
+    /** Resolves when the app can start with the development build. */
+    async ready() {
+      await waitFor(
+        () => state.exited || state.stdout.includes('[vue-godot] ready'),
+        'the first development build',
+      )
+      if (state.exited) {
+        throw new Error(
+          ['npm run dev ended before its first build', state.stdout, state.stderr]
+            .filter(Boolean)
+            .join('\n'),
+        )
+      }
+    },
     stop: () => stopProcess(child),
   }
 }
