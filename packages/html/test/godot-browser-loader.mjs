@@ -259,11 +259,16 @@ export function load(url, context, nextLoad) {
           return globalThis[key]
         }
 
-        export class SceneTree {}
+        export class SceneTree {
+          constructor(root) {
+            this.root = root
+          }
+        }
 
         export class Engine {
           static get_main_loop() {
-            return null
+            const root = globalThis.__vueGodotHtmlMockRootWindow
+            return root ? new SceneTree(root) : null
           }
         }
 
@@ -274,6 +279,23 @@ export function load(url, context, nextLoad) {
         }
 
         export class DisplayServer {
+          static Feature = { FEATURE_VIRTUAL_KEYBOARD: 6 }
+
+          static has_feature(feature) {
+            return (
+              feature === DisplayServer.Feature.FEATURE_VIRTUAL_KEYBOARD &&
+              !mockDisplayServerState().desktop
+            )
+          }
+
+          static window_get_position() {
+            return { x: 0, y: 0 }
+          }
+
+          static screen_get_position() {
+            return { x: 0, y: 0 }
+          }
+
           static get_display_safe_area() {
             return mockDisplayServerState().safeArea
           }
@@ -288,12 +310,6 @@ export function load(url, context, nextLoad) {
 
           static virtual_keyboard_get_height() {
             return mockDisplayServerState().virtualKeyboardHeight
-          }
-        }
-
-        export class ProjectSettings {
-          static get_setting(name) {
-            return globalThis.__vueGodotHtmlMockProjectSettings?.[name] ?? 1000
           }
         }
 

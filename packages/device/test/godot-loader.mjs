@@ -318,6 +318,34 @@ export function load(url, context, nextLoad) {
         }
 
         export class DisplayServer {
+          static Feature = { FEATURE_VIRTUAL_KEYBOARD: 6 }
+
+          static get_display_safe_area() {
+            return mockDisplayServerState().safeArea
+          }
+
+          static window_get_position() {
+            return mockDisplayServerState().window.position
+          }
+
+          static window_get_size() {
+            return mockDisplayServerState().window.size
+          }
+
+          static screen_get_position() {
+            return mockDisplayServerState().screen.position
+          }
+
+          static screen_get_size() {
+            return mockDisplayServerState().screen.size
+          }
+
+          static virtual_keyboard_get_height() {
+            const state = mockDisplayServerState()
+            state.keyboardQuestions = (state.keyboardQuestions ?? 0) + 1
+            return state.keyboardHeight ?? 0
+          }
+
           static is_dark_mode() {
             return mockDisplayServerState().dark === true
           }
