@@ -13,7 +13,7 @@ export interface DevServerOptions {
   /** The folder with `package.json`. Default is the current one. */
   cwd?: string
   /** The Vite config of the app, below `cwd`. */
-  config?: string
+  config: string
   /** Called after each build that the app can read. */
   onBuild?: (build: DevBuild) => void
 }
@@ -39,12 +39,14 @@ export interface DevPluginApi {
 }
 
 type Vite = typeof import('vite')
-type External = string | RegExp
+type External = string | RegExp | ((source: string, importer: string | undefined, isResolved: boolean) => boolean | null | undefined | void)
 
 /** How long to wait for the next file of the same save, in milliseconds. */
 const QUIET = 8
 /** How often to look for a save that the watcher of Vite did not tell. */
 const LOOK = 200
+/** How long to wait after a build that could not be written. */
+const WRITE_AGAIN = 1_000
 const CLIENT_FOLDER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client')
 const OLDEST_VITE = 6
 
@@ -83,13 +85,16 @@ function entriesOf(config: ResolvedConfig): Map<string, string> {
 }
 
 function externalsOf(config: Pick<UserConfig, 'build'>): External[] {
-  const external = config.build?.rollupOptions?.external
-  const list = Array.isArray(external) ? external : [external]
-  return ['godot', ...list.filter((entry): entry is External => typeof entry === 'string' || entry instanceof RegExp)]
+  // Vite 8 has a new name for the options, and still knows the old one.
+  const build = config.build as Record<'rollupOptions' | 'rolldownOptions', { external?: External | External[] } | undefined> | undefined
+  return ['godot', ...[build?.rollupOptions, build?.rolldownOptions].flatMap((options) => options?.external ?? [])]
 }
 
-const isExternal = (externals: readonly External[], source: string): boolean =>
-  externals.some((external) => (typeof external === 'string' ? external === source : external.test(source)))
+const isExternal = (externals: readonly External[], source: string, importer?: string): boolean =>
+  externals.some((external) => {
+    if (typeof external === 'function') return external(source, importer, false)
+    return typeof external === 'string' ? external === source : external.test(source)
+  })
 
 /** The folder with `project.godot`, which is `res://`. */
 function projectFolder(from: string): string {
@@ -97,6 +102,23 @@ function projectFolder(from: string): string {
     if (fs.existsSync(path.join(folder, 'project.godot'))) return folder
     if (folder === path.dirname(folder)) throw new Error(`No project.godot in ${from} or above it.`)
   }
+}
+
+interface Layout {
+  /** The output folder of a build. */
+  directory: string
+  /** The folder of the modules, as a `res://` address. */
+  folder: string
+  /** See `entriesOf`. */
+  entries: Map<string, string>
+}
+
+/** Throws when the config is not for this command. */
+function layoutOf(config: ResolvedConfig): Layout {
+  const directory = path.resolve(config.root, config.build.outDir)
+  const inProject = slashed(path.relative(projectFolder(config.root), directory))
+  if (inProject.startsWith('..') || path.isAbsolute(inProject)) throw new Error(`build.outDir has to be inside the Godot project, and is ${directory}.`)
+  return { directory, folder: `res://${inProject ? `${inProject}/` : ''}${DEV_FOLDER}`, entries: entriesOf(config) }
 }
 
 /** The text of an error of Vite, with the place in the file. */
@@ -112,6 +134,7 @@ function describe(error: unknown, root: string): string {
 class Follower {
   private modules = new Map<string, CrawledModule>()
   private lastError: string | undefined
+  private lastProblem: string | undefined
   private since = 0
   private timer: NodeJS.Timeout | undefined
   private running: Promise<void> | null = null
@@ -126,14 +149,11 @@ class Follower {
 
   constructor(
     private readonly server: ViteDevServer,
+    { directory, folder, entries }: Layout,
     private readonly onBuild: (build: DevBuild) => void,
   ) {
-    const { config } = server
     this.environment = server.environments.client
-    const directory = path.resolve(config.root, config.build.outDir)
-    const inProject = slashed(path.relative(projectFolder(config.root), directory))
-    const folder = `res://${inProject ? `${inProject}/` : ''}${DEV_FOLDER}`
-    this.entries = new Map([...entriesOf(config)].map(([name, file]) => [name, this.urlOf(file)]))
+    this.entries = new Map([...entries].map(([name, file]) => [name, this.urlOf(file)]))
     this.output = new DevOutput(directory, new Map([...this.entries].map(([fileName, entry]) => [fileName, stubSource({ fileName, entry, folder })])), CLIENT_FOLDER)
     server.watcher.on('change', (file) => this.isSaved(slashed(file)))
     // What Vite would tell a page, and `hotUpdate` does not hear of.
@@ -172,7 +192,12 @@ class Follower {
 
   /** Whether the file was saved since the last look at it, or since the start when this is the first one. */
   private isSaved(file: string): boolean {
-    const stats = fs.statSync(file, { throwIfNoEntry: false })
+    let stats: fs.Stats | undefined
+    try {
+      stats = fs.statSync(file, { throwIfNoEntry: false })
+    } catch {
+      // Windows, while another program holds the file.
+    }
     // An editor can replace a file, and there is none for a moment.
     if (!stats) return false
     const before = this.states.get(file)
@@ -222,7 +247,22 @@ class Follower {
     const urls = [...this.modules.keys()].sort()
     const records = Object.fromEntries(urls.map((url) => [url, this.modules.get(url)!.record]))
     const manifest: DevManifest = { build: hashOf(`${Date.now()} ${Math.random()}`), setup, modules: records, error }
-    if (this.output.write(manifest, this.modules)) this.onBuild({ manifest, time: performance.now() - since })
+    if (this.write(manifest)) this.onBuild({ manifest, time: performance.now() - since })
+  }
+
+  private write(manifest: DevManifest): boolean {
+    try {
+      const isNew = this.output.write(manifest, this.modules)
+      this.lastProblem = undefined
+      return isNew
+    } catch (problem) {
+      // Such as a full disk, or `npm run build` that empties the folder at this moment.
+      const text = `[vue-godot] Could not write ${path.join(this.output.directory, DEV_FOLDER)}, and tries again: ${String(problem)}`
+      if (text !== this.lastProblem) this.server.config.logger.error(text, { timestamp: true })
+      this.lastProblem = text
+      this.changed(WRITE_AGAIN)
+      return false
+    }
   }
 
   private async crawl(roots: string[]): Promise<Awaited<ReturnType<typeof crawl>>> {
@@ -260,10 +300,11 @@ interface DevPlugins {
   follower(): Follower | undefined
 }
 
-function devPlugins(onBuild: (build: DevBuild) => void): DevPlugins {
+function devPlugins(cwd: string, onBuild: (build: DevBuild) => void): DevPlugins {
   let follower: Follower | undefined
   let externals: External[] = []
   let config: ResolvedConfig
+  let layout: Layout
 
   const first: Plugin = {
     name: 'vue-godot:dev',
@@ -274,9 +315,12 @@ function devPlugins(onBuild: (build: DevBuild) => void): DevPlugins {
         externals = externalsOf(user)
         const lib = user.build?.lib
         const entry = lib ? (typeof lib.entry === 'string' ? [lib.entry] : Object.values(lib.entry)) : []
-        const root = path.resolve(user.root ?? '.')
+        const root = path.resolve(user.root ?? cwd)
         const outDir = path.resolve(root, user.build?.outDir ?? 'dist')
         return {
+          root,
+          // The engine draws only pictures that are inside the CSS, and a build puts all of them there.
+          build: { assetsInlineLimit: Number.MAX_SAFE_INTEGER },
           // Vue has its hot update only in its development code.
           define: { 'process.env.NODE_ENV': '"development"' },
           optimizeDeps: {
@@ -292,15 +336,17 @@ function devPlugins(onBuild: (build: DevBuild) => void): DevPlugins {
     },
     configResolved(resolved) {
       config = resolved
+      // Here and not with the server: that one would go on watching the files after an error.
+      layout = layoutOf(resolved)
     },
     configureServer(server) {
-      const next = new Follower(server, onBuild)
+      const next = new Follower(server, layout, onBuild)
       void follower?.stop()
       follower = next
       return () => next.start()
     },
-    resolveId(source) {
-      return isExternal(externals, source) ? EXTERNAL_ID + source : null
+    resolveId(source, importer) {
+      return isExternal(externals, source, importer) ? EXTERNAL_ID + source : null
     },
     load(id) {
       if (id.startsWith(EXTERNAL_ID)) return ''
@@ -315,10 +361,12 @@ function devPlugins(onBuild: (build: DevBuild) => void): DevPlugins {
     hotUpdate: {
       // After the other plugins: Vue notes here what changed.
       order: 'post',
-      handler() {
+      handler({ modules }) {
         if (this.environment.name !== 'client') return
+        // Vite forgot the code of the file itself. The others need the file too, such as a component with types from it.
+        for (const module of modules) this.environment.moduleGraph.invalidateModule(module)
         follower?.changed()
-        // Vite already forgot the code of the file. There is no page that it could tell more.
+        // There is no page that Vite could tell more.
         return []
       },
     },
@@ -327,19 +375,18 @@ function devPlugins(onBuild: (build: DevBuild) => void): DevPlugins {
 }
 
 /** Starts Vite for the app and writes its modules for `client/`, now and after each change. Nothing listens on the network. */
-export async function startDevServer({ cwd = process.cwd(), config, onBuild }: DevServerOptions = {}): Promise<DevServer> {
+export async function startDevServer({ cwd = process.cwd(), config, onBuild }: DevServerOptions): Promise<DevServer> {
   const vite = await loadVite(cwd)
   // For plugins that ask for it. Vite itself would take `production` from the shell.
   process.env.NODE_ENV = 'development'
   let done: () => void = () => {}
   const ready = new Promise<void>((resolve) => (done = resolve))
-  const { plugins, follower } = devPlugins((build) => {
+  const { plugins, follower } = devPlugins(cwd, (build) => {
     onBuild?.(build)
     done()
   })
   const server = await vite.createServer({
-    root: cwd,
-    configFile: config && path.resolve(cwd, config),
+    configFile: path.resolve(cwd, config),
     mode: 'development',
     appType: 'custom',
     clearScreen: false,

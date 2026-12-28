@@ -105,7 +105,8 @@ export class DevOutput {
     const says = JSON.stringify([manifest.modules, manifest.error])
     if (whole && says === this.said) return false
     if (!whole) this.start()
-    this.said = says
+    // Until the end: when a write fails, the next build writes all of it again.
+    this.said = ''
     const files = new Set<string>()
     for (const [url, { file, version }] of Object.entries(manifest.modules)) {
       files.add(file)
@@ -128,6 +129,7 @@ export class DevOutput {
       for (const end of ['', '.map']) fs.rmSync(path.join(this.folder, file + end), { force: true })
     }
     this.leaving = [...this.written.keys()].filter((file) => !files.has(file))
+    this.said = says
     return true
   }
 }
