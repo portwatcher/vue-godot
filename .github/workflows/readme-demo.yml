@@ -1,0 +1,91 @@
+name: README Demo
+
+# Runs apps/planets-demo on Windows, macOS and Android and keeps each picture that it
+# draws, for the animated picture of the README. The iPhone needs a Godot template with an
+# arm64 simulator engine and is recorded on a Mac: see the README of the demo.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    name: Record ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: windows
+            runner: windows-2025
+          - system: macos
+            runner: macos-26
+          - system: android
+            runner: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+
+      - name: Setup official export templates
+        uses: ./.github/actions/setup-godot-export-templates
+
+      - name: Get the released runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/setup-runtime-release.mjs
+
+      - name: Build the demo
+        run: npx turbo run build --filter=planets-demo
+
+      - name: A screen that is larger than the window
+        if: matrix.system == 'windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      - name: Start an Android emulator
+        if: matrix.system == 'android'
+        env:
+          ANDROID_AVD_HOME: ${{ github.workspace }}/.cache/avd
+        run: |
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-36;google_apis;x86_64'
+          yes | "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name phone --package "$image"
+          printf 'hw.lcd.width=1080\nhw.lcd.height=2400\nhw.lcd.density=420\nhw.ramSize=4096\nhw.gpu.enabled=yes\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-metrics -no-snapshot -gpu swangle > emulator.log 2>&1 &
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done'
+          # A camera in the screen, as in the picture.
+          "$ANDROID_HOME/platform-tools/adb" shell cmd overlay enable com.android.internal.display.cutout.emulation.hole
+
+      - name: Record
+        run: node apps/planets-demo/scripts/record.mjs ${{ matrix.system }}
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: frames-${{ matrix.system }}
+          path: apps/planets-demo/build/frames/${{ matrix.system }}
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: warn
