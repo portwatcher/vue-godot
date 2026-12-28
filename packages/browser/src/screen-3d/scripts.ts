@@ -1,4 +1,4 @@
-import { ClassDB, GDScript, Node } from 'godot'
+import { ClassDB, GDScript, Node, ResourceLoader } from 'godot'
 
 /**
  * JavaScript of a bundle cannot give a node `_input()` or `_process()`, and a
@@ -398,10 +398,21 @@ func paint() -> void:
 
 const compiled = new Map<string, GDScript>()
 
+/**
+ * Godot frees no compiled script before it ends. An app that opens again during development has new JavaScript each time,
+ * so it takes the script that is still there.
+ */
+function compiledBefore(source: string, path: string): GDScript | undefined {
+  const script = ResourceLoader.get_cached_ref(path) as GDScript | null
+  return script?.source_code === source ? script : undefined
+}
+
 /** A node with one of the scripts above. */
 export function createScriptNode(source: string, name: string): Node {
-  let script = compiled.get(source)
-  if (!script) {
+  const path = `vue-godot://${name}.gd`
+  let script = compiled.get(source) ?? compiledBefore(source, path)
+  if (script) compiled.set(source, script)
+  else {
     if (!ClassDB.class_exists('GDScript')) {
       throw new Error(
         'A 3D screen needs GDScript, and this build of Godot has none. Use an official export template, or build yours with module_gdscript_enabled=yes.',
@@ -411,6 +422,7 @@ export function createScriptNode(source: string, name: string): Node {
     script.source_code = source
     const error = script.reload()
     if (error !== 0) throw new Error(`Godot did not compile the script of a 3D screen (${error}).`)
+    script.take_over_path(path)
     compiled.set(source, script)
   }
   const node = new Node()

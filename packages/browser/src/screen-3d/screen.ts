@@ -255,7 +255,8 @@ export class Screen3D {
       this.painter.call('end')
       if (!this.ownsViewport) this.painter.queue_free()
     }
-    for (const stop of this.disconnect) stop()
+    // Each holds a Callable, which holds this object: JavaScript frees no circle through the engine.
+    for (const stop of this.disconnect.splice(0)) stop()
     // Without this node there is nothing left to free: it went with its scene.
     if (isShown) this.giveBack()
     // Somebody can still hold this object.
