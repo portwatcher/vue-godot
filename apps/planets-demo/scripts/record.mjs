@@ -31,9 +31,6 @@ const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const godot = resolveGodotCommand()
 const movie = (file) => ['--write-movie', file, '--fixed-fps', String(FPS), '--quit-after', String(FRAMES), '--audio-driver', 'Dummy']
 
-/** The simulators of the phones draw without the graphics card. Half of their pixels are still more than the GIF has. */
-const PHONE_DRAWING = 'scaling_3d/scale=0.5'
-
 function edit(file, change) {
   const text = fs.readFileSync(file, 'utf-8')
   const changed = change(text)
@@ -42,11 +39,11 @@ function edit(file, change) {
 }
 
 /** A copy of the project, whose movies have `size`: Godot takes that from the project and not from the screen. */
-function stage(size, drawing = '') {
+function stage(size) {
   const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'planets-demo-'))
   for (const name of ['app.tscn', 'dist', 'export_presets.cfg', 'fonts', 'icon.svg', 'project.godot'])
     fs.cpSync(path.join(project, name), path.join(copy, name), { recursive: true })
-  edit(path.join(copy, 'project.godot'), (text) => text.replace(/viewport_width=\d+/, `viewport_width=${size[0]}`).replace(/viewport_height=\d+/, `viewport_height=${size[1]}`).replace('[rendering]\n', `[rendering]\n${drawing}\n`))
+  edit(path.join(copy, 'project.godot'), (text) => text.replace(/viewport_width=\d+/, `viewport_width=${size[0]}`).replace(/viewport_height=\d+/, `viewport_height=${size[1]}`))
   installBuiltRuntime(copy)
   return copy
 }
@@ -114,7 +111,7 @@ async function waitForFrames(count) {
 
 async function recordAndroid(folder) {
   const size = /(\d+)x(\d+)/.exec(adb('shell', 'wm', 'size')).slice(1).map(Number)
-  const copy = stage(size, PHONE_DRAWING)
+  const copy = stage(size)
   // Godot takes no arguments from the outside for an app that the launcher can start.
   const words = [...movie('user://f.png'), '--', 'tour'].join(' ')
   edit(path.join(copy, 'export_presets.cfg'), (text) => text.replace('command_line/extra_args=""', `command_line/extra_args="${words}"`))
@@ -139,7 +136,7 @@ async function recordIos(folder) {
   const { IOS_SIMULATOR: simulator, IOS_TEMPLATE: template, IOS_SIZE: size = '1206x2622' } = process.env
   if (!simulator || !template) throw new Error('Set IOS_SIMULATOR and IOS_TEMPLATE')
   const simctl = (command, ...args) => run('xcrun', ['simctl', command, simulator, ...args])
-  const copy = stage(size.split('x').map(Number), PHONE_DRAWING)
+  const copy = stage(size.split('x').map(Number))
   edit(path.join(copy, 'export_presets.cfg'), (text) => text.replace('architectures/arm64=true\napplication', `custom_template/debug="${template}"\narchitectures/arm64=true\napplication`))
   const target = await exportApp(copy, 'iOS', 'ios/Orbit')
   const xcode = `${target}.xcodeproj`

@@ -26,7 +26,7 @@ const WINDOW = { width: 640, height: 390 }
 /** The title bar is `bar` units high, and ends at y = 80 in the photograph. */
 const windows = [
   { system: 'windows', label: 'Windows', x: 36, y: 58, bar: 30, radius: 1 },
-  { system: 'macos', label: 'macOS', x: 36, y: 522, bar: 32, radius: 16 },
+  { system: 'macos', label: 'macOS', x: 36, y: 522, bar: 32, radius: 22 },
 ]
 /** The place of the app without its title bar in the photograph: record.mjs opens the window there. */
 const PHOTO = { x: 80, y: 80 }
