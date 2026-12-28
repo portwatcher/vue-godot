@@ -341,4 +341,4 @@ specific executable with `GODOT_BIN=/path/to/godot npm run smoke:godot`.
 
 ## License
 
-MIT
+[MIT](./LICENSE). Third-party code, data and fonts keep their own licenses, in the files next to them.
