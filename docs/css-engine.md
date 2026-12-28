@@ -121,6 +121,8 @@ library through the shipped `.gdextension`, and sends real input events.
 
 ### Round corners with `overflow`
 
+- The window cuts the page, and stays where it is when `<html>` has a margin or a transform. The background colour of the page
+  fills it, as in Chrome.
 - A box that clips cuts its content with a rectangle, which costs nothing. The corners need more only when something shows there.
 - A box inside that fills the corner takes over its radius: a picture or a header in a card needs no mask.
 - Anything else, and everything that scrolls, is cut with a canvas group of Godot. Godot cannot nest these groups. So the
@@ -769,7 +771,8 @@ the first took 23 ms).
 - **Transforms**: the order of the functions of a `transform` does not count, and a second translation replaces the first. That is
   right for one translation, then the rotations, then the scales. `rotate(90deg) translateX(10px)` moves to the right here and
   down in a browser. `skew()`, `matrix()` and functions of the third dimension do nothing. A transform or an opacity without a
-  `position` does not lift a box above the plain boxes that come after it.
+  `position` does not lift a box above the plain boxes that come after it. The scroll bar of the page moves with a transformed
+  `<html>`, whose own border and gradients are as large as the window.
 - **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Scroll bars take no room on any system, `scrollbar-gutter` does
   nothing, and `::-webkit-scrollbar` can only hide them. Touch selection handles, the list of a `select`.
   `cursor: none` shows an arrow, and a `cursor` of a pseudo element is not used.

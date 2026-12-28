@@ -4,6 +4,7 @@ use common::Page;
 use vuegodot_css_core::dom::state;
 use vuegodot_css_core::engine::{flag, hosted, Env};
 use vuegodot_css_core::host::hold;
+use vuegodot_css_core::paint::bounds;
 use vuegodot_css_core::style::Case;
 use vuegodot_css_core::table::{media_matches, MediaEnv};
 use vuegodot_css_core::value::Rgba;
@@ -2434,5 +2435,55 @@ fn a_percentage_in_a_box_without_room_is_never_negative() {
                 assert_eq!(page.engine.computed(3, "padding-left", 0), basis, "{look}");
             }
         }
+    }
+}
+
+/// The rows with the numbers from 0 whose text shows in the window.
+fn shown_rows(page: &mut Page) -> Vec<u32> {
+    page.flush();
+    let _ = page.finish();
+    let mut rows: Vec<u32> = page.parts([400.0, 800.0]).iter().filter_map(|(_, what)| what.split(' ').next()?.strip_prefix("row")?.parse().ok()).collect();
+    rows.sort_unstable();
+    rows
+}
+
+#[test]
+fn the_window_does_not_move_with_the_root() {
+    let page = |root: &str| {
+        let mut nodes = vec![(1, 0, "div", "", root)];
+        nodes.extend((0..40).map(|row| (10 + row, 1, "div", "", "height: 100px")));
+        let mut page = Page::new(&nodes);
+        for row in 0..40 {
+            page.engine.create_text(100 + row, &format!("row{row}"));
+            page.engine.insert(100 + row, 10 + row, 0);
+        }
+        page
+    };
+    let cases = [("", 0..8), ("translate: 0 -300px", 3..11), ("transform: translateY(-2000px)", 20..28), ("margin-top: -300px", 3..11), ("margin-top: -900px", 9..17), ("translate: 0 100px", 0..7),
+        ("scale: 0.5; transform-origin: 0 0", 0..16), ("scale: 2; transform-origin: 0 0", 0..4), ("scale: 0", 0..0)];
+    for (root, rows) in cases {
+        assert_eq!(shown_rows(&mut page(root)), rows.clone().collect::<Vec<_>>(), "{root}");
+        let mut later = page("");
+        shown_rows(&mut later);
+        later.engine.set_attribute(1, "style", Some(root));
+        assert_eq!(shown_rows(&mut later), rows.collect::<Vec<_>>(), "{root}, later");
+    }
+    let mut turned = page("rotate: 90deg; transform-origin: 200px 400px");
+    turned.flush();
+    let window = turned.log.borrow().states[&turned.engine.item_of(turned.engine.node_of(1))].clip_rect;
+    assert_eq!(window.map(f32::round), [-200.0, 200.0, 800.0, 400.0]);
+}
+
+#[test]
+fn the_colour_of_the_page_fills_the_window_wherever_the_root_is() {
+    for (root, body) in [("", ""), ("margin: 50px", ""), ("translate: 30px -300px", ""), ("scale: 0.2", ""), ("", "background: red; margin: 50px")] {
+        let own = if body.is_empty() { "background: red" } else { "" };
+        let mut page = Page::new(&[(1, 0, "html", "", &format!("display: block; {own}; {root}")), (2, 1, "body", "", &format!("display: block; height: 20px; {body}"))]);
+        page.flush();
+        let item = page.engine.item_of(page.engine.node_of(1));
+        let log = page.log.borrow();
+        let fill = log.boxes_in[&item].iter().find(|b| b.fill.a > 0.0).expect("the colour of the page");
+        let [x, y, w, h] = bounds(&log.matrix_of(item), [fill.x, fill.y, fill.x + fill.w, fill.y + fill.h]);
+        assert!(x <= 0.0 && y <= 0.0 && x + w >= 400.0 && y + h >= 800.0, "{root}, {body}: {:?}", [x, y, w, h]);
     }
 }
