@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { compileCss } from '../dist/compiler/index.js'
 import { ChangeBatch } from '../dist/index.js'
 import { caretSteps } from './carets.mjs'
 import { artifacts, FONT, mountBatch, NOTCH, packBatch, preparePage, runGodot } from './lib.mjs'
@@ -695,6 +696,8 @@ step('the first picture of a long page is complete, and the rest of the page is 
     return { apply: packBatch(batch.take()).toString('base64') }
   }
   const to = (top) => ({ scroll: [box, top] })
+  const other = path.join(artifacts, 'late.other.vgcss')
+  fs.writeFileSync(other, compileCss(`${waiting.css} li { min-height: 90px; border: 2px solid green }`).table)
   const green = (batch) => batch.setAttribute(rows[60], 'style', 'height: 300px; background: green')
   const cases = {
     'no change': {},
@@ -708,6 +711,8 @@ step('the first picture of a long page is complete, and the rest of the page is 
     'the last row comes to the front': change((batch) => batch.insert(rows.at(-1), list, rows[0])),
     'a list that no longer scrolls': change((batch) => batch.setAttribute(box, 'style', 'height: auto; overflow: visible')),
     'the list goes': change((batch) => batch.remove(list)),
+    'new style tables': { table: other },
+    'new style tables, and a scroll to the middle': { table: other, ...to(far) },
   }
   const { cases: answers, rest, log } = runGodot({ ...waiting.job, mode: 'late', cases }, { draw: true })
   assert.deepEqual(log, [])

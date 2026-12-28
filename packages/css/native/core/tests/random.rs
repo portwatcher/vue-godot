@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuegodot_css_core::dom::{state, NONE};
-use vuegodot_css_core::engine::{flag, hosted, Env};
+use vuegodot_css_core::engine::{flag, hosted, Engine, Env};
 use vuegodot_css_core::input::{Align, Gesture, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
 use vuegodot_css_core::keys::Key;
 use vuegodot_css_core::style::{Prop, Style};
@@ -87,10 +87,18 @@ impl Random {
     }
 }
 
+/// The tables of an app with Tailwind and daisyUI.
+fn load_app(engine: &mut Engine) {
+    engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+    engine.load(include_bytes!("app.vgcss"), false).unwrap();
+}
+
 struct Run {
     page: Page,
     random: Random,
     classes: Vec<&'static str>,
+    /// See `load_app`.
+    app: bool,
     /// A dozen elements that change again and again, with the classes, attributes and states that rules about siblings want.
     few: bool,
     live: Vec<u32>,
@@ -104,15 +112,14 @@ impl Run {
         let mut page = Page::new(&[(1, 0, "div", "", "")]);
         let app = seed % 2 == 0;
         if app {
-            page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
-            page.engine.load(include_bytes!("app.vgcss"), false).unwrap();
+            load_app(&mut page.engine);
         }
         for event in EVENTS.iter().filter(|e| !e.is_empty()) {
             page.engine.listen(1, event, true);
         }
         let few = seed % 4 == 1;
         let classes = if app { include_str!("app.classes.txt").lines().collect() } else if seed % 8 == 5 { AROUND.to_vec() } else if few { BESIDE.to_vec() } else { CASCADE.to_vec() };
-        Run { page, random: Random::new(seed), classes, few, live: vec![1], next: 2, now: 0.0, log }
+        Run { page, random: Random::new(seed), classes, app, few, live: vec![1], next: 2, now: 0.0, log }
     }
 
     fn say(&self, step: String) {
@@ -170,6 +177,22 @@ impl Run {
             self.next += 2;
         }
         list
+    }
+
+    /// The hot update during development: other rules for the same page. What waits for the picture can come between.
+    fn new_tables(&mut self) {
+        let other = self.random.one_in(2);
+        self.say(format!("new tables, other ones: {other}"));
+        self.page.engine.clear_tables();
+        self.check_late();
+        let engine = &mut self.page.engine;
+        if other {
+            engine.load(include_bytes!("counters.vgcss"), false).unwrap();
+        } else if self.app {
+            load_app(engine);
+        } else {
+            engine.load(include_bytes!("cascade.vgcss"), false).unwrap();
+        }
     }
 
     fn keep_a_root(&mut self, id: u32) {
@@ -601,6 +624,9 @@ fn any(seed: u64, log: Arc<Mutex<Vec<String>>>) {
             run.page.engine.scroll_to(scroller, to);
         }
         run.check_late();
+        if run.random.one_in(60) {
+            run.new_tables();
+        }
         if run.random.one_in(4) {
             run.page.engine.sweep(run.random.below(20));
             run.frame();

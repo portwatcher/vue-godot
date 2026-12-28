@@ -486,8 +486,8 @@ func visits() -> Dictionary:
 
 
 ## What does not show of a long page is drawn after the picture. For each of `cases` the picture before that, the one after it
-## and the one of a page that had everything when the change came: whether they are the same. `apply` and `scroll` come
-## between the paint and the picture.
+## and the one of a page that had everything when the change came: whether they are the same. `table` (new styles, as the hot
+## update during development sends them), `apply` and `scroll` come between the paint and the picture.
 func long_page() -> Dictionary:
 	var out := {}
 	var rest := await resting()
@@ -505,12 +505,16 @@ func long_page() -> Dictionary:
 				await drawn(page)
 			await RenderingServer.frame_pre_draw
 			var state := {"late": page.take_stats().late}
+			if case.has("table"):
+				page.clear_tables()
+				page.load_table(bytes("ua"), true)
+				page.load_table(read_file(case.table), false)
 			if case.has("apply"):
 				apply(page, unpack(Marshalls.base64_to_raw(case.apply)))
 			if case.has("scroll"):
 				page.scroll_element_to(int(case.scroll[0]), Vector2(0, case.scroll[1]))
 			await RenderingServer.frame_post_draw
-			if case.has("apply"):
+			if case.has("apply") or case.has("table"):
 				# This picture is still the one before the change.
 				await RenderingServer.frame_post_draw
 			pictures.append(picture_of(page))

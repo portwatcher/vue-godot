@@ -11,7 +11,7 @@ fn list(style: &str) -> Page {
     let rows: Vec<(u32, String)> = (10..110).map(|id| (id, format!("height: 100px; background: rgb({id} 0 0); {style}"))).collect();
     let mut nodes = vec![(1, 0, "div", "", ""), (2, 1, "div", "", "height: 700px; overflow-y: auto"), (3, 2, "div", "", "")];
     for (id, style) in &rows {
-        nodes.extend([(*id, 3, "div", "", style.as_str()), (2000 + id, *id, "span", "", ""), (3000 + id, *id, "div", "", "height: 20px; border-radius: 9px; overflow: hidden; background: blue")]);
+        nodes.extend([(*id, 3, "div", "", style.as_str()), (2000 + id, *id, "span", "", ""), (3000 + id, *id, "div", "w-20", "height: 20px; border-radius: 9px; overflow: hidden; background: blue")]);
     }
     let mut page = Page::new(&nodes);
     for (id, _) in &rows {
@@ -31,6 +31,13 @@ fn complete(page: &mut Page) {
 fn scroll(page: &mut Page, to: f32) {
     let scroller = page.engine.node_of(2);
     page.engine.scroll_to(scroller, [0.0, to]);
+}
+
+/// As the hot update during development.
+fn new_tables(page: &mut Page, table: &[u8]) {
+    page.engine.clear_tables();
+    page.engine.draw_late();
+    page.engine.load(table, false).unwrap();
 }
 
 fn texts(page: &Page) -> usize {
@@ -76,7 +83,7 @@ fn a_scroll_does_not_wait() {
 #[test]
 fn a_change_before_the_rest_is_drawn() {
     type Step = (&'static str, fn(&mut Page));
-    let steps: [Step; 9] = [
+    let steps: [Step; 11] = [
         ("the style of a far row", |page| page.engine.set_attribute(60, "style", Some("height: 40px; background: lime"))),
         ("the text of a far row", |page| page.engine.set_text(1060, "row with more words")),
         ("a far row goes", |page| page.engine.remove(60)),
@@ -90,6 +97,9 @@ fn a_change_before_the_rest_is_drawn() {
         ("the list no longer scrolls", |page| page.engine.set_attribute(2, "style", Some(""))),
         ("a larger window", |page| page.engine.set_env(Env { width: 500.0, height: 9000.0, dark: false, reduced_motion: false, hover: true })),
         ("the list goes", |page| page.engine.remove(3)),
+        // Both ask for the rest while there are no rules at all.
+        ("new style tables", |page| new_tables(page, include_bytes!("counters.vgcss"))),
+        ("the same style tables again", |page| new_tables(page, include_bytes!("cascade.vgcss"))),
     ];
     for (name, step) in steps {
         for scrolls in [false, true] {
