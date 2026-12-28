@@ -22,7 +22,7 @@ env.Append(
 )
 for framework in [
     "Accelerate", "AuthenticationServices", "AVFoundation", "CoreGraphics", "CoreHaptics", "CoreMedia", "CoreMotion", "CoreVideo",
-    "Foundation", "Network", "OpenGLES", "PhotosUI", "QuartzCore", "SafariServices", "Security", "UIKit", "UniformTypeIdentifiers", "UserNotifications",
+    "Foundation", "Network", "PhotosUI", "QuartzCore", "SafariServices", "Security", "UIKit", "UniformTypeIdentifiers", "UserNotifications",
 ]:
     env.Append(LINKFLAGS=["-framework", framework])
 
