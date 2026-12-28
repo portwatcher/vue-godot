@@ -1,0 +1,80 @@
+name: iOS Native Add-on Release
+
+# Builds the vuegodot_ios add-on archive. It publishes a GitHub release only for
+# a `vuegodot_ios-v*` tag; a manual run uploads the archive as a workflow artifact.
+
+on:
+  push:
+    tags:
+      - 'vuegodot_ios-v*'
+  pull_request:
+    paths:
+      - '.github/workflows/ios-native-release.yml'
+      - 'scripts/package-addon.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (device and both simulators, debug + release)
+        run: npm run build:native --workspace=packages/ios -- --simulator arm64,x86_64
+
+      - name: Package
+        run: |
+          node scripts/package-addon.mjs packages/ios/addon/vuegodot_ios --platform ios.universal
+          cat .artifacts/addon/SHA256SUMS
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-ios-release
+          path: .artifacts/addon/
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/vuegodot_ios-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download archive
+        uses: actions/download-artifact@v8
+        with:
+          name: vuegodot-ios-release
+          path: release
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          --repo "$GITHUB_REPOSITORY"
+          --latest=false
+          --title "vuegodot_ios ${GITHUB_REF_NAME#vuegodot_ios-v}"
+          --notes "Native iOS add-on for @vue-godot/ios (device and simulator). Unpack it into addons/. Verify with SHA256SUMS."
+          release/*

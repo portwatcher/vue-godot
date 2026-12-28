@@ -102,6 +102,11 @@ export const releasePackageConfigs = [
     expectedFiles: ['dist/index.js', 'dist/index.d.ts'],
   },
   {
+    name: '@vue-godot/ios',
+    dir: 'packages/ios',
+    expectedFiles: ['dist/index.js', 'dist/index.d.ts'],
+  },
+  {
     name: '@vue-godot/webrtc',
     dir: 'packages/webrtc',
     expectedFiles: ['index', 'register', 'globals'].flatMap((entry) => [`dist/${entry}.js`, `dist/${entry}.d.ts`]),
@@ -141,6 +146,7 @@ const publishOrder = [
   '@vue-godot/device',
   '@vue-godot/browser',
   '@vue-godot/android',
+  '@vue-godot/ios',
   '@vue-godot/updater',
   '@vue-godot/intl',
   '@vue-godot/css',
