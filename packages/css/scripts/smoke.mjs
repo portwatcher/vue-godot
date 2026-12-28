@@ -725,9 +725,9 @@ step('the first picture of a long page is complete, and the rest of the page is 
     ...(waits.changes === ready.changes ? [] : [`${name}: ${waits.changes} new pictures and not ${ready.changes}`]),
   ])
   assert.deepEqual(wrong, [])
-  // Only a change that is far away gives the same one.
-  const pictures = new Set(Object.values(answers).map(({ picture }) => picture))
-  assert.equal(pictures.size, Object.keys(cases).length - 1, 'different pictures')
+  // Only a change that is far away gives the picture of another case.
+  const same = Object.entries(answers).filter(([name, { like }]) => like !== name)
+  assert.deepEqual(same.map(([name, { like }]) => [name, like]), [['another style of a far row', 'no change']])
   // In its low processor mode Godot draws the page, at most one more picture for the rest of it, and then nothing.
   const [, soon, later] = rest.pictures
   assert.ok(rest.waits && rest.frames <= 3 && soon >= 1 && soon <= 2 && later === soon, `in the low processor mode: ${JSON.stringify(rest)}`)

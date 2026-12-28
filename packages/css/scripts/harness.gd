@@ -487,9 +487,11 @@ func visits() -> Dictionary:
 
 ## What does not show of a long page is drawn after the picture. For each of `cases` the picture before that, the one after it
 ## and the one of a page that had everything when the change came: whether they are the same. `table` (new styles, as the hot
-## update during development sends them), `apply` and `scroll` come between the paint and the picture.
+## update during development sends them), `apply` and `scroll` come between the paint and the picture. `like` is the first case
+## that looks the same.
 func long_page() -> Dictionary:
 	var out := {}
+	var looks := {}
 	var rest := await resting()
 	for name: String in job.cases:
 		var case: Dictionary = job.cases[name]
@@ -526,7 +528,9 @@ func long_page() -> Dictionary:
 			states.append(state)
 			page.get_parent().free()
 		var others := pictures.map(func(picture: PackedByteArray) -> String: return difference(picture, pictures[-1]))
-		out[name] = {"others": others, "picture": hash(pictures[-1]), "states": states}
+		looks[name] = pictures[-1]
+		var like: String = looks.keys().filter(func(other: String) -> bool: return looks_like(looks[other], pictures[-1]))[0]
+		out[name] = {"others": others, "like": like, "states": states}
 	return {"cases": out, "rest": rest}
 
 
@@ -543,10 +547,27 @@ func picture_of(page: Control) -> PackedByteArray:
 	return page.get_viewport().get_texture().get_image().get_data()
 
 
+## Two pictures of the same page can differ by this much of 255. A Mac without a graphics card, as in CI, draws with the software
+## renderer of macOS, and that one rounds some pixels in one frame up and in another one down, also when nothing changes.
+## Whatever is missing differs by far more.
+const ROUNDING := 1
+
+
+func looks_like(one: PackedByteArray, two: PackedByteArray) -> bool:
+	if one == two:
+		return true
+	if one.size() != two.size():
+		return false
+	for i in one.size():
+		if absi(one[i] - two[i]) > ROUNDING:
+			return false
+	return true
+
+
 ## How many pixels of a picture are not those of another one, in which rectangle, by how much at most, and one of them. Empty when
 ## the pictures are the same.
 func difference(one: PackedByteArray, two: PackedByteArray) -> String:
-	if one == two:
+	if looks_like(one, two):
 		return ""
 	var width := roundi(job.viewport[0] * ratio())
 	var size := one.size() / (width * roundi(job.viewport[1] * ratio()))
@@ -558,7 +579,7 @@ func difference(one: PackedByteArray, two: PackedByteArray) -> String:
 		var far := 0
 		for i in range(start, start + size):
 			far = maxi(far, absi(one[i] - two[i]))
-		if far == 0:
+		if far <= ROUNDING:
 			continue
 		var at := Rect2i(start / size % width, start / size / width, 1, 1)
 		place = at if count == 0 else place.merge(at)
