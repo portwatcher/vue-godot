@@ -113,6 +113,8 @@ hot update code of Vue, as for a browser. `vue-godot dev` runs the project's own
 
 1. **`vue-godot dev`** (`packages/cli/src/dev/`) asks Vite for every module that the entry reaches and writes each one to its own file. A small
    manifest names the files and the version of each, which is a hash of its text. `dist/app.js` becomes a stub that never changes.
+   Vite's watcher tells most saves within milliseconds. It misses some: while it starts, and a second save of the same file within 50 ms, as
+   when a formatter runs after the editor. So the command also compares the times of the source files every 200 ms.
 2. **The client** (`packages/cli/client/`), copied to `dist/dev/`, loads the modules, gives them `import.meta.hot` with Vite's rules, and
    follows the manifest. A changed module goes up through its importers until one accepts it.
 3. **Reopening.** When no module accepts a change, such as one in `main.ts`, the client unmounts the apps, calls `_exit_tree`, restarts the
