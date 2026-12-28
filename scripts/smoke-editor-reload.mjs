@@ -114,31 +114,8 @@ script="plugin.gd"
 extends EditorPlugin
 
 const MARKER := "${PLUGIN_MARKER}"
-const WATCHED_CHUNK := "res://dist/chunks/main.js"
-
-var fs: EditorFileSystem
-var scan_timer: Timer
-var content_hash := ""
-
 func _enter_tree() -> void:
-\tfs = EditorInterface.get_resource_filesystem()
-\tcontent_hash = FileAccess.get_sha256(WATCHED_CHUNK)
-\tscan_timer = Timer.new()
-\tscan_timer.wait_time = 0.25
-\tscan_timer.timeout.connect(_scan)
-\tadd_child(scan_timer)
-\tscan_timer.start()
-
 \tprint(MARKER + " ready")
-
-func _scan() -> void:
-\tvar next_hash := FileAccess.get_sha256(WATCHED_CHUNK)
-\tif next_hash.is_empty() or next_hash == content_hash:
-\t\treturn
-\tcontent_hash = next_hash
-\tfs.update_file(WATCHED_CHUNK)
-\tfs.scan()
-\tprint(MARKER + " noticed rebuilt chunk " + content_hash)
 `,
   )
 
@@ -303,8 +280,8 @@ try {
   await waitFor(
     () =>
       watcher.state.exited ||
-      /built in \d/.test(watcher.state.stdout + watcher.state.stderr),
-    'initial generated app Vite watch build',
+      watcher.state.stdout.includes('[vue-godot] ready'),
+    'the first development build',
   )
   if (watcher.state.exited) {
     throw new Error(
@@ -319,7 +296,6 @@ try {
   }
 
   await runEditorReloadSmoke(godot, projectDir)
-  assertStableViteChunkNames(projectDir)
   await runGodotProjectUntilMarker(
     godot,
     projectDir,

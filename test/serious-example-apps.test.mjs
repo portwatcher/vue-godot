@@ -32,7 +32,7 @@ function packageJson(requiredDependencies) {
     {
       scripts: {
         build: 'npm run build:deps && vite build -c vue/vite.config.ts',
-        dev: 'npm run build:deps && vite build --watch -c vue/vite.config.ts',
+        dev: 'npm run build:deps && vue-godot dev',
         'build:deps': 'node ../../scripts/build-app-deps.mjs',
         'gen:types': 'vue-godot gen-types',
       },

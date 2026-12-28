@@ -5,7 +5,7 @@
   "description": "A room with two screens: a terminal of Vue components as Godot nodes, and a television with a web page",
   "type": "commonjs",
   "scripts": {
-    "dev": "npm run build:deps && vite build --watch -c vue/vite.config.ts",
+    "dev": "npm run build:deps && vue-godot dev",
     "build": "npm run build:deps && vite build -c vue/vite.config.ts",
     "build:deps": "node ../../scripts/build-app-deps.mjs",
     "prepare:addons": "node scripts/prepare-addons.mjs",

@@ -410,7 +410,7 @@ export function newPackageJson(
     version: '1.0.0',
     type: 'commonjs',
     scripts: applyProjectScripts({
-      dev: 'vite build --watch --mode development -c vue/vite.config.ts',
+      dev: 'vue-godot dev',
       build: 'vite build -c vue/vite.config.ts',
       'check:exports': 'node scripts/check-export-settings.mjs',
       postinstall: 'npm run gen:types && npm run build',
@@ -1299,7 +1299,7 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   if (fs.existsSync(pkgJsonPath)) {
     const existing = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf-8'))
     existing.scripts = applyProjectScripts(existing.scripts || {})
-    existing.scripts.dev ??= 'vite build --watch --mode development -c vue/vite.config.ts'
+    existing.scripts.dev ??= 'vue-godot dev'
     existing.scripts.build ??= 'vite build -c vue/vite.config.ts'
     existing.scripts['check:exports'] ??=
       'node scripts/check-export-settings.mjs'
@@ -1407,6 +1407,6 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
     )
   }
   console.log(
-    `  3. npm run dev          (rebuilds on change; Godot hot-reloads dist/app.js)`,
+    `  3. npm run dev          (shows each saved change in the running app)`,
   )
 }
