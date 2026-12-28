@@ -1,0 +1,25 @@
+{
+  "name": "planets-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One Vue component as a native app on Windows, macOS, Android and iOS: the example in the picture of the root README",
+  "type": "commonjs",
+  "scripts": {
+    "dev": "npm run build:deps && vue-godot dev",
+    "build": "npm run build:deps && vite build -c vue/vite.config.ts",
+    "build:deps": "node ../../scripts/build-app-deps.mjs",
+    "gen:types": "vue-godot gen-types"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.18",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "@vue-godot/cli": "*",
+    "vite": "^6.3.5"
+  },
+  "dependencies": {
+    "@vue-godot/browser": "*",
+    "@vue-godot/html": "*",
+    "@vue-godot/runtime-tscn": "*",
+    "@vue/runtime-core": "^3.5.14"
+  }
+}

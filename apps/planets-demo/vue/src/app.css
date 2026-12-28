@@ -1,0 +1,118 @@
+/* A phone gets one column. A window gets the card at its side. */
+.app {
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+}
+
+.stage {
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.card {
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 24px;
+}
+
+@media (orientation: landscape) {
+  .app {
+    flex-direction: row;
+    padding: 16px;
+  }
+
+  .card {
+    width: 280px;
+  }
+}
+
+.row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.space {
+  flex: 1;
+}
+
+.names {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.facts {
+  flex-direction: row;
+  gap: 8px;
+}
+
+.fact {
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 14px;
+}
+
+.pill {
+  padding: 8px 14px;
+  border-radius: 18px;
+}
+
+.button {
+  border-radius: 18px;
+}
+
+.action {
+  flex-direction: column;
+  padding: 12px;
+}
+
+.tabs {
+  flex-direction: row;
+  gap: 6px;
+}
+
+.tab {
+  flex: 1;
+  border-radius: 14px;
+}
+
+.tab-label {
+  flex-direction: column;
+  padding: 11px 0px;
+}
+
+.logo {
+  font-family: Inter Bold;
+  font-size: 22px;
+}
+
+.title {
+  font-family: Inter Bold;
+  font-size: 32px;
+}
+
+.strong {
+  font-family: Inter Bold;
+  font-size: 16px;
+}
+
+.text {
+  font-family: Inter;
+  font-size: 15px;
+}
+
+.small {
+  font-family: Inter;
+  font-size: 13px;
+}
+
+.tiny {
+  font-family: Inter;
+  font-size: 12px;
+}
