@@ -112,6 +112,24 @@ reads the texts of the exported app first, so a call rejects instead.
 - **The Keychain keeps its items after the app was removed.** Use a new
   `secureStorageName`, or a value in `user://`, to notice a new installation.
 
+## The Picture While Nothing Changes
+
+New Vue Godot projects have `application/run/low_processor_mode` on: Godot
+[draws only what changed](../../docs/performance.md#draw-only-what-changed). With the
+Compatibility renderer Godot on iOS still hands a buffer to the screen in every frame, and
+iOS does not keep the content of that buffer. In the simulator the whole screen then has one
+color.
+
+The add-on hands a buffer over only after Godot drew into it, from the start of the app and
+without a call. An app without the add-on needs this line in the `[application]` part of
+`project.godot`:
+
+```ini
+run/low_processor_mode.ios=false
+```
+
+The Mobile and Forward+ renderers use Metal and show only what was drawn.
+
 ## The Simulator
 
 - The Keychain needs a signature. An export without one works after an ad hoc signature:

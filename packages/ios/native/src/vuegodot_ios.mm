@@ -10,6 +10,7 @@
 #import "event_queue.h"
 #import "file_exchange.h"
 #import "haptics.h"
+#import "kept_picture.h"
 #import "launch_screen.h"
 #import "microphone_capture.h"
 #import "motion_sensors.h"
@@ -103,6 +104,7 @@ VueGodotIos::VueGodotIos() :
 		services_(std::make_unique<Services>()) {
 	singleton = this;
 	Services &services = *services_;
+	vgi::keep_last_picture();
 	services.pages = [[VGIBrowserPages alloc] initWithReport:reply(@"browser") link:link_from(@"browser")];
 	services.secrets = [VGISecureStore new];
 	services.storage = dispatch_queue_create("org.vuegodot.secure-storage", DISPATCH_QUEUE_SERIAL);
