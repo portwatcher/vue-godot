@@ -162,6 +162,8 @@ class CssSurface : public Control {
 	std::vector<Segment> segments;
 	std::vector<uint32_t> free_segments;
 	std::vector<Item> items;
+	/// Clips the page to the window. The clip of an item moves with a transform of its box, also with one of `<html>`.
+	RID window;
 	std::vector<uint32_t> free_items;
 	/// What is gone and waits for `sweep`. The items in the order in which they went.
 	std::deque<uint32_t> old_items;

@@ -419,6 +419,10 @@ CssSurface::CssSurface() :
 	paragraphs.resize(1);
 	segments.resize(1);
 	items.resize(1);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	window = rs->canvas_item_create();
+	rs->canvas_item_set_parent(window, get_canvas_item());
+	rs->canvas_item_set_clip(window, true);
 	const VgcssHost host = make_host();
 	engine = vgcss_new(&host);
 	vgcss_set_android_keyboard(engine, OS::get_singleton()->has_feature("android"));
@@ -434,6 +438,7 @@ CssSurface::~CssSurface() {
 	for (const Item &item : items) {
 		free_item_rids(item);
 	}
+	RenderingServer::get_singleton()->free_rid(window);
 	vgcss_free(engine);
 }
 
@@ -1166,7 +1171,7 @@ void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 	}
 	const RID outer = item.mask.is_valid() ? item.mask : item.rid;
 	// Each copy of a RID is a call to Godot, so there is only one.
-	rs->canvas_item_set_parent(outer, state.parent == 0 ? get_canvas_item() : state.above != 0 ? RID(items[state.parent].rid) : canvas_of(state.parent));
+	rs->canvas_item_set_parent(outer, state.parent == 0 ? window : state.above != 0 ? RID(items[state.parent].rid) : canvas_of(state.parent));
 	rs->canvas_item_set_draw_index(outer, state.index);
 	const float *m = state.matrix;
 	rs->canvas_item_set_transform(outer, Transform2D(m[0], m[1], m[2], m[3], m[4], m[5]));
@@ -2166,6 +2171,7 @@ void CssSurface::clear_tables() {
 
 void CssSurface::set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover) {
 	vgcss_set_env(engine, viewport.x, viewport.y, dark, reduced_motion, hover);
+	RenderingServer::get_singleton()->canvas_item_set_custom_rect(window, true, Rect2(Vector2(), viewport));
 	queue_render();
 }
 

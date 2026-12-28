@@ -1035,7 +1035,9 @@ impl Engine {
             let next = self.move_to(node, next);
             if !Rc::ptr_eq(&old, &next) {
                 let blockifies = |s: &Style| matches!(s.layout.display, Display::Flex | Display::Grid);
+                // `direction` is inherited like a text, but it is a part of the layout for Taffy.
                 below |= old.text != next.text
+                    || old.layout.direction != next.layout.direction
                     || old.vars != next.vars
                     || blockifies(&old) != blockifies(&next);
                 self.changed(node, &old, &next);

@@ -258,7 +258,7 @@ impl Engine {
             opacity: slot.style.opacity,
             clip: u32::from(slot.style.clips || is_root || is_input || is_select),
             clip_rect: if is_root {
-                [0.0, 0.0, self.env.width, self.env.height]
+                self.window_from(&matrix)
             } else if is_input && !self.is_multiline(node) {
                 self.content_box(node)
             } else if is_select {
@@ -271,6 +271,22 @@ impl Engine {
             scroll: scroll.map(|v| self.snap(v)),
             above: 0,
         }
+    }
+
+    /// The window in the coordinates of a root with this matrix, or the rectangle around it when the root is turned. A clip
+    /// moves with its box, and the window stays where it is.
+    fn window_from(&self, matrix: &[f32; 6]) -> [f32; 4] {
+        let [w, h] = [self.env.width, self.env.height];
+        if *matrix == IDENTITY {
+            return [0.0, 0.0, w, h];
+        }
+        let corners = [[0.0, 0.0], [w, 0.0], [0.0, h], [w, h]].map(|p| unmapped(matrix, p).unwrap_or([f32::NAN; 2]));
+        // Nothing of a page without a width or a height shows.
+        if corners.iter().flatten().any(|v| !v.is_finite()) {
+            return [0.0; 4];
+        }
+        let [left, top, right, bottom] = corners.iter().fold(NOWHERE, |all, [x, y]| join(all, [*x, *y, *x, *y]));
+        [left, top, right - left, bottom - top]
     }
 
     /// A box with nothing but a background colour and a mask, such as an icon or a loading sign: the mask in that colour
@@ -434,7 +450,8 @@ impl Engine {
         // a paint. The window does not move with the root, as other boxes that scroll do with what is in them.
         let still = style.transforms == 0 && !pinned;
         let port = if self.is_scroller(node) && self.scroll_range(node) != [0.0; 2] {
-            Some((node, place)).filter(|_| node != self.root || still)
+            // The window is not at the place of the root, which can have a margin.
+            if node == self.root { Some((node, [0.0; 2])).filter(|_| still) } else { Some((node, place)) }
         } else {
             port.filter(|_| still && self.local_matrix(node) == IDENTITY)
         };
@@ -863,7 +880,9 @@ impl Engine {
         let radius = radii(style, size);
         let plain = BoxPaint { x: at[0], y: at[1], radius, ..BoxPaint::plain(size) };
         if node == self.root && self.canvas.1.a > 0.0 {
-            self.host.draw_box(item, &BoxPaint { fill: self.canvas.1.clamped(), radius: [[0.0; 2]; 4], ..plain });
+            /// The colour of the page fills the window, wherever a margin or a transform puts the root.
+            const FAR: f32 = 1.0e5;
+            self.host.draw_box(item, &BoxPaint { x: -FAR, y: -FAR, fill: self.canvas.1.clamped(), ..BoxPaint::plain([2.0 * FAR; 2]) });
         }
         let background = self.own_background(node, style);
         // Below an opaque background nobody sees the difference.
