@@ -126,7 +126,7 @@ async function recordAndroid(folder) {
     const files = inApp('ls files').split('\n').map((name) => name.trim()).filter((name) => name.endsWith('.png'))
     for (const name of files) fs.writeFileSync(path.join(folder, name), adbBytes(['exec-out', 'run-as', APP, 'cat', `files/${name}`]))
   } finally {
-    fs.writeFileSync(path.join(folder, 'log.txt'), adb('logcat', '-d', '-s', 'godot', 'AndroidRuntime'))
+    fs.writeFileSync(path.join(folder, 'log.txt'), adb('logcat', '-d'))
     adb('uninstall', APP)
     fs.rmSync(copy, { recursive: true, force: true })
   }
