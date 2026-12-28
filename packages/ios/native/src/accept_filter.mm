@@ -88,7 +88,11 @@ static const NSUInteger kMaxNameBytes = 200;
 }
 
 + (NSString *)mimeOfName:(NSString *)name {
-	NSString *extension = [name hasPrefix:@"."] ? [name substringFromIndex:1] : name.pathExtension;
+	NSString *extension = ([name hasPrefix:@"."] ? [name substringFromIndex:1] : name.pathExtension).lowercaseString;
+	// Browsers know these names of a JPEG; iOS does not.
+	if ([@[ @"jfif", @"pjpeg", @"pjp" ] containsObject:extension]) {
+		return @"image/jpeg";
+	}
 	return (extension.length > 0 ? [UTType typeWithFilenameExtension:extension].preferredMIMEType : nil) ?: @"";
 }
 
