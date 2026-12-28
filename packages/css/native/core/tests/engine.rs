@@ -2414,3 +2414,25 @@ fn a_later_direction_reaches_the_boxes_inside() {
     changed.engine.set_attribute(2, "style", Some(""));
     assert_eq!(boxes(&mut changed), left);
 }
+
+#[test]
+fn a_percentage_in_a_box_without_room_is_never_negative() {
+    // All sizes are smaller than the paddings and borders, so there is no room for content.
+    for own in ["width: 50px; height: 20px", "max-width: 50px; max-height: 20px", "width: 0; height: 0"] {
+        for edges in ["padding: 40px 0 0 300px", "border: solid red; border-width: 40px 0 0 300px", "padding: 40px 0 0 200px; border-left: 100px solid red"] {
+            for (around, inside) in [("block", "inline-block"), ("block", "block"), ("flex", "block"), ("grid", "block"), ("inline-block", "inline-block")] {
+                let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &format!("display: {around}; box-sizing: border-box; {own}; {edges}")),
+                    (3, 2, "div", "", &format!("display: {inside}; padding: 10% 0 0 100%"))]);
+                page.engine.create_text(4, "xxx");
+                page.engine.insert(4, 3, 0);
+                let ([x, y, w, h], look) = (page.rect(3), format!("{inside} in {around}, {own}, {edges}"));
+                let [_, _, width, height] = page.rect(2);
+                assert_eq!((x, width), (300.0, 300.0), "{look}");
+                assert!(y >= 40.0 && height >= 40.0 && w >= 0.0 && h >= 0.0, "{look}: {:?}", [x, y, w, h]);
+                // The column of a grid is as wide as the text.
+                let basis = if around == "grid" { "24px" } else { "0px" };
+                assert_eq!(page.engine.computed(3, "padding-left", 0), basis, "{look}");
+            }
+        }
+    }
+}
