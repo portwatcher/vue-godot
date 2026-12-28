@@ -120,9 +120,14 @@ async function recordAndroid(folder) {
   adb('install', '-r', apk)
   try {
     const activity = adb('shell', 'cmd', 'package', 'resolve-activity', '--brief', APP).trim().split('\n').at(-1)
-    adb('shell', 'am', 'start', '-n', activity)
     const inApp = (command) => adb('shell', `run-as ${APP} sh -c '${command}'`)
-    await waitForFrames(() => Number(inApp('ls files | grep -c png || true')))
+    const count = () => Number(inApp('ls files | grep -c png || true'))
+    // A phone that has just started may close the first app while Godot starts.
+    for (let tries = 0; tries < 3 && !count(); tries++) {
+      adb('shell', 'am', 'start', '-S', '-n', activity)
+      for (let seconds = 0; seconds < 40 && !count(); seconds += 2) await delay(2000)
+    }
+    await waitForFrames(count)
     const files = inApp('ls files').split('\n').map((name) => name.trim()).filter((name) => name.endsWith('.png'))
     for (const name of files) fs.writeFileSync(path.join(folder, name), adbBytes(['exec-out', 'run-as', APP, 'cat', `files/${name}`]))
   } finally {

@@ -77,6 +77,8 @@ jobs:
           printf 'hw.lcd.width=1080\nhw.lcd.height=2400\nhw.lcd.density=420\nhw.ramSize=4096\nhw.gpu.enabled=yes\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-metrics -no-snapshot -gpu swangle > emulator.log 2>&1 &
           timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done'
+          # A camera in the screen, as in the picture.
+          "$ANDROID_HOME/platform-tools/adb" shell cmd overlay enable com.android.internal.display.cutout.emulation.hole
 
       - name: Record
         run: node apps/planets-demo/scripts/record.mjs ${{ matrix.system }}
