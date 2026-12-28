@@ -39,6 +39,10 @@ You need a Mac with Xcode. iOS 15 is the oldest version.
 An app for both phones calls `installAndroid()` and `installIos()`. Each registers
 nothing on the other system.
 
+The launch screen of the app stays until `installIos()`, or for 3 seconds after the
+main scene is there. Without the add-on Godot shows its plain boot color while it loads
+the main scene.
+
 ## Provided APIs
 
 | API | Description |
@@ -88,7 +92,7 @@ reads the texts of the exported app first, so a call rejects instead.
 - **The page for a sign-in needs the scheme of the app.** iOS ends the page only for a
   scheme that it knew before. Give a prefix such as `myapp://auth/done` in
   `redirectPrefix`. iOS then asks the user whether the app may use the site to sign in.
-  A page for a payment or a text opens without this question.
+  A page without a `redirectPrefix` opens without this question.
 - **No https links.** Universal Links need a signed app and a file on the site; the
   add-on has no setting for them. `readDeepLinks()` gives no hosts.
 - **`leaveApp()` does nothing**: an app for iOS does not close itself. A back swipe that

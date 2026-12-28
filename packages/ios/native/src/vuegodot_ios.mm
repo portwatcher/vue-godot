@@ -10,6 +10,7 @@
 #import "event_queue.h"
 #import "file_exchange.h"
 #import "haptics.h"
+#import "launch_screen.h"
 #import "microphone_capture.h"
 #import "motion_sensors.h"
 #import "network_watch.h"
@@ -84,6 +85,7 @@ struct VueGodotIos::Services {
 	VGINetworkWatch *network = nil;
 	VGIMotionSensors *sensors = nil;
 	VGIHaptics *haptics = nil;
+	VGILaunchScreen *launch = nil;
 
 	VGIMicrophoneCapture *microphone_of(int64_t id) const { return microphone.request == id ? microphone : nil; }
 	VGICameraStream *camera_of(int64_t id) const { return camera.request == id ? camera : nil; }
@@ -112,6 +114,7 @@ VueGodotIos::VueGodotIos() :
 	services.network = [[VGINetworkWatch alloc] initWithReport:latest(@"network")];
 	services.sensors = [VGIMotionSensors new];
 	services.haptics = [VGIHaptics new];
+	services.launch = [VGILaunchScreen new];
 	Services *raw = services_.get();
 	services.state = [[VGIAppState alloc] initWithReport:each(@"app-state") background:^{
 		[raw->microphone stop:@"background"];
@@ -144,6 +147,8 @@ Dictionary VueGodotIos::read_export() const {
 }
 
 Dictionary VueGodotIos::take_events() {
+	// The app takes its first events when it calls installIos().
+	[services_->launch pageFollows];
 	return variant([events take]);
 }
 
