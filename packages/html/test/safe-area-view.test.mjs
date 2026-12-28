@@ -2,6 +2,7 @@ import test, { afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { h } from '@vue/runtime-core'
+import { clearWindow, IPHONE_17, setRootWindow } from './root-window.mjs'
 
 register(new URL('./godot-browser-loader.mjs', import.meta.url).href)
 
@@ -25,7 +26,7 @@ function setDisplayServerState(state) {
   }
 }
 
-/** `scale` and `visible` as Godot 4.8 gives them for the root window; `top` and `bottom` in pixels. */
+/** `top` and `bottom` in pixels. */
 function setPhone({ size, scale, visible, top, bottom }) {
   setDisplayServerState({
     safeArea: {
@@ -35,21 +36,10 @@ function setPhone({ size, scale, visible, top, bottom }) {
     windowSize: size,
     screenSize: size,
   })
-  globalThis.__vueGodotHtmlMockRootWindow = {
-    size,
-    get_final_transform: () => ({
-      x: { x: scale.x, y: 0 },
-      y: { x: 0, y: scale.y },
-      origin: { x: 0, y: 0 },
-    }),
-    get_visible_rect: () => ({ size: visible }),
-  }
+  setRootWindow({ size, scale, visible })
 }
 
-afterEach(() => {
-  delete globalThis.__vueGodotHtmlMockDisplayServer
-  delete globalThis.__vueGodotHtmlMockRootWindow
-})
+afterEach(clearWindow)
 
 function assertMargins(vnode, expected) {
   for (const [side, value] of Object.entries(expected)) {
@@ -68,15 +58,9 @@ function renderSafeAreaView(props = {}, children = []) {
   return render()
 }
 
-// An iPhone 17. The project viewport can have any size here, such as the pixels of the phone.
+// The project viewport can have any size here, such as the pixels of the phone.
 test('SafeAreaView is in Control units with stretch disabled and a content scale factor', () => {
-  setPhone({
-    size: { x: 1206, y: 2622 },
-    scale: { x: 3, y: 3 },
-    visible: { x: 402, y: 874 },
-    top: 186,
-    bottom: 102,
-  })
+  setPhone({ ...IPHONE_17, top: 186, bottom: 102 })
   assertMargins(renderSafeAreaView(), { top: 62, right: 0, bottom: 34, left: 0 })
 })
 

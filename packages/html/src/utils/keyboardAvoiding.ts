@@ -1,4 +1,4 @@
-import { DisplayServer } from 'godot'
+import { readKeyboardHeight } from '@vue-godot/device/insets'
 import { zeroEdgeInsets, type EdgeInsets } from './edgeInsets.js'
 import {
   normalizeHtmlStyle,
@@ -17,26 +17,13 @@ function nonNegative(value: number): number {
   return Math.max(0, value)
 }
 
-export function normalizeKeyboardHeight(
-  value: unknown,
-  fallbackHeight?: number,
-): number {
-  return nonNegative(
-    finiteNumber(value) ?? finiteNumber(fallbackHeight) ?? 0,
-  )
-}
-
+/** In the units of Control nodes. `fallbackHeight` is for a display server that gives no height. */
 export function readVirtualKeyboardHeight(
   fallbackHeight?: number,
 ): number {
-  try {
-    return normalizeKeyboardHeight(
-      DisplayServer.virtual_keyboard_get_height(),
-      fallbackHeight,
-    )
-  } catch (_error) {
-    return normalizeKeyboardHeight(undefined, fallbackHeight)
-  }
+  return (
+    readKeyboardHeight() ?? nonNegative(finiteNumber(fallbackHeight) ?? 0)
+  )
 }
 
 export function normalizeKeyboardAvoidingBehavior(

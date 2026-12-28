@@ -282,7 +282,10 @@ export function load(url, context, nextLoad) {
           static Feature = { FEATURE_VIRTUAL_KEYBOARD: 6 }
 
           static has_feature(feature) {
-            return feature === DisplayServer.Feature.FEATURE_VIRTUAL_KEYBOARD
+            return (
+              feature === DisplayServer.Feature.FEATURE_VIRTUAL_KEYBOARD &&
+              !mockDisplayServerState().desktop
+            )
           }
 
           static window_get_position() {

@@ -76,7 +76,7 @@ unregister()
 | `@vue-godot/device/permissions`                    | Godot-backed permission helpers for Android runtime requests, permission result events, and granted-permission lists. Imported from a subpath so the root package stays backend-neutral outside Godot. |
 | `@vue-godot/device/secure-storage` | `getSecureItem()`, `setSecureItem()`, `removeSecureItem()` on a registered `SecureStorageAdapter`, and `SecureStorageError` with a `reason` (`key-lost`, `locked`, `denied`, `cancelled`, `timeout`, `failed`, …). |
 | `@vue-godot/device/browser-session` | `openBrowserSession()` for sign-in and payment pages that come back with a link, `openInAppBrowser()`, `matchesRedirectPrefix()`. Needs a `BrowserSessionAdapter`. |
-| `@vue-godot/device/insets` | `readInsets()`, `readSafeArea()`, `onInsetsChange()`, `setSystemBars()`: system bars, cutout and keyboard in Control units. Without an adapter it gives the safe area and the keyboard height of Godot. |
+| `@vue-godot/device/insets` | `readInsets()`, `readSafeArea()`, `readKeyboardHeight()`, `onInsetsChange()`, `setSystemBars()`: system bars, cutout and keyboard in Control units. Without an adapter it gives the safe area and the keyboard height of Godot. |
 | `@vue-godot/device/back` | `onBack()` and `leaveApp()`: back button and back gesture, from the adapter and from the `go_back_requested` signal of the root window. Without an adapter it uses only the signal. |
 | `@vue-godot/device/files` | `pickFiles()`, `saveFile()` on a registered `FilesAdapter`, and `readFileBytes()`. The `path` of a picked file is a copy for the app on Android and the file of the user itself on a desktop, so copy what the app wants to keep and never move it. Failures are a `FileExchangeError` with a `reason` (`too-large`, `wrong-type`, `unreadable`, `no-app`, `failed`). |
 | `@vue-godot/device/camera` | `openCamera({ facing, width, height, onResize, onEnd, signal })`: a live, upright Godot texture with `takeJpeg({ maxWidth, maxHeight, quality })`, `readGrey(width, height)`, `facing`, `hasOtherFacing` and `stop()`. It asks for the permission. Failures are a `CameraError` with a `reason` (`refused`, `in-use`, `no-camera`, `background`, `replaced`, `failed`). Needs a `CameraAdapter`. |
@@ -283,6 +283,9 @@ in the handler when your interface depends on it.
 `readSafeArea()` gives only the safe area of `readInsets()`. It is `null` when there is no adapter and Godot has no
 safe area either, as in a headless run; `readInsets()` has zeros then. The part of a desktop window that is outside
 its screen is not an inset.
+
+`readKeyboardHeight()` gives only the height of the keyboard of `readInsets()`: 0 where there is no on-screen keyboard,
+and `null` when there is no adapter and Godot gives no height.
 
 The handler registered last is asked first; it returns `true` when it handled the
 action. With an adapter, `onBack()` also listens to the `go_back_requested` signal of

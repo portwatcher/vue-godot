@@ -1038,7 +1038,7 @@ Media queries in it ask for its `resolution`. [The guide](../../docs/screen-3d.m
 
 ### KeyboardAvoidingView layout scope
 
-`<KeyboardAvoidingView>` reads `DisplayServer.virtual_keyboard_get_height()` and adjusts its content when the on-screen keyboard is visible. The default `padding` behavior adds bottom padding, which works inside Godot container layouts:
+`<KeyboardAvoidingView>` adjusts its content when the on-screen keyboard is visible. Godot reports the height of the keyboard in pixels of the window (`DisplayServer.virtual_keyboard_get_height()`); the component converts it to the units of `Control` nodes, as `<SafeAreaView>` does. The default `padding` behavior adds bottom padding, which works inside Godot container layouts:
 
 ```vue
 <KeyboardAvoidingView
@@ -1054,7 +1054,7 @@ Media queries in it ask for its `resolution`. [The guide](../../docs/screen-3d.m
 
 Without a platform package the height is read when the component renders. With one, such as `@vue-godot/android`, the component follows the keyboard in every frame of its animation. Install the platform package before the component is created.
 
-It supports `behavior` (`"padding"`, `"position"`, or `"height"`), `enabled`, `keyboardVerticalOffset`, `fallbackKeyboardHeight`, `style`, and `contentStyle`. `padding` adds the keyboard inset to `style.paddingBottom`; `position` shifts the view up with `position:y`; `height` subtracts the keyboard inset from an explicit `style.height` and falls back to padding when no height is set.
+It supports `behavior` (`"padding"`, `"position"`, or `"height"`), `enabled`, `keyboardVerticalOffset`, `fallbackKeyboardHeight`, `style`, and `contentStyle`. `padding` adds the keyboard inset to `style.paddingBottom`; `position` shifts the view up with `position:y`; `height` subtracts the keyboard inset from an explicit `style.height` and falls back to padding when no height is set. `keyboardVerticalOffset` and `fallbackKeyboardHeight` are in the units of `Control` nodes. `fallbackKeyboardHeight` is used when Godot gives no height; where there is no on-screen keyboard, as on a desktop, the height is 0.
 
 ### Modal, dialog, and overlay scope
 
@@ -1148,7 +1148,7 @@ This package is in early development. Currently scaffolded:
 - [x] `<ScreenStack>` — route-name screen stack container (named slots, `v-model`, back stack helpers)
 - [x] `<Pressable>` — focusable interactive wrapper (`PanelContainer`, hover/focus/press/long-press state)
 - [x] `<SafeAreaView>` — safe-area layout helper (`@vue-godot/device/insets`, margin padding, fallback insets)
-- [x] `<KeyboardAvoidingView>` — virtual keyboard layout helper (`DisplayServer.virtual_keyboard_get_height()`, padding/position/height behavior, fallback height)
+- [x] `<KeyboardAvoidingView>` — virtual keyboard layout helper (`@vue-godot/device/insets`, padding/position/height behavior, fallback height)
 - [x] `<CameraView>` — camera preview and snapshot helpers (`CameraServer` feed selection plus `CameraTexture`)
 - [x] `<Span>` — text display with `fontSize`, `fontFamily`, `fontWeight`, `color`, `textAlign`, `textTransform`, `overflowWrap`
 - [x] `<Switch>` — binary toggle (`CheckButton`, `v-model`, `label`, `disabled`)

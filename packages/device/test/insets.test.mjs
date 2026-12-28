@@ -6,7 +6,8 @@ import test, { afterEach } from 'node:test'
 register(new URL('./godot-loader.mjs', import.meta.url).href)
 
 const { DisplayServer, SceneTree } = await import('godot')
-const { readInsets, readSafeArea } = await import('../dist/insets.js')
+const { readInsets, readKeyboardHeight, readSafeArea } = await import('../dist/insets.js')
+const { registerDeviceCapability } = await import('../dist/index.js')
 
 const NONE = { top: 0, right: 0, bottom: 0, left: 0 }
 const rect = (x, y, width, height) => ({
@@ -110,8 +111,54 @@ test('asks for the height of the keyboard only where there is one', () => {
   const questions = () => globalThis.__vueGodotDeviceMockDisplayServer.keyboardQuestions ?? 0
   setDisplay(display)
   assert.equal(readInsets().keyboard.height, 0)
+  assert.equal(readKeyboardHeight(), 0)
   assert.equal(questions(), 0)
   setDisplay({ ...display, features: [DisplayServer.Feature.FEATURE_VIRTUAL_KEYBOARD] })
-  assert.equal(readInsets().keyboard.height, 900)
-  assert.equal(questions(), 1)
+  setRootWindow({ size: screen.size, scale: 3 })
+  assert.equal(readInsets().keyboard.height, 300)
+  assert.equal(readKeyboardHeight(), 300)
+  assert.equal(questions(), 2)
+})
+
+test('without a height readKeyboardHeight() is null and readInsets() has 0', () => {
+  const screen = rect(0, 0, 1080, 2400)
+  setDisplay({
+    screen,
+    window: screen,
+    safeArea: screen,
+    features: [DisplayServer.Feature.FEATURE_VIRTUAL_KEYBOARD],
+    keyboardHeight: Number.NaN,
+  })
+  assert.equal(readKeyboardHeight(), null)
+  assert.equal(readInsets().keyboard.height, 0)
+})
+
+test('readSafeArea() and readKeyboardHeight() follow a platform package', () => {
+  const unregister = registerDeviceCapability({
+    capability: 'insets',
+    pluginName: 'test',
+    readInsets: () => ({
+      statusBar: 120,
+      navigationBar: 60,
+      cutout: NONE,
+      safeArea: { ...NONE, top: 120, bottom: 60 },
+      keyboardTarget: 900,
+      keyboardNow: 900,
+      keyboardVisible: true,
+    }),
+    subscribeInsets: () => () => undefined,
+  })
+  try {
+    setRootWindow({ size: { x: 1080, y: 2400 }, scale: 3 })
+    assert.deepEqual(readSafeArea(), { ...NONE, top: 40, bottom: 20 })
+    assert.equal(readKeyboardHeight(), 300)
+  } finally {
+    unregister()
+  }
+})
+
+test('the zeros of readInsets() belong to the caller', () => {
+  setDisplay({ screen: rect(0, 0, 0, 0), safeArea: rect(0, 0, 0, 0), window: rect(0, 0, 64, 64) })
+  readInsets().safeArea.top = 50
+  assert.deepEqual(readInsets().safeArea, NONE)
 })
