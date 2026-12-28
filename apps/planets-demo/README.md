@@ -7,6 +7,7 @@ native app on Windows, macOS, Android and iOS.
 | -------------------------- | ---------------------------------------------------------------------------------------------- |
 | The interface              | [`App.vue`](vue/src/App.vue): `<Div>`, `<Span>`, `<Pressable>` and `<Input>` of `@vue-godot/html` |
 | One or two columns         | [`app.css`](vue/src/app.css), with a media query                                               |
+| The space for the camera   | [`useSafeArea.ts`](vue/src/useSafeArea.ts), with `@vue-godot/device`                             |
 | The planets                | [`PlanetCircle.vue`](vue/src/PlanetCircle.vue): Godot 3D nodes in a Vue template, two shaders  |
 | The size of a unit         | [`main.ts`](vue/src/main.ts): as large on a phone as in a window                               |
 | The parts of the slider    | [`theme.ts`](vue/src/theme.ts): a Godot theme                                                  |

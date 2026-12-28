@@ -15,9 +15,9 @@ const frames = path.join(project, 'build/frames')
 const target = path.resolve(process.argv[2] ?? path.join(project, '../../intro-medias/demo.gif'))
 const chrome = process.env.CHROME_BIN ?? 'google-chrome'
 
-const SPEED = 20
-/** Hundredths of a second for one picture of the GIF. */
+/** Hundredths of a second for one picture of the GIF: about the time that it has in the app. */
 const DELAY = 8
+const SPEED = 100 / DELAY
 const SCALE = 1
 const at = (value) => Math.round(value * SCALE)
 
@@ -90,8 +90,8 @@ try {
   const inputs = holes.flatMap(({ system }) => ['-framerate', String(SPEED), '-i', path.join(frames, system, 'f%08d.png')])
   const size = `${at(PAGE.width)}x${at(PAGE.height)}`
   const filter = [
-    ...holes.map(({ width, height }, index) => `[${index}:v]fps=${100 / DELAY},scale=${at(width)}:${at(height)}:flags=area,format=gbrp[p${index}]`),
-    `color=${PAGE.color}:s=${size}:r=${100 / DELAY},format=gbrp[b0]`,
+    ...holes.map(({ width, height }, index) => `[${index}:v]scale=${at(width)}:${at(height)}:flags=area,format=gbrp[p${index}]`),
+    `color=${PAGE.color}:s=${size}:r=${SPEED},format=gbrp[b0]`,
     ...holes.map(({ x, y }, index) => `[b${index}][p${index}]overlay=${at(x)}:${at(y)}:format=gbrp:shortest=1[b${index + 1}]`),
     `[b${holes.length}][${holes.length}:v]overlay=0:0:format=gbrp,split[one][two]`,
     `[one]palettegen=max_colors=255:stats_mode=full[colors]`,

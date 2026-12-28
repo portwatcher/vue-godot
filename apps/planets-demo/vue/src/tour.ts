@@ -14,7 +14,7 @@ const steps: Step[] = [
   { at: 9.3, press: 'Skin' },
   { at: 10, press: 'Earth' },
 ]
-const HOLD = 0.16
+const HOLD = 0.25
 const FINGER = 44
 
 function find(root: Node, name: string): Control {

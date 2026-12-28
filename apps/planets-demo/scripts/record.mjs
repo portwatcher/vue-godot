@@ -19,7 +19,8 @@ import { adb, adbBytes } from '../../../scripts/utils/adb.mjs'
 import { extractZip } from '../../../scripts/utils/zip.mjs'
 
 const APP = 'org.vuegodot.planetsdemo'
-const FPS = 20
+/** compose.mjs shows each picture once, so that every movement is even. */
+const FPS = 12
 const SECONDS = 11
 const FRAMES = FPS * SECONDS
 /** The window of the desktop systems, in units, and the pixels for each. It has to fit on a screen of 1024 × 768. */
@@ -31,13 +32,13 @@ const godot = resolveGodotCommand()
 const movie = (file) => ['--write-movie', file, '--fixed-fps', String(FPS), '--quit-after', String(FRAMES), '--audio-driver', 'Dummy']
 
 /** A copy of the project, whose movies have `size`: Godot takes that from the project and not from the screen. */
-function stage(size) {
+function stage(size, drawing = '') {
   const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'planets-demo-'))
   for (const name of ['app.tscn', 'dist', 'export_presets.cfg', 'fonts', 'icon.svg', 'project.godot'])
     fs.cpSync(path.join(project, name), path.join(copy, name), { recursive: true })
   const settings = path.join(copy, 'project.godot')
   const text = fs.readFileSync(settings, 'utf-8')
-  fs.writeFileSync(settings, text.replace(/viewport_width=\d+/, `viewport_width=${size[0]}`).replace(/viewport_height=\d+/, `viewport_height=${size[1]}`))
+  fs.writeFileSync(settings, text.replace(/viewport_width=\d+/, `viewport_width=${size[0]}`).replace(/viewport_height=\d+/, `viewport_height=${size[1]}`).replace('[rendering]\n', `[rendering]\n${drawing}\n`))
   installBuiltRuntime(copy)
   return copy
 }
@@ -92,7 +93,7 @@ async function recordDesktop(system, folder) {
 }
 
 async function waitForFrames(count) {
-  const end = Date.now() + 280_000
+  const end = Date.now() + 1_500_000
   let last = 0
   while ((last = await count()) < FRAMES) {
     if (Date.now() > end) throw new Error(`Only ${last} of ${FRAMES} pictures`)
@@ -124,7 +125,8 @@ async function recordIos(folder) {
   const { IOS_SIMULATOR: simulator, IOS_TEMPLATE: template, IOS_SIZE: size = '1206x2622' } = process.env
   if (!simulator || !template) throw new Error('Set IOS_SIMULATOR and IOS_TEMPLATE')
   const simctl = (command, ...args) => run('xcrun', ['simctl', command, simulator, ...args])
-  const copy = stage(size.split('x').map(Number))
+  // The simulator draws without the graphics card. Half of its pixels are still more than the GIF has.
+  const copy = stage(size.split('x').map(Number), 'scaling_3d/scale=0.5')
   const presets = path.join(copy, 'export_presets.cfg')
   fs.writeFileSync(presets, fs.readFileSync(presets, 'utf-8').replace('architectures/arm64=true\napplication', `custom_template/debug="${template}"\narchitectures/arm64=true\napplication`))
   const target = await exportApp(copy, 'iOS', 'ios/Orbit')

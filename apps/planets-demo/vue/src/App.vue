@@ -4,6 +4,7 @@ import PlanetCircle from './PlanetCircle.vue'
 import { planets, weightOn } from './planets'
 import { ON_ACCENT, skins } from './skins'
 import { useRect } from './useRect'
+import { useSafeArea } from './useSafeArea'
 
 const current = ref(0)
 const weight = ref(70)
@@ -26,12 +27,13 @@ function toggleTrip() {
 
 // The 3D scene lies behind the interface. The planet goes where this element is.
 const { element: view, rect } = useRect()
+const safeArea = useSafeArea()
 </script>
 
 <template>
   <planet-circle :current="current" :skin="skin" :rect="rect"></planet-circle>
 
-  <SafeAreaView :anchor_right="1" :anchor_bottom="1">
+  <Div :anchor_right="1" :anchor_bottom="1" :style="safeArea">
     <Div class="app">
       <Div class="stage">
         <Div class="row">
@@ -93,5 +95,5 @@ const { element: view, rect } = useRect()
         </Pressable>
       </Div>
     </Div>
-  </SafeAreaView>
+  </Div>
 </template>
