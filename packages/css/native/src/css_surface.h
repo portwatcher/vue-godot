@@ -202,9 +202,11 @@ class CssSurface : public Control {
 	bool render_queued = false;
 	/// Whether a canvas item is another one than at the last `picture_changed`.
 	bool changed = false;
-#ifndef ANDROID_ENABLED
 	/// The last gesture of the window, see `watch_gesture`.
 	Ref<InputEvent> gesture;
+#ifdef ANDROID_ENABLED
+	/// Those that are down here, a bit for each index.
+	uint32_t fingers = 0;
 #endif
 	/// Pictures and controls of the elements, by their id.
 	HashMap<uint32_t, Ref<Texture2D>> pictures;
@@ -222,11 +224,9 @@ class CssSurface : public Control {
 	void paint_late();
 	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t pressed, uint32_t modifiers);
 	void forget_buttons();
-#ifndef ANDROID_ENABLED
 	float point() const;
 	void watch_gestures(bool on);
 	void watch_gesture(const Ref<InputEvent> &event);
-#endif
 	void touch_clock();
 	void text_input(const VgcssTextInput &input);
 	void follow_typing();
