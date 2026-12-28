@@ -161,7 +161,7 @@ function checkPackage(root, failures, app, appRoot) {
     ['build', /^npm run build:deps && vite build -c vue\/vite\.config\.ts$/],
     [
       'dev',
-      /^npm run build:deps && vite build --watch -c vue\/vite\.config\.ts$/,
+      /^npm run build:deps && vue-godot dev$/,
     ],
     ['build:deps', /^node \.\.\/\.\.\/scripts\/build-app-deps\.mjs$/],
   ]) {

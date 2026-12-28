@@ -146,9 +146,13 @@ chunkFileNames: 'chunks/[name].js'
 ```
 
 If an exported app cannot load a chunk, confirm `dist/chunks/*.js` is included
-in exported resources and that the app was rebuilt before export. In editor
-watch mode, keep `npm run dev` running and press F5 after Vite finishes
-rebuilding.
+in exported resources and that `npm run build` ran before the export.
+
+### `This is the development build of the app`
+
+`npm run dev` was the last command that wrote `dist/app.js`. An exported app cannot
+run that script: run `npm run build`, then export. While you develop, start the app
+from the project folder. See [hot update](./hot-update.md).
 
 ### `Cannot find module "godot"` Outside Godot
 

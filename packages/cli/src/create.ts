@@ -265,7 +265,7 @@ export async function create(options: CreateOptions): Promise<void> {
   console.log(`  Install godot-js-runtime: extract the release ZIP at the project root`)
   console.log(`  npm run gen:types  (executed by postinstall)`)
   console.log(
-    `  npm run dev          # rebuilds on change; Godot hot-reloads dist/app.js`,
+    `  npm run dev          # shows each saved change in the running app`,
   )
   console.log(`  # Open the project in an official Godot editor and hit Play`)
 }

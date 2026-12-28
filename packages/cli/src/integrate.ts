@@ -71,13 +71,13 @@ const __dirname = path.dirname(__filename)
 
 const PACKAGE_SPECS = {
   '@vue-godot/android': '^0.0.2',
-  '@vue-godot/browser': '^0.0.4',
-  '@vue-godot/cli': '^0.0.15',
-  '@vue-godot/desktop': '^0.0.10',
+  '@vue-godot/browser': '^0.0.5',
+  '@vue-godot/cli': '^0.0.16',
+  '@vue-godot/desktop': '^0.0.11',
   '@vue-godot/device': '^0.0.3',
-  '@vue-godot/html': '^0.0.8',
+  '@vue-godot/html': '^0.0.9',
   '@vue-godot/runtime-tscn': '^0.0.5',
-  '@vue-godot/webrtc': '^0.0.1',
+  '@vue-godot/webrtc': '^0.0.2',
   '@vue/runtime-core': '^3.5.14',
   'vue-router': '~4.5.1',
 } as const
@@ -410,7 +410,7 @@ export function newPackageJson(
     version: '1.0.0',
     type: 'commonjs',
     scripts: applyProjectScripts({
-      dev: 'vite build --watch --mode development -c vue/vite.config.ts',
+      dev: 'vue-godot dev',
       build: 'vite build -c vue/vite.config.ts',
       'check:exports': 'node scripts/check-export-settings.mjs',
       postinstall: 'npm run gen:types && npm run build',
@@ -510,6 +510,11 @@ function normalizeStarterModuleOptions(
   return { ...defaultStarterModuleOptions, ...(options ?? {}) }
 }
 
+const ROUTER_SETUP = `    app.use(router)
+    // Without a DOM the router does not open the first page by itself
+    void router.push(router.options.history.location)
+`
+
 export function generateHtmlMainTs(
   options?: Partial<StarterModuleOptions>,
 ): string {
@@ -531,7 +536,7 @@ export default class Root extends VBoxContainer {
     this.app?.unmount()
     const app = createApp(App)
     app.use(htmlPlugin)
-${features.router ? '    app.use(router)\n' : ''}    app.mount(this)
+${features.router ? ROUTER_SETUP : ''}    app.mount(this)
     this.app = app
   }
 
@@ -855,7 +860,9 @@ export function generateHtmlAppVue(
 }
 
 function generateRouterTs(): string {
-  return `import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+  return `// First: the router looks for \`window\` and \`history\` as soon as this file runs
+import '@vue-godot/browser/register'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import HomeScreen from '../screens/HomeScreen.vue'
 import SettingsScreen from '../screens/SettingsScreen.vue'
 
@@ -1292,7 +1299,7 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   if (fs.existsSync(pkgJsonPath)) {
     const existing = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf-8'))
     existing.scripts = applyProjectScripts(existing.scripts || {})
-    existing.scripts.dev ??= 'vite build --watch --mode development -c vue/vite.config.ts'
+    existing.scripts.dev ??= 'vue-godot dev'
     existing.scripts.build ??= 'vite build -c vue/vite.config.ts'
     existing.scripts['check:exports'] ??=
       'node scripts/check-export-settings.mjs'
@@ -1400,6 +1407,6 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
     )
   }
   console.log(
-    `  3. npm run dev          (rebuilds on change; Godot hot-reloads dist/app.js)`,
+    `  3. npm run dev          (shows each saved change in the running app)`,
   )
 }

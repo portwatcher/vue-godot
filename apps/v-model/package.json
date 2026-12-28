@@ -7,7 +7,7 @@
   "type": "commonjs",
   "main": "index.js",
   "scripts": {
-    "dev": "npm run build:deps && vite build --watch -c vue/vite.config.ts",
+    "dev": "npm run build:deps && vue-godot dev",
     "gen:types": "vue-godot gen-types",
     "build": "npm run build:deps && vite build -c vue/vite.config.ts",
     "build:deps": "node ../../scripts/build-app-deps.mjs"

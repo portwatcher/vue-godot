@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.16`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.16)). It gives
+GitHub release [`vuegodot_css-v0.0.17`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.17)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -36,6 +36,7 @@ transform on that item, without JavaScript, cascade or layout.
 | Path | Content |
 |---|---|
 | `packages/css/src/compiler` | CSS to rule table. Build time only |
+| `packages/css/src/vite.ts` | Vite plugin: collects the CSS of the app and puts its tables into the script. `tables.ts` loads them, `dev-tables.ts` also changes them on an open page ([hot update](./hot-update.md)) |
 | `packages/css/src/ops.ts` | `ChangeBatch`, the write protocol |
 | `packages/css/src/contract.ts` | `ElementHost`, the whole element interface as types |
 | `packages/css/src/ua.css` | Default styles of the HTML elements |

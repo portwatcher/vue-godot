@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { BoxMesh, type Camera3D, Color, Environment, type Node3D, StandardMaterial3D, Vector2, Vector3 } from 'godot'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import loadPageStyles from './page/page.css?table'
 import { hasPages, openPage, type Page } from './page/television'
 import Television from './page/Television.vue'
 import { aiming, typing } from './player'
@@ -55,7 +56,7 @@ const desk = shallowRef<View['terminal'] | null>(null)
 let page: Page | null = null
 onMounted(() => {
   if (!hasPages()) return
-  page = openPage(Television, 'page.vgcss', {
+  page = openPage(Television, loadPageStyles, {
     resolution: [1280, 720],
     mesh: curvedScreen(2.6, 1.4625, 3.2),
     onKeyboard: (active) => setKeys('television', active),

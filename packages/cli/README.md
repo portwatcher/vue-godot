@@ -103,9 +103,8 @@ npm run dev
 
 `create` runs the initial `npm install`, generates declarations, and builds the
 first bundle. Install godot-js-runtime separately by extracting its universal release
-ZIP at the project root. Keep `npm run dev` running while editing `vue/src`; Vite rebuilds
-`dist/app.js` and stable `dist/chunks/*.js` files for the Godot editor to
-reload.
+ZIP at the project root. Keep `npm run dev` running while editing `vue/src`: the running
+app follows each save. See [`dev`](#dev).
 
 The generated `project.godot` sets `application/run/low_processor_mode=true`:
 Godot then draws only when something changed. See
@@ -212,6 +211,23 @@ npm install
 # Extract godot-js-runtime-v<version>.zip here
 npm run dev
 ```
+
+Scripts that `package.json` already has stay as they are. To give an older project the hot update, set its
+`dev` script to `vue-godot dev`.
+
+### `dev`
+
+Build the app for development and follow the source files. The running app shows each saved change. The state of a
+component stays when only its template or a style is new. When a change cannot go into the running app, such as one in
+`main.ts`, the page opens again without a restart.
+
+```bash
+vue-godot dev [--config vue/vite.config.ts]
+```
+
+It uses the Vite of the project (6 or later) and opens no port: the app reads the files in `dist/dev/`. Run
+`npm run build` before you export. [Hot update during development](../../docs/hot-update.md) tells what stays, what opens the page again, how
+an older project gets it, and what is not supported yet.
 
 ### `gen-types`
 

@@ -286,6 +286,8 @@ public:
 	void add_font(const String &family, const PackedByteArray &data, const String &unicode_range);
 	void warm_fonts(const String &languages);
 	bool load_table(const PackedByteArray &table, bool user_agent);
+	/// Forgets every table, so that new ones can take their place on the same page.
+	void clear_tables();
 	void set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover);
 	void set_scrollbars(bool shows);
 	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
