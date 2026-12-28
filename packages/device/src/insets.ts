@@ -8,6 +8,7 @@ import type {
   SystemBarsOptions,
 } from './adapters.js'
 import { deviceCapabilities } from './registry.js'
+import { hasDisplayServerFeature } from './utils/displayServer.js'
 import { getRootWindow, scheduler } from './utils/scheduler.js'
 import { connectSignal } from './utils/signals.js'
 
@@ -50,8 +51,10 @@ export function getRegisteredInsetsAdapter(): InsetsAdapter | null {
   return isInsetsAdapter(adapter) ? adapter : null
 }
 
+/** Without an on-screen keyboard Godot prints a warning for each question about its height. */
 function keyboardHeight(): number {
   try {
+    if (!hasDisplayServerFeature(DisplayServer.Feature.FEATURE_VIRTUAL_KEYBOARD)) return 0
     return Math.max(0, Number(DisplayServer.virtual_keyboard_get_height()) || 0)
   } catch {
     return 0
@@ -69,31 +72,47 @@ function screenDensity(): number {
   }
 }
 
-function readGodotInsets(): NativeWindowInsets {
-  const safeArea = { top: 0, right: 0, bottom: 0, left: 0 }
+/** Godot's safe area in pixels of the window, or null when the display server has none. */
+function readGodotSafeArea(): InsetEdges | null {
   try {
     const area = DisplayServer.get_display_safe_area()
-    const size = DisplayServer.window_get_size()
-    const origin = DisplayServer.window_get_position()
-    const left = Number(area.position.x) - Number(origin.x)
-    const top = Number(area.position.y) - Number(origin.y)
-    const width = Number(area.size.x)
-    const height = Number(area.size.y)
-    if (width > 0 && height > 0) {
-      safeArea.left = Math.max(0, left)
-      safeArea.top = Math.max(0, top)
-      safeArea.right = Math.max(0, Number(size.x) - left - width)
-      safeArea.bottom = Math.max(0, Number(size.y) - top - height)
+    if (!(Number(area.size.x) > 0 && Number(area.size.y) > 0)) return null
+    const windowPosition = DisplayServer.window_get_position()
+    const windowSize = DisplayServer.window_get_size()
+    const screenPosition = DisplayServer.screen_get_position()
+    const screenSize = DisplayServer.screen_get_size()
+    // macOS counts the area from the corner of its own screen, the other systems from the corner of the desktop.
+    const fromScreen = OS.get_name() === 'macOS'
+    const ends = (axis: 'x' | 'y'): [start: number, end: number] => {
+      const windowStart = Number(windowPosition[axis])
+      const screenStart = Number(screenPosition[axis])
+      const areaStart = Number(area.position[axis]) + (fromScreen ? screenStart : 0)
+      // The part of a desktop window that is outside its screen is not an inset.
+      const start = Math.max(windowStart, screenStart)
+      const end = Math.min(
+        windowStart + Number(windowSize[axis]),
+        screenStart + Number(screenSize[axis]),
+      )
+      return [
+        Math.max(0, areaStart - start),
+        Math.max(0, end - areaStart - Number(area.size[axis])),
+      ]
     }
+    const [left, right] = ends('x')
+    const [top, bottom] = ends('y')
+    return { top, right, bottom, left }
   } catch {
-    // No display server.
+    return null
   }
+}
+
+function readGodotInsets(): NativeWindowInsets {
   const keyboard = keyboardHeight()
   return {
     statusBar: 0,
     navigationBar: 0,
     cutout: { top: 0, right: 0, bottom: 0, left: 0 },
-    safeArea,
+    safeArea: readGodotSafeArea() ?? { top: 0, right: 0, bottom: 0, left: 0 },
     keyboardTarget: keyboard,
     keyboardVisible: keyboard > 0,
   }
@@ -154,6 +173,16 @@ export function readInsets(): WindowInsets {
         .bottom,
     },
   }
+}
+
+/**
+ * Only the safe area of `readInsets()`. Null when there is no platform package and Godot has no safe area either, as
+ * in a headless run, so that an app can take its own values.
+ */
+export function readSafeArea(): InsetEdges | null {
+  const adapter = getRegisteredInsetsAdapter()
+  const area = adapter ? adapter.readInsets().safeArea : readGodotSafeArea()
+  return area && controlUnits()(area)
 }
 
 function watch(): () => void {

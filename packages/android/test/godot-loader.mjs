@@ -101,9 +101,12 @@ export class DisplayServer {
   static get_display_safe_area() { return { position: { x: 0, y: 100 }, size: { x: 1080, y: 2250 } } }
   static window_get_size() { return { x: 1080, y: 2400 } }
   static window_get_position() { return { x: 0, y: 0 } }
+  static screen_get_size() { return { x: 1080, y: 2400 } }
+  static screen_get_position() { return { x: 0, y: 0 } }
   static window_is_focused() { return true }
   static get_name() { return 'Android' }
-  static has_feature() { return false }
+  static Feature = { FEATURE_VIRTUAL_KEYBOARD: 6 }
+  static has_feature(feature) { return feature === 6 }
 }
 `
 
