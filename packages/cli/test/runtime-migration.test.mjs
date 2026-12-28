@@ -89,7 +89,15 @@ function labels(report) {
 test('a GodotJS 0.0.x project: doctor reports it, the migration waits for the new add-on', async () => {
   const root = createGodotJsProject()
   try {
-    const found = labels(diagnoseProject({ targetDir: root }))
+    const report = diagnoseProject({ targetDir: root })
+    const found = labels(report)
+    // The runtime reads the old keys in every version so far.
+    assert.doesNotMatch(
+      report.checks
+        .find(({ label }) => label.startsWith('Runtime settings use the key'))
+        .details.join('\n'),
+      /\d+\.\d+\.x/,
+    )
     for (const expected of [
       'warning: GodotJS was renamed to godot-js-runtime',
       'warning: Runtime settings use the key from before the rename',

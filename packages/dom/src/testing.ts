@@ -151,6 +151,8 @@ export class FakeHost implements ElementHost {
   readonly batch = new MirrorBatch()
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
   onWindowBlur: (() => void) | null = null
+  onWindowFocus: (() => void) | null = null
+  isWindowFocused = true
   focused: NodeId = 0
   /** What `setKeyboardInput` got last. */
   keyboardInput = false
@@ -258,6 +260,13 @@ export class FakeHost implements ElementHost {
     this.tellChange()
     this.focused = 0
     if (target) this.send({ type: 'focusout', target, related: 0 } satisfies FocusHostEvent)
+  }
+  /** The window gets or loses the keyboard. */
+  focusWindow(on: boolean): void {
+    if (on === this.isWindowFocused) return
+    this.isWindowFocused = on
+    if (on) this.onWindowFocus?.()
+    else this.onWindowBlur?.()
   }
   setKeyboardInput(on: boolean): void {
     this.keyboardInput = on

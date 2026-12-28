@@ -737,6 +737,10 @@ export class Element extends ParentNode {
   _commit(): boolean {
     return true
   }
+  /** @internal The user changed the text and no `change` event told that yet. It counts as told now. */
+  _commitText(): boolean {
+    return false
+  }
   /** @internal The control of a `<label>`. */
   get _labels(): Element | null {
     return null

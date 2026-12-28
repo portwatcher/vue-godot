@@ -62,13 +62,17 @@ export function createBrowser({ os, native, setup, status, pluginName }: MobileP
     getStatus: () => status('browser-session'),
     async openSession({ url, redirectPrefixes, toolbarColor, signal }) {
       const settings = setup.readDeepLinks()
-      const unknown = redirectPrefixes.filter((prefix) => !isDeepLinkConfigured(prefix, settings))
+      // One list for both phones can have an https link beside the scheme. Where nothing can be set for it,
+      // it is no mistake; every other prefix must be set, and one must be left.
+      const possible = setup.customSchemesOnly ? redirectPrefixes.filter((prefix) => !/^https:/i.test(prefix)) : redirectPrefixes
+      const prefixes = possible.length > 0 ? possible : redirectPrefixes
+      const unknown = prefixes.filter((prefix) => !isDeepLinkConfigured(prefix, settings))
       if (unknown.length > 0) {
         throw createDeviceCapabilityError('export-misconfiguration', 'browser-session', {
           message: `${os} does not open this app with ${unknown.join(', ')}: ${setup.deepLinkHelp} and export again.`,
         })
       }
-      return open(url, redirectPrefixes, toolbarColor, signal)
+      return open(url, prefixes, toolbarColor, signal)
     },
     async openPage(url) {
       await open(url, [])

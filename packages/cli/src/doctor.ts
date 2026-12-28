@@ -1,9 +1,9 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { diagnoseAndroidProject } from './android.js'
+import { androidServicePermissions, diagnoseAndroidProject } from './android.js'
 import { diagnoseDesktopProject } from './desktop.js'
 import { STUB_MARK } from './dev/protocol.js'
-import { addonLibraries } from './godotConfig.js'
+import { addonLibraries, hasOptionText, parseExportPresets } from './godotConfig.js'
 
 import {
   legacyRuntimeAddonDir,
@@ -44,12 +44,18 @@ interface AndroidRequirement {
   markers: string[]
 }
 
+interface IosRequirement {
+  plistKey: string
+  /** The option of an iOS preset that Godot writes into the key. Without one the app adds the key itself. */
+  option?: string
+}
+
 interface FeatureRule {
   id: string
   label: string
   patterns: RegExp[]
   android: AndroidRequirement[]
-  ios: string[]
+  ios: IosRequirement[]
 }
 
 interface PackageRequirement {
@@ -69,7 +75,8 @@ interface MigrationFinding {
   suggestion: string
 }
 
-const MIN_NODE_MAJOR = 18
+// The version in "engines" of the package.json of the repository.
+const MIN_NODE_MAJOR = 20
 
 const TEXT_EXTENSIONS = new Set([
   '.js',
@@ -179,6 +186,19 @@ const SUPPORTED_SELECTOR_PSEUDO_CLASSES = new Set([
   'selected',
 ])
 
+// `video` in the constraints that are written at a getUserMedia() call.
+const VIDEO = String.raw`\bvideo\b(?!\s*:\s*false\b)`
+
+/** A getUserMedia() call that opens the camera. */
+const CAMERA_STREAM = new RegExp(
+  String.raw`\bgetUserMedia\s*\(\s*\{(?:[^{}]|\{[^{}]*\})*?${VIDEO}`,
+)
+
+/** The same, and a call whose constraints are written somewhere else. */
+const POSSIBLE_CAMERA_STREAM = new RegExp(
+  String.raw`\bgetUserMedia\s*\((?!\s*\{(?:(?!${VIDEO})[^{}]|\{[^{}]*\})*\}\s*\))`,
+)
+
 const EXPORT_FEATURE_RULES: FeatureRule[] = [
   {
     id: 'network',
@@ -234,13 +254,13 @@ const EXPORT_FEATURE_RULES: FeatureRule[] = [
         ],
       },
     ],
-    ios: ['NSLocationWhenInUseUsageDescription'],
+    ios: [{ plistKey: 'NSLocationWhenInUseUsageDescription' }],
   },
   {
     id: 'camera',
     label: 'camera capture',
     patterns: [
-      /\bgetUserMedia\s*\(/,
+      POSSIBLE_CAMERA_STREAM,
       /\bCameraView\b/,
       /capability\s*:\s*['"]camera['"]/,
       /capability\s*:\s*['"]media-devices['"]/,
@@ -251,7 +271,12 @@ const EXPORT_FEATURE_RULES: FeatureRule[] = [
         markers: ['android.permission.CAMERA', 'permissions/camera=true'],
       },
     ],
-    ios: ['NSCameraUsageDescription'],
+    ios: [
+      {
+        plistKey: 'NSCameraUsageDescription',
+        option: 'privacy/camera_usage_description',
+      },
+    ],
   },
   {
     id: 'microphone',
@@ -271,7 +296,12 @@ const EXPORT_FEATURE_RULES: FeatureRule[] = [
         ],
       },
     ],
-    ios: ['NSMicrophoneUsageDescription'],
+    ios: [
+      {
+        plistKey: 'NSMicrophoneUsageDescription',
+        option: 'privacy/microphone_usage_description',
+      },
+    ],
   },
   {
     id: 'notifications',
@@ -296,6 +326,15 @@ const PLUGIN_BACKED_FEATURES = new Map([
   ['microphone', 'MediaDevicesAdapter or microphone plugin'],
   ['notifications', 'NotificationAdapter'],
 ])
+
+/** The plugin-backed features whose adapters an install function of a platform package registers. */
+const PLATFORM_ADAPTERS = [
+  {
+    call: /\binstall(?:Android|Ios)\s*\(/,
+    features: ['camera', 'microphone', 'notifications'],
+  },
+  { call: /\binstallDesktop\s*\(/, features: ['microphone'] },
+]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -778,13 +817,37 @@ function scanVueSourcesForMigration(
 
 function findMissingRequirements(
   exportPresets: string,
+  addedPermissions: string[],
   requirements: AndroidRequirement[],
 ): string[] {
   return requirements
     .filter((requirement) =>
-      requirement.markers.every((marker) => !exportPresets.includes(marker)),
+      requirement.markers.every(
+        (marker) =>
+          !exportPresets.includes(marker) && !addedPermissions.includes(marker),
+      ),
     )
     .map((requirement) => requirement.label)
+}
+
+function findMissingPlistKeys(
+  exportPresets: string,
+  requirements: IosRequirement[],
+): string[] {
+  const iosPresets = parseExportPresets(exportPresets).filter(
+    (preset) => preset.platform === 'iOS',
+  )
+  const isFilled = (option: string) =>
+    iosPresets.length > 0 &&
+    iosPresets.every((preset) => hasOptionText(preset, option))
+  return requirements
+    .filter(
+      ({ plistKey, option }) =>
+        !exportPresets.includes(plistKey) && !(option && isFilled(option)),
+    )
+    .map(({ plistKey, option }) =>
+      option ? `${plistKey} (${option})` : plistKey,
+    )
 }
 
 function diagnoseNode(checks: DoctorCheck[], nodeVersion: string): void {
@@ -889,7 +952,7 @@ function diagnoseRuntimeMigration(
   }
   if (state.legacySettings) {
     addCheck(checks, 'warning', 'Runtime settings use the key from before the rename', [
-      'project.godot has a [godotjs] section; godot-js-runtime reads [godot_js_runtime] and falls back to [godotjs] only in 0.1.x.',
+      'project.godot has a [godotjs] section; godot-js-runtime reads it only where [godot_js_runtime] has no value, and warns.',
       `Run ${migrateRuntimeCommand} to rename it.`,
     ])
   }
@@ -1236,15 +1299,15 @@ function diagnoseExportSettings(
   }
 
   const exportPresets = fs.readFileSync(exportPresetsPath, 'utf-8')
+  const addedPermissions = androidServicePermissions(targetDir)
   const missing: string[] = []
   for (const feature of selectedFeatures) {
     const missingAndroid = findMissingRequirements(
       exportPresets,
+      addedPermissions,
       feature.android,
     )
-    const missingIos = feature.ios.filter(
-      (token) => !exportPresets.includes(token),
-    )
+    const missingIos = findMissingPlistKeys(exportPresets, feature.ios)
 
     if (missingAndroid.length > 0) {
       missing.push(
@@ -1280,18 +1343,29 @@ function diagnosePluginBackedApis(
     return
   }
 
-  const details = pluginBacked.map((feature) => {
+  const describe = (feature: FeatureRule) => {
     const adapter = PLUGIN_BACKED_FEATURES.get(feature.id) ?? 'adapter'
     return `${feature.label}: confirm ${adapter} registration and native plugin/export setup on target platforms.`
-  })
+  }
 
-  if (/\bregisterDeviceCapability\b/.test(source)) {
+  const registered = new Set(
+    PLATFORM_ADAPTERS.filter(({ call }) => call.test(source)).flatMap(
+      ({ features }) => features,
+    ),
+  )
+  // Their camera is openCamera(): a stream with video needs an adapter of the app.
+  if (CAMERA_STREAM.test(source)) registered.delete('camera')
+  const unregistered = /\bregisterDeviceCapability\b/.test(source)
+    ? []
+    : pluginBacked.filter((feature) => !registered.has(feature.id))
+
+  if (unregistered.length === 0) {
     addCheck(checks, 'ok', 'Plugin-backed API adapter registration detected', [
-      ...details,
+      ...pluginBacked.map(describe),
     ])
   } else {
     addCheck(checks, 'warning', 'Plugin-backed APIs need native adapters', [
-      ...details,
+      ...unregistered.map(describe),
       'No registerDeviceCapability() call was found in vue/ or src/.',
     ])
   }

@@ -97,9 +97,8 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   A list stays inside the window of its document, so a small window gets a list that scrolls. A new size of the window closes it.
   When something scrolls below it, it goes with its control. In a modal dialog it opens above the dialog, may be larger, and closes first.
 - **When the window loses the keyboard**, for example to another app, the list of a `<select>`, the palette of a color field, the context menu and
-  the text of a `title` close, as in Chrome. The value stays as it was, the page gets no event, and the control keeps the focus. A `<dialog>` and the
-  message below a control stay. The host listens to `focus_exited` of the Godot `Window`, so this needs no other package. On Android the signal
-  comes when the app goes to the background. A window that never takes the keyboard (`focus: 'never'` in `@vue-godot/desktop`) cannot lose it: there a press
+  the text of a `title` close, as in Chrome. The value stays as it was, and a `<dialog>` and the message below a control stay. The page gets the events of
+  [the focus of the window](#the-focus-of-the-window). The host listens to the signals of the Godot `Window`, so this needs no other package. A window that never takes the keyboard (`focus: 'never'` in `@vue-godot/desktop`) cannot lose it: there a press
   beside the list closes it. What `document.platform` opens belongs to the app.
 - **Keys of a `<select>`** are those of Chrome on Windows and Linux, on every system. Closed: arrows, Home, End, the Page keys and the first letters change the value;
   Space, Enter, F4 and Alt with an arrow open the list. Open: the same keys and the mouse move a mark, Enter, Space, Tab or a click take it, and Escape,
@@ -198,7 +197,7 @@ app.mount(second.body)
 **Not part of this:** `location`, `history`, storage and cookies are the ones of the app: a cookie that one window writes is there in all
 of them, and `keepCookies()` is one call for the app. A router in a second window needs `createMemoryHistory()`. The app closes a window
 itself: `app.unmount()`, `second.detach()`, `host.dispose()`. `window.open()` still goes to `document.onNavigate`. Each `SurfaceHost`
-loads its tables and fonts again. `hasFocus()` does not know which window is in front.
+loads its tables and fonts again. `hasFocus()` answers for the window of its own document.
 
 **Tests.** `packages/dom/test/windows.test.mjs`: two documents on two `FakeHost`s, components of both, nodes that move from one to the
 other, and no id left behind. `npm run test:windows`: a Godot `Window` with its own `SurfaceHost`, real input events in both windows, and
@@ -231,7 +230,32 @@ engine uses them.
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
 | Classes for `instanceof` | Those of the elements in this table, `HTMLDivElement`, `HTMLSpanElement`, `HTMLParagraphElement`, the lists and `HTMLHeadingElement`; `ShadowRoot`, which nothing is an instance of | | The classes of other elements |
-| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory; `keepCookies(createCookieFile())` keeps those with `Max-Age` or `Expires` for the next start), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `adoptNode`, `importNode`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
+| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory; `keepCookies(createCookieFile())` keeps those with `Max-Age` or `Expires` for the next start), `visibilityState`, `hidden`, `hasFocus()`, `head`, `body`, `defaultView`, `adoptNode`, `importNode`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
+
+### The focus of the window
+
+A page can stop a game loop, save a draft or ask again for its data when the user leaves and comes back. The events and their order are
+those that Chrome 159 sends on macOS, and `document.hasFocus()` has its new value inside the listeners too:
+
+| The window | Events |
+|---|---|
+| loses the keyboard | `change` on a text field that the user changed, `blur` and `focusout` on the element with the focus, then `blur` on `window` |
+| gets it back | `focus` on `window`, then `focus` and `focusin` on the element |
+
+`document.activeElement` stays all the time. While the window is away, `element.focus()` of a script sends no event: the element that has
+the focus in the end hears of it when the window is back. A page that starts in a window without the keyboard gets no `blur` for that.
+A loss that ends in the same frame sends nothing, because opening a list can bring the app and its window to the front.
+
+- **A window that takes the keyboard only on demand, or never** (`focus: 'on-demand'` and `'never'` in `@vue-godot/desktop`) would have no
+  focus most of the time although the user works in it. So a press or a key also gives the page its focus. It ends when the window loses the
+  keyboard, when another window of the app gets it, or with a press in another window like that. Godot does not tell such a window that the
+  user went on to another app, so there `hasFocus()` can stay `true`. The end of the typing is a loss of the keyboard: the page gets
+  `blur`, and has the focus again with the next press.
+- **An app in the background** has no focus. On Android and iOS the engine can stop before it tells that the window lost the keyboard, so
+  `document.setVisibility('hidden')` sends the events of the loss itself, before `visibilitychange`. With `'visible'` they come after it.
+  Nothing comes twice when the window reports the same.
+- **Two windows of one app.** A press in the window behind can reach its page before Godot says which window has the keyboard. The page that
+  gets the focus then hears of it before the other one hears of its loss. In Chrome the loss comes first.
 
 ### Pages that change with the selection of text
 
@@ -486,7 +510,7 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 | A tap on plain content of a dialog gives the dialog the focus in Chrome | The engine does not focus a dialog |
 | A tap on a range slider makes no mouse events and no focus in Chrome | Here a range is like the other controls |
 | `IntersectionObserver` compares with its root only | A scroll container in between does not clip |
-| When the window loses the keyboard, Chrome sends `blur` to the element with the focus and to `window`, and `document.hasFocus()` is false. Here the lists of the DOM close, and the page gets no event | The DOM does not pass it on yet |
+| With two windows, Chrome tells the loss of the keyboard first and then the gain. Here a press in the other window can come before both | Godot moves the keyboard after the press |
 | Chrome sends `focusout` when the focused element is removed | The contract of the engine leaves it out |
 | Chrome sends `beforeinput` for Enter in a field with one line | Left out by the engine |
 | Chrome sends `scrollend` together with the `scroll` of a script, here it comes one frame later | The engine sends it, with its own frame |

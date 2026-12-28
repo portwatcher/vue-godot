@@ -11,6 +11,8 @@ export interface MobileSetup {
   serviceHelp(service: MobileService): string
   /** What lets a link open the app. */
   deepLinkHelp: string
+  /** True where no setting lets an https link open the app. */
+  customSchemesOnly: boolean
   /** What puts the native add-on into the app. */
   pluginHelp: string
 }

@@ -636,6 +636,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   35 times as far. A notch of the wheel is 64 px on Android, in `deltaX` and `deltaY` too. No call has changed.
 - 2026-12-26: `onWindowBlur` on the host, asked by the DOM layer: the window lost the keyboard, and did not get it back in the same
   frame. A host of your own needs the member too, and can leave it `null`. It is only TypeScript, so the library stays as it is.
+- 2026-12-29: `onWindowFocus` and `isWindowFocused` on the host, asked by the DOM layer for `document.hasFocus()` and the `focus` and
+  `blur` of `window`. A host of your own needs both. One that knows no window says `true`. It is only TypeScript again.
 
 ### Errors
 

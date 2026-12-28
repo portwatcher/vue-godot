@@ -63,7 +63,8 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.defaultView` | `window` of the document: `innerWidth`, `matchMedia`, `resize` and the other members that depend on it. The rest is `globalThis` |
 | `createWindowApp(document, Root, props?)` from `@vue-godot/dom/vue` | `createApp` for a further window: `<Teleport to="body">` and `useWindow()` belong to that window |
 | `useWindow()` from `@vue-godot/dom/vue` | In `setup`: `defaultView` of the window that shows the component. In the first window `globalThis` |
-| `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
+| `document.setVisibility(state)` | `visibilityState` and `visibilitychange`. Call it when the app goes to the background and comes back. A hidden page has no focus, so `window` gets `blur` and `focus` too |
+| `document.hasFocus()` | Whether the user works in the window of this document. `window` gets `blur` and `focus` when that changes, [as in Chrome](../../docs/dom.md#the-focus-of-the-window) |
 | `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
 | `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `playStream`, `pickFiles`, `pickDate`, `pickColor` |

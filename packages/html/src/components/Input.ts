@@ -18,6 +18,7 @@ import { modelModifiersProp, useModelText } from '../utils/modelText.js'
 import {
   warnUnsupportedStyleProps,
 } from '../utils/styleMapping.js'
+import { useScrollAreaPress } from '../utils/scrollArea.js'
 import { htmlStyleProp } from '../utils/styleProps.js'
 import { useHtmlComponentStyleResolver } from '../utils/styleResolver.js'
 import {
@@ -180,6 +181,7 @@ export const Input = defineComponent({
     const resolveStyle = useHtmlComponentStyleResolver('Input', attrs)
     const focused = ref(false)
     const modelText = useModelText(props)
+    const list = useScrollAreaPress()
 
     return () => {
       const inputType = resolveInputType(props.type)
@@ -302,6 +304,9 @@ export const Input = defineComponent({
       }
 
       applyControlSizeProps(nodeProps, style)
+      if (mapping.tag === 'CheckBox') {
+        list.applyButtonProps(nodeProps)
+      }
       if (mapping.tag === 'LineEdit') {
         applyFontStyleProps(nodeProps, style)
       }

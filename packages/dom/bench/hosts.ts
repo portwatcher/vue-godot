@@ -11,6 +11,8 @@ export class NullHost implements ElementHost {
   }
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
   onWindowBlur: (() => void) | null = null
+  onWindowFocus: (() => void) | null = null
+  readonly isWindowFocused = true
   bytes = 0
 
   flush(): void {

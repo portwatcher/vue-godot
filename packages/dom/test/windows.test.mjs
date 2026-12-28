@@ -57,6 +57,41 @@ test('an insert into another document adopts the whole tree', async () => {
   await clean()
 })
 
+test('only the document of the window with the keyboard has the focus', () => {
+  const log = []
+  const views = [document, second].map((page) => page.defaultView)
+  const listeners = views.map((view, index) => ['focus', 'blur'].map((type) => {
+    const listener = () => log.push(`${type} ${index}`)
+    view.addEventListener(type, listener)
+    return [type, listener]
+  }))
+  const focused = () => [document.hasFocus(), second.hasFocus()]
+  other.focusWindow(false)
+  assert.deepEqual([log.splice(0), focused()], [['blur 1'], [true, false]])
+  host.focusWindow(false)
+  other.focusWindow(true)
+  assert.deepEqual([log.splice(0), focused()], [['blur 0', 'focus 1'], [false, true]])
+  // Both windows never take the keyboard. The user works in the one with the last press.
+  other.focusWindow(false)
+  log.length = 0
+  host.tap(document.body._id)
+  other.tap(second.body._id)
+  assert.deepEqual([log.splice(0), focused()], [['focus 0', 'blur 0', 'focus 1'], [false, true]])
+  host.focusWindow(true)
+  assert.deepEqual([log.splice(0), focused()], [['blur 1', 'focus 0'], [true, false]])
+  other.focusWindow(true)
+  views.forEach((view, index) => listeners[index].forEach(([type, listener]) => view.removeEventListener(type, listener)))
+
+  // One that starts without the keyboard gets no event of that.
+  const third = new Document()
+  const early = new FakeHost()
+  early.isWindowFocused = false
+  third.defaultView.addEventListener('blur', () => log.push('blur'))
+  third.attach(early, ENVIRONMENT)
+  assert.deepEqual([third.hasFocus(), log.splice(0, 9).filter((entry) => entry === 'blur')], [false, []])
+  third.detach()
+})
+
 test('adoptNode and importNode', async () => {
   const p = document.createElement('p')
   document.body.append(p)

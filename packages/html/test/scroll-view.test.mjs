@@ -87,3 +87,16 @@ test('ScrollView maps style sizing, opacity, visibility, and contentStyle', () =
     padding: 4,
   })
 })
+
+test('a finger moves 8 pixels before a list scrolls, or as far as the project says', () => {
+  assert.equal(renderScrollView().props.scroll_deadzone, 8)
+  globalThis.__godotProjectSettings = {
+    'gui/common/default_scroll_deadzone': 20,
+  }
+  try {
+    // The node has the setting from Godot.
+    assert.equal('scroll_deadzone' in renderScrollView().props, false)
+  } finally {
+    delete globalThis.__godotProjectSettings
+  }
+})
