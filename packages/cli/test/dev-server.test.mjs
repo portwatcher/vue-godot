@@ -8,16 +8,18 @@ import { startDevServer } from '../dist/dev/server.js'
 import { STUB_MARK } from '../dist/dev/protocol.js'
 
 const REPO_MODULES = fileURLToPath(new URL('../../../node_modules', import.meta.url))
-const CONFIG = `import vue from '@vitejs/plugin-vue'
+const config = ({ root = '', entry = 'vue/', outDir = 'dist', external = "['godot', /^addon:/]" } = {}) => `import vue from '@vitejs/plugin-vue'
 export default {
+  ${root}
   plugins: [vue()],
   // The link to node_modules would share one cache between all tests that run now.
   cacheDir: '.vite',
   // \`useFsEvents\`: the watcher of Linux and Windows, also on a Mac.
   server: { watch: { useFsEvents: false, ignored: ['**/words.ts'] } },
   build: {
-    lib: { entry: { app: 'vue/main.ts', 'tools/other': 'vue/other.ts' }, formats: ['cjs'], fileName: (_format, name) => name + '.js' },
-    rollupOptions: { external: ['godot', /^addon:/] },
+    outDir: '${outDir}',
+    lib: { entry: { app: '${entry}main.ts', 'tools/other': '${entry}other.ts' }, formats: ['cjs'], fileName: (_format, name) => name + '.js' },
+    rollupOptions: { external: ${external} },
   },
 }
 `
@@ -31,7 +33,7 @@ const count = ref(${start})
 const APP = '/vue/App.vue'
 
 /** A project with a running development server. `build()` resolves to the next build that the app can read. */
-async function withServer(files, use) {
+async function withServer(files, use, configFile = 'vite.config.mjs') {
   // The real path: a watcher tells changes with it, and the temporary folder of macOS is a link.
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vue-godot-dev-')))
   const write = (name, text) => {
@@ -41,7 +43,7 @@ async function withServer(files, use) {
   const all = {
     'package.json': '{}',
     'project.godot': '',
-    'vite.config.mjs': CONFIG,
+    'vite.config.mjs': config(),
     'vue/main.ts': "import { Node } from 'godot'\nimport App from './App.vue'\nexport default class extends Node { app = App }\n",
     'vue/other.ts': "import { word } from './words'\nexport default word\n",
     'vue/words.ts': "export const word = 'word'\n",
@@ -54,7 +56,7 @@ async function withServer(files, use) {
   const waiting = []
   const server = await startDevServer({
     cwd: directory,
-    config: 'vite.config.mjs',
+    config: configFile,
     onBuild({ manifest }) {
       const next = waiting.shift()
       if (next) next(manifest)
@@ -81,7 +83,7 @@ async function withServer(files, use) {
       },
       read: (name) => fs.readFileSync(path.join(directory, 'dist', name), 'utf-8'),
       exists: (name) => fs.existsSync(path.join(directory, 'dist', name)),
-      remove: (name) => fs.rmSync(path.join(directory, 'dist', name), { recursive: true }),
+      directory,
     })
   } finally {
     await server.close()
@@ -151,11 +153,90 @@ test('broken code leaves the last modules in place, also when the app starts wit
   }))
 
 test('after a build emptied the folder, the next save writes all of it again', () =>
-  withServer({}, async ({ build, save, read, remove, exists }) => {
+  withServer({}, async ({ build, save, read, directory, exists }) => {
     await build()
-    remove('.')
+    fs.rmSync(path.join(directory, 'dist'), { recursive: true })
     const manifest = await save('vue/App.vue', component({ title: 'two' }))
     assert.match(read('app.js'), new RegExp(STUB_MARK))
     for (const { file } of Object.values(manifest.modules)) assert(exists(`dev/${file}`), file)
     assert(exists('dev/client/index.js'))
   }))
+
+test('a component follows files that it does not import as modules', () =>
+  withServer(
+    {
+      'vue/App.vue': `<script setup lang="ts">
+import type { Props } from './types'
+defineProps<Props>()
+const pages = import.meta.glob('./pages/*.ts', { eager: true })
+</script>
+<template><Label :text="String(Object.keys(pages))"></Label></template>
+`,
+      'vue/types.ts': 'export interface Props { first: string }\n',
+      'vue/pages/home.ts': 'export default 1\n',
+    },
+    async ({ build, save, read, directory }) => {
+      const app = (manifest) => read(`dev/${manifest.modules[APP].file}`)
+      const first = await build()
+      assert.doesNotMatch(app(first), /second/)
+      const second = await save('vue/types.ts', 'export interface Props { first: string; second?: number }\n')
+      assert.match(app(second), /second/)
+      const third = await save('vue/pages/more.ts', 'export default 2\n')
+      assert.match(app(third), /pages\/more\.ts/)
+      fs.rmSync(path.join(directory, 'vue/pages/more.ts'))
+      assert.doesNotMatch(app(await build()), /pages\/more\.ts/)
+    },
+  ))
+
+test('a file that is gone is an error until it is there again', () =>
+  withServer({}, async ({ build, save, directory }) => {
+    const first = await build()
+    fs.rmSync(path.join(directory, 'vue/App.vue'))
+    assert.match((await build()).error, /App\.vue/)
+    const back = await save('vue/App.vue', component())
+    assert.equal(back.error, undefined)
+    assert.deepEqual(back.modules, first.modules)
+  }))
+
+test('a folder that cannot be written does not end the server', { skip: process.platform === 'win32' || process.getuid() === 0 }, () =>
+  withServer({}, async ({ build, write, read, directory }) => {
+    await build()
+    const folder = path.join(directory, 'dist/dev/modules/vue')
+    fs.chmodSync(folder, 0o500)
+    write('vue/App.vue', component({ title: 'two' }))
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    fs.chmodSync(folder, 0o700)
+    const manifest = await build()
+    assert.match(read(`dev/${manifest.modules[APP].file}`), /two/)
+  }))
+
+test('the config can have its own root and a function for the external scripts', () =>
+  withServer(
+    {
+      'vue/vite.config.mjs': config({ root: 'root: import.meta.dirname,', entry: '', outDir: '../dist', external: "(source) => source === 'godot' || source.startsWith('plugin:')" }),
+      'vue/other.ts': "import tool from 'plugin:tool'\nexport default tool\n",
+    },
+    async ({ build, read }) => {
+      const manifest = await build()
+      assert.equal(manifest.error, undefined)
+      for (const url of ['/App.vue', '/main.ts', '/other.ts']) assert(manifest.modules[url], url)
+      assert.match(read(`dev/${manifest.modules['/other.ts'].file}`), /external:plugin:tool/)
+    },
+    'vue/vite.config.mjs',
+  ))
+
+test('an output folder outside the Godot project is an error', () =>
+  assert.rejects(withServer({ 'vite.config.mjs': config({ outDir: '../elsewhere' }) }, () => {}), /inside the Godot project/))
+
+test('a picture of the CSS is inside it, however long it is', () =>
+  withServer(
+    {
+      'vue/App.vue': `${component()}<style>\n.big { mask-image: url(./big.svg) }\n</style>\n`,
+      'vue/big.svg': `<svg xmlns="http://www.w3.org/2000/svg"><path d="${'M0 0h1'.repeat(2000)}"/></svg>`,
+    },
+    async ({ build, read }) => {
+      const { modules } = await build()
+      const [url] = Object.keys(modules).filter((name) => name.includes('type=style'))
+      assert.match(read(`dev/${modules[url].file}`), /url\([^)]*data:image\/svg\+xml/)
+    },
+  ))

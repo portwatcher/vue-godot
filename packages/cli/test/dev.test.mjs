@@ -138,3 +138,51 @@ test('a module can refuse an update that it accepted', () => {
   assert.match(app.modules.refusedPlan().reason, /nothing accepts a change of main/)
   assert.equal(app.modules.refusedPlan(), null)
 })
+
+test('the importers of a module that refuses get the change, each once', () => {
+  let runs = 0
+  const app = new App({
+    main,
+    child: (exports, load, hot, log) => {
+      'script:a'
+      exports.text = load('low').text
+      hot.accept(({ text, _rerender_only }) => {
+        log.push(text, _rerender_only)
+        hot.invalidate()
+      })
+    },
+    low: (exports, _load, hot) => { exports.text = 'one'; hot.accept(() => hot.invalidate()) },
+  })
+  const low = (exports, _load, hot) => { exports.text = 'two'; runs++; hot.accept(() => hot.invalidate()) }
+  assert.deepEqual(app.change({ low }), [], 'low takes it first')
+  const plan = app.modules.refusedPlan()
+  assert.deepEqual([[...plan.again], plan.updates, plan.reason], [['child'], [{ by: 'child', accepted: 'child' }], undefined])
+  app.modules.prepare(plan, app.modules.manifest).apply()
+  // The component starts again, although its own script is the same.
+  assert.deepEqual(app.log, ['two', false])
+  assert.equal(runs, 1, 'low runs already')
+  assert.match(app.modules.refusedPlan().reason, /nothing accepts a change of main/)
+  assert.equal(app.modules.refusedPlan(), null)
+})
+
+test('a module can ask for a new start of the app', () => {
+  const app = new App({ main, child: component('one') })
+  app.change({ child: (_exports, _load, hot) => { hot.accept(); hot.send('vue-godot:reopen', 'the add-on is too old') } })
+  assert.equal(app.modules.refusedPlan().reason, 'the add-on is too old')
+  assert.equal(app.modules.refusedPlan(), null)
+})
+
+test('a listener that throws does not stop the update', (t) => {
+  t.mock.method(console, 'error', () => {})
+  const seen = []
+  const app = new App({
+    main,
+    child: (_exports, _load, hot) => {
+      hot.on('vite:beforeUpdate', () => { throw new Error('bad listener') })
+      hot.on('vite:beforeUpdate', () => seen.push('next'))
+    },
+  })
+  app.modules.emit('vite:beforeUpdate', {})
+  assert.deepEqual(seen, ['next'])
+  assert.match(String(console.error.mock.calls[0].arguments[1]), /bad listener/)
+})

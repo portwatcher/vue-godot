@@ -51,6 +51,42 @@ async function checkBuild(route, directory, godot, state) {
   }
 }
 
+const startServer = (cwd) => startDevServer({ cwd, config: 'vue/vite.config.ts' })
+
+/** An app that starts with code that does not work shows why, and opens with the repaired code. */
+async function checkBrokenStarts(route, directory, godot) {
+  const broken = {
+    'does not compile': [{ isBroken: true }, 'App.vue'],
+    'throws while it loads': [{ mainCode: "throw new Error('bad main')" }, 'bad main'],
+    'throws in _ready': [{ readyCode: "throw new Error('bad ready')" }, 'bad ready'],
+  }
+  for (const [what, [change, error]] of Object.entries(broken)) {
+    saveApp(route, directory, { ...START, ...change })
+    // A new one, so there is no older code that works.
+    const server = await startServer(directory)
+    let app
+    try {
+      await server.ready
+      app = new RunningApp(godot, directory)
+      await app.shows([], { error, timeout: 20_000 })
+      // Another kind of error on the way must not hide the repair.
+      saveApp(route, directory, { ...START, mainCode: "throw new Error('worse')" })
+      // For the server this can be the first time that it reads the whole app.
+      await app.shows([], { error: 'worse', timeout: 20_000 })
+      saveApp(route, directory, START)
+      await app.shows(['title one', 'app 0'])
+      await app.press('app 0')
+      saveApp(route, directory, { ...START, title: 'after it' })
+      await app.shows(['title after it', 'app 1'])
+    } catch (problem) {
+      throw new Error(`${route}: a start with code that ${what}: ${problem.message}`, { cause: problem })
+    } finally {
+      await app?.stop()
+      await server.close()
+    }
+  }
+}
+
 async function checkRoute(route, godot) {
   const { hasStyles, hasRouter } = ROUTES[route]
   const directory = path.join(repoRoot, '.artifacts/hot-update', route)
@@ -58,7 +94,10 @@ async function checkRoute(route, godot) {
   const log = (message) => console.log(`[hot-update] ${route}: ${message}`)
   const state = { ...START }
   const times = {}
-  const server = await startDevServer({ cwd: directory, config: 'vue/vite.config.ts' })
+  await checkBrokenStarts(route, directory, godot)
+  log('an app that starts with broken code opens with the repaired code')
+  saveApp(route, directory, START)
+  const server = await startServer(directory)
   let app
   try {
     await server.ready

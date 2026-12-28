@@ -36,7 +36,7 @@ beginning. The Godot process and its window stay. Every `ref`, timer and connect
 with `createWebHistory()` and `createWebHashHistory()`.
 
 A module can say itself how it takes a change: `import.meta.hot` works as in [Vite](https://vite.dev/guide/api-hmr), with `accept`,
-`dispose`, `data`, `prune`, `invalidate` and `on`.
+`dispose`, `data`, `prune`, `invalidate` and `on`. `import.meta.hot.send('vue-godot:reopen', reason)` opens the page again.
 
 ## Routes
 
