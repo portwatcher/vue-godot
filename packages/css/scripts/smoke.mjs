@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { compileCss } from '../dist/compiler/index.js'
 import { ChangeBatch } from '../dist/index.js'
 import { caretSteps } from './carets.mjs'
 import { artifacts, FONT, mountBatch, NOTCH, packBatch, preparePage, runGodot } from './lib.mjs'
@@ -671,6 +672,65 @@ step('a page that goes is freed in parts, and gives all of its memory back', () 
   // Godot reports an item or a text that nobody freed.
   assert.deepEqual(log, [])
   console.log(`     ${waiting.join(' ')} wait after each frame; KiB in the engine and in Godot: ${early.map((bytes) => bytes >> 10)}, then ${late.map((bytes) => bytes >> 10)}`)
+})
+
+// ------------------------------------------------ a page that is longer than the window
+
+const row = (index) => `<li><b>Row ${index}</b><span class="cut"><i></i></span><input type="checkbox" ${index % 2 ? 'checked' : ''}><p>${'Some words of this row. '.repeat(1 + (index % 4))}</p></li>`
+const waiting = await preparePage('late', {
+  html: `<main><h1>Top</h1><div id="box"><ul>${Array.from({ length: 120 }, (_, index) => row(index)).join('')}</ul></div><footer>End</footer></main>`,
+  css: `body { margin: 0; font: 16px Inter; background: white } #box { height: 600px; overflow-y: auto } ul { margin: 0; padding: 8px }
+    li { display: flex; gap: 8px; margin: 8px 0; padding: 8px; border-radius: 8px; box-shadow: 0 2px 6px #0006; background: linear-gradient(90deg, #fde68a, #93c5fd) }
+    li:nth-child(3n) { background: #dcfce7; transform: rotate(0.5deg) } .cut { flex: none; width: 40px; height: 30px; overflow: hidden; border-radius: 12px } i { display: block; height: 60px; background: tomato }`,
+})
+step('the first picture of a long page is complete, and the rest of the page is drawn after it', () => {
+  const nodes = waiting.chrome.nodes.filter((node) => node.tag)
+  const box = nodes.find((node) => node.attributes.id === 'box').id
+  const list = nodes.find((node) => node.tag === 'ul').id
+  const items = nodes.filter((node) => node.tag === 'li')
+  const rows = items.map((node) => node.id)
+  const far = items[60].rect[1] - items[0].rect[1]
+  const change = (write) => {
+    const batch = new ChangeBatch()
+    write(batch)
+    return { apply: packBatch(batch.take()).toString('base64') }
+  }
+  const to = (top) => ({ scroll: [box, top] })
+  const other = path.join(artifacts, 'late.other.vgcss')
+  fs.writeFileSync(other, compileCss(`${waiting.css} li { min-height: 90px; border: 2px solid green }`).table)
+  const green = (batch) => batch.setAttribute(rows[60], 'style', 'height: 300px; background: green')
+  const cases = {
+    'no change': {},
+    'a short scroll': to(150),
+    'a scroll to the middle': to(far),
+    'a scroll to the end': to(1e6),
+    'another style of a far row': change(green),
+    'another style of a far row, and a scroll to it': { ...change(green), ...to(far) },
+    'a far row that goes, and a scroll to its place': { ...change((batch) => batch.remove(rows[60])), ...to(far) },
+    'the first rows go': change((batch) => rows.slice(0, 50).forEach((id) => batch.remove(id))),
+    'the last row comes to the front': change((batch) => batch.insert(rows.at(-1), list, rows[0])),
+    'a list that no longer scrolls': change((batch) => batch.setAttribute(box, 'style', 'height: auto; overflow: visible')),
+    'the list goes': change((batch) => batch.remove(list)),
+    'new style tables': { table: other },
+    'new style tables, and a scroll to the middle': { table: other, ...to(far) },
+  }
+  const { cases: answers, rest, log } = runGodot({ ...waiting.job, mode: 'late', cases }, { draw: true })
+  assert.deepEqual(log, [])
+  const wrong = Object.entries(answers).flatMap(([name, { others, states: [waits, ready] }]) => [
+    // The first picture, the one after the rest was drawn, and the same two of a page that had everything.
+    ...others.flatMap((other, index) => (other ? [`${name}: picture ${index + 1} of 4 is not the last one, ${other}`] : [])),
+    ...(waits.late && !ready.late ? [] : [`${name}: nothing waits, or too much`]),
+    // A change of a far row waits for its own picture, also in a page that had everything.
+    ...(waits.after && !ready.after ? [`${name}: something still waits after the picture`] : []),
+    ...(waits.changes === ready.changes ? [] : [`${name}: ${waits.changes} new pictures and not ${ready.changes}`]),
+  ])
+  assert.deepEqual(wrong, [])
+  // Only a change that is far away gives the picture of another case.
+  const same = Object.entries(answers).filter(([name, { like }]) => like !== name)
+  assert.deepEqual(same.map(([name, { like }]) => [name, like]), [['another style of a far row', 'no change']])
+  // In its low processor mode Godot draws the page, at most one more picture for the rest of it, and then nothing.
+  const [, soon, later] = rest.pictures
+  assert.ok(rest.waits && rest.frames <= 3 && soon >= 1 && soon <= 2 && later === soon, `in the low processor mode: ${JSON.stringify(rest)}`)
 })
 
 // ------------------------------------------------ two fingers on a touch pad

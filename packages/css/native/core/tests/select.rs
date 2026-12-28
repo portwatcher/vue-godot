@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Change, Page};
+use common::{same_parts, Change, Page};
 use vuegodot_css_core::engine::Env;
 use vuegodot_css_core::input::{Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
 use vuegodot_css_core::keys::Key;
@@ -813,4 +813,29 @@ fn a_text_as_the_root_has_no_place() {
     page.flush();
     page.drag([4.0, 10.0], [20.0, 10.0]);
     assert_eq!(page.engine.selection(), None);
+}
+
+/// A box that moves by whole pixels keeps its drawings, and the ends of a mark are on whole pixels of the document. In a letter
+/// of 10,000,000 px the next number that a 32-bit float can hold is a whole pixel away, so an end can round to another pixel at the
+/// new place: the next paint of the box makes the mark 1 px longer or shorter. The random test found it.
+#[test]
+fn a_mark_that_is_very_long_can_round_to_another_pixel() {
+    // The height is fixed: a box with another size is drawn again.
+    let mut page = page(&[(2, 1, El("div", "height: 0.5px")), (3, 1, El("p", "margin: 0; height: 20px; font-size: 1e7px; line-height: 1")), (4, 3, Text("a"))]);
+    page.engine.set_page_selection([4, 0, 4, 1]);
+    page.flush();
+    let mut others = 0;
+    for height in 1..9 {
+        page.engine.set_attribute(2, "style", Some(&format!("height: {height}.5px")));
+        page.flush();
+        let moved = page.parts([3000.0, 800.0]);
+        assert!(moved.iter().any(|(_, what)| what.contains("a: 0.6 }")), "no mark in {moved:?}");
+        page.engine.refresh_selection();
+        page.engine.repaint();
+        page.flush();
+        let again = page.parts([3000.0, 800.0]);
+        assert!(same_parts(&moved, &again), "{height}: {moved:?}, and in a new paint {again:?}");
+        others += u32::from(moved != again);
+    }
+    assert!(others > 0, "every mark had the same length in a new paint: `same_parts` has no reason any more");
 }

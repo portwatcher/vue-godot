@@ -426,12 +426,28 @@ pub unsafe extern "C" fn vgcss_paint(engine: *mut Engine) {
     (*engine).paint();
 }
 
-/// Every item is recorded again by the next `vgcss_paint`.
+/// Whether the last paint left out boxes that do not show.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_is_late(engine: *const Engine) -> bool {
+    (*engine).has_late_boxes()
+}
+
+/// Draws them. The picture stays the same.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_paint_late(engine: *mut Engine) {
+    (*engine).draw_late();
+}
+
+/// Every item is recorded again by the next `vgcss_paint`, also what does not show.
 /// # Safety
 /// `engine` must be live.
 #[no_mangle]
 pub unsafe extern "C" fn vgcss_repaint(engine: *mut Engine) {
-    (*engine).repaint();
+    (*engine).repaint_at_once();
 }
 
 /// Writes x, y, width, height. Returns false when the node has no box.

@@ -1,4 +1,4 @@
-# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "fonts", "bench", "reuse", "visits", "texts", "blur" and "input".
+# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "late", "fonts", "bench", "reuse", "visits", "texts", "blur" and "input".
 # An exported app has the job inside and prints the answer to the log.
 class_name CssHarness
 extends SceneTree
@@ -37,6 +37,7 @@ func _initialize() -> void:
 		"input": answer = await input()
 		"reuse": answer = await reuse()
 		"visits": answer = await visits()
+		"late": answer = await long_page()
 		"texts": answer = await texts()
 		"blur": answer = await blur()
 		_: answer = await rects()
@@ -175,8 +176,8 @@ func used_fonts() -> Dictionary:
 	return out
 
 
-func rects() -> Dictionary:
-	# A window has the pixels of the screen, a viewport has exactly the size of the page.
+## The page on white. A window has the pixels of the screen, a viewport has exactly the size of the page.
+func on_screen() -> Control:
 	var screen := SubViewport.new()
 	screen.size = Vector2i((Vector2(job.viewport[0], job.viewport[1]) * ratio()).round())
 	screen.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -186,6 +187,12 @@ func rects() -> Dictionary:
 	screen.add_child(white)
 	var page := open_page(screen)
 	page.scale = Vector2.ONE * ratio()
+	return page
+
+
+func rects() -> Dictionary:
+	var page := on_screen()
+	var screen: SubViewport = page.get_parent()
 	page.update_layout()
 	page.paint()
 	if job.has("first"):
@@ -476,6 +483,133 @@ func visits() -> Dictionary:
 	before = page.take_stats().waiting
 	page.free()
 	return {"memory": memory, "waiting": waiting, "changed": changed, "most": most, "outside": outside, "freed": before}
+
+
+## What does not show of a long page is drawn after the picture. For each of `cases` the picture before that, the one after it
+## and the one of a page that had everything when the change came: whether they are the same. `table` (new styles, as the hot
+## update during development sends them), `apply` and `scroll` come between the paint and the picture. `like` is the first case
+## that looks the same.
+func long_page() -> Dictionary:
+	var out := {}
+	var looks := {}
+	var rest := await resting()
+	for name: String in job.cases:
+		var case: Dictionary = job.cases[name]
+		var pictures := []
+		var states := []
+		for waits: bool in [true, false]:
+			var page := on_screen()
+			# They fade by the clock.
+			page.set_scrollbars(false)
+			var changes := []
+			page.connect("picture_changed", func() -> void: changes.append(Engine.get_process_frames()))
+			if not waits:
+				await drawn(page)
+			await RenderingServer.frame_pre_draw
+			var state := {"late": page.take_stats().late}
+			if case.has("table"):
+				page.clear_tables()
+				page.load_table(bytes("ua"), true)
+				page.load_table(read_file(case.table), false)
+			if case.has("apply"):
+				apply(page, unpack(Marshalls.base64_to_raw(case.apply)))
+			if case.has("scroll"):
+				page.scroll_element_to(int(case.scroll[0]), Vector2(0, case.scroll[1]))
+			await RenderingServer.frame_post_draw
+			if case.has("apply") or case.has("table"):
+				# This picture is still the one before the change.
+				await RenderingServer.frame_post_draw
+			pictures.append(picture_of(page))
+			state.after = page.take_stats().late
+			var count := changes.size()
+			await drawn(page)
+			state.changes = changes.size() - count
+			pictures.append(picture_of(page))
+			states.append(state)
+			page.get_parent().free()
+		var others := pictures.map(func(picture: PackedByteArray) -> String: return difference(picture, pictures[-1]))
+		looks[name] = pictures[-1]
+		var like: String = looks.keys().filter(func(other: String) -> bool: return looks_like(looks[other], pictures[-1]))[0]
+		out[name] = {"others": others, "like": like, "states": states}
+	return {"cases": out, "rest": rest}
+
+
+## Waits until everything is drawn, and then for some more frames.
+func drawn(page: Control) -> void:
+	await process_frame
+	while page.take_stats().late:
+		await process_frame
+	for i in 3:
+		await process_frame
+
+
+func picture_of(page: Control) -> PackedByteArray:
+	return page.get_viewport().get_texture().get_image().get_data()
+
+
+## Two pictures of the same page can differ by this much of 255. A Mac without a graphics card, as in CI, draws with the software
+## renderer of macOS, and that one rounds some pixels in one frame up and in another one down, also when nothing changes.
+## Whatever is missing differs by far more.
+const ROUNDING := 1
+
+
+func looks_like(one: PackedByteArray, two: PackedByteArray) -> bool:
+	if one == two:
+		return true
+	if one.size() != two.size():
+		return false
+	for i in one.size():
+		if absi(one[i] - two[i]) > ROUNDING:
+			return false
+	return true
+
+
+## How many pixels of a picture are not those of another one, in which rectangle, by how much at most, and one of them. Empty when
+## the pictures are the same.
+func difference(one: PackedByteArray, two: PackedByteArray) -> String:
+	if looks_like(one, two):
+		return ""
+	var width := roundi(job.viewport[0] * ratio())
+	var size := one.size() / (width * roundi(job.viewport[1] * ratio()))
+	var count := 0
+	var most := 0
+	var place := Rect2i()
+	var example := ""
+	for start in range(0, mini(one.size(), two.size()), size):
+		var far := 0
+		for i in range(start, start + size):
+			far = maxi(far, absi(one[i] - two[i]))
+		if far <= ROUNDING:
+			continue
+		var at := Rect2i(start / size % width, start / size / width, 1, 1)
+		place = at if count == 0 else place.merge(at)
+		count += 1
+		if far > most:
+			most = far
+			example = "%s is %s and not %s" % [at.position, one.slice(start, start + size), two.slice(start, start + size)]
+	return "%d pixels in %s, at most %d of 255: %s" % [count, place, most, example]
+
+
+## The low processor mode of Godot, which draws nothing while nothing changes: whether something waits when the first picture
+## is drawn, how many frames went by until nothing waited, and how many pictures Godot drew until then, 5 and 65 frames later.
+func resting() -> Dictionary:
+	OS.low_processor_usage_mode = true
+	var page := open_page()
+	await RenderingServer.frame_pre_draw
+	var first := Engine.get_frames_drawn()
+	var waits: bool = page.take_stats().late
+	var frames := 0
+	while page.take_stats().late and frames < 100:
+		frames += 1
+		await process_frame
+	var pictures := [Engine.get_frames_drawn() - first]
+	for count: int in [5, 60]:
+		for i in count:
+			await process_frame
+		pictures.append(Engine.get_frames_drawn() - first)
+	page.free()
+	OS.low_processor_usage_mode = false
+	return {"waits": waits, "frames": frames, "pictures": pictures}
 
 
 ## Boxes and lines of the page after each of `steps`: a "batch", the "ratio" of another screen or one more "font".

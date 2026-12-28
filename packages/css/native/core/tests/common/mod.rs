@@ -341,6 +341,19 @@ impl Host for Double {
 
 pub type Change = fn(&mut Engine);
 
+/// Items with what they hold.
+#[derive(Debug, Default, PartialEq)]
+pub struct Undrawn(pub Vec<(u32, String)>);
+
+/// Rectangles in the window, and what is drawn there.
+pub type Parts = Vec<([f32; 4], String)>;
+
+/// Whether two pictures are the same, but for the last digits of the numbers. See `a_mark_that_is_very_long_can_round_to_another_pixel`.
+pub fn same_parts(a: &Parts, b: &Parts) -> bool {
+    let near = |(a, b): (&f32, &f32)| a.to_bits() == b.to_bits() || (a - b).abs() <= a.abs() * 1e-6;
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.1 == b.1 && a.0.iter().zip(&b.0).all(near))
+}
+
 pub struct Page {
     pub engine: Engine,
     pub log: Rc<RefCell<Log>>,
@@ -370,6 +383,44 @@ impl Page {
     pub fn flush(&mut self) {
         self.engine.update();
         self.engine.paint();
+    }
+    /// What shows in a window of this size.
+    pub fn parts(&self, size: [f32; 2]) -> Parts {
+        self.log.borrow().shown(size).into_iter().map(|(rect, what)| (rect, what.to_string())).collect()
+    }
+    /// What each item holds, by the public number of its box.
+    pub fn contents(&self) -> Vec<(u32, String)> {
+        let log = self.log.borrow();
+        let boxes = self.engine.nodes.iter().filter_map(|n| Some((n.public, n.layout.as_deref()?)));
+        let mut out: Vec<(u32, String)> = boxes
+            .flat_map(|(id, l)| [(id, l.item), (id, l.front)])
+            .filter(|(_, item)| *item != 0)
+            .map(|(id, item)| (id, format!("{:?} {:?}", log.content.get(&item), log.boxes_in.get(&item))))
+            .collect();
+        out.sort();
+        out
+    }
+    /// Draws what waits for the picture to be out. Returns what should not have waited: what changed in items that are not hidden.
+    pub fn finish(&mut self) -> Undrawn {
+        let look = |page: &Page| -> HashMap<u32, String> {
+            let log = page.log.borrow();
+            let hidden = |item: &u32| {
+                let mut up = *item;
+                while up != 0 && up != LOST {
+                    if log.hidden.contains(&up) {
+                        return true;
+                    }
+                    up = log.states.get(&up).map_or(0, |s| s.parent);
+                }
+                false
+            };
+            log.states.keys().filter(|item| !hidden(item)).map(|item| (*item, format!("{:?} {:?}", log.content.get(item), log.boxes_in.get(item)))).collect()
+        };
+        let before = look(self);
+        self.engine.draw_late();
+        let mut out: Vec<_> = look(self).into_iter().filter(|(item, after)| before.get(item) != Some(after)).collect();
+        out.sort();
+        Undrawn(out)
     }
     pub fn rect(&mut self, id: u32) -> [f32; 4] {
         self.flush();

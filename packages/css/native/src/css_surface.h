@@ -166,9 +166,9 @@ class CssSurface : public Control {
 	/// What is gone and waits for `sweep`. The items in the order in which they went.
 	std::deque<uint32_t> old_items;
 	std::vector<uint32_t> old_paragraphs;
-	/// `sweep` runs after the next picture. And the frame that asked for it, or that did the last part without a picture.
-	bool sweep_queued = false;
-	uint64_t sweep_asked = 0;
+	/// `work_after_draw` runs after the next picture. And the frame that asked for it, or that did the last part without a picture.
+	bool work_queued = false;
+	uint64_t work_asked = 0;
 	Shapes shapes;
 	Blurs blurs;
 	/// The frame that last made blurred pictures.
@@ -216,7 +216,8 @@ class CssSurface : public Control {
 	void queue_render();
 	size_t waiting() const;
 	void sweep(bool everything = false);
-	void sweep_after_draw();
+	void work_after_draw();
+	void paint_late();
 	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t pressed, uint32_t modifiers);
 	void forget_buttons();
 #ifndef ANDROID_ENABLED
@@ -297,6 +298,7 @@ public:
 	void restyle();
 	void update_layout();
 	void paint();
+	void flush_shapes();
 	Rect2 get_element_rect(int64_t id) const;
 	/// Four numbers for each line of inline content.
 	PackedFloat32Array get_element_rects(const PackedInt32Array &ids) const;

@@ -6,12 +6,13 @@
 
 mod common;
 
-use common::{Page, LOST};
+use common::{same_parts, Page, Parts, Undrawn, LOST};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuegodot_css_core::dom::{state, NONE};
-use vuegodot_css_core::engine::{flag, hosted, Env};
+use vuegodot_css_core::engine::{flag, hosted, Engine, Env};
 use vuegodot_css_core::input::{Align, Gesture, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
 use vuegodot_css_core::keys::Key;
 use vuegodot_css_core::style::{Prop, Style};
@@ -19,6 +20,8 @@ use vuegodot_css_core::style::{Prop, Style};
 /// One document with all its steps has to end in this time.
 const LIMIT: Duration = Duration::from_secs(30);
 const STEPS: usize = 300;
+/// How often `check_late` found something to look at.
+static RESTS: AtomicU32 = AtomicU32::new(0);
 
 const TAGS: [&str; 24] = [
     "div", "div", "div", "span", "span", "input", "textarea", "select", "option", "optgroup", "button", "svg", "path", "img", "fieldset", "legend",
@@ -84,10 +87,18 @@ impl Random {
     }
 }
 
+/// The tables of an app with Tailwind and daisyUI.
+fn load_app(engine: &mut Engine) {
+    engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+    engine.load(include_bytes!("app.vgcss"), false).unwrap();
+}
+
 struct Run {
     page: Page,
     random: Random,
     classes: Vec<&'static str>,
+    /// See `load_app`.
+    app: bool,
     /// A dozen elements that change again and again, with the classes, attributes and states that rules about siblings want.
     few: bool,
     live: Vec<u32>,
@@ -101,15 +112,14 @@ impl Run {
         let mut page = Page::new(&[(1, 0, "div", "", "")]);
         let app = seed % 2 == 0;
         if app {
-            page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
-            page.engine.load(include_bytes!("app.vgcss"), false).unwrap();
+            load_app(&mut page.engine);
         }
         for event in EVENTS.iter().filter(|e| !e.is_empty()) {
             page.engine.listen(1, event, true);
         }
         let few = seed % 4 == 1;
         let classes = if app { include_str!("app.classes.txt").lines().collect() } else if seed % 8 == 5 { AROUND.to_vec() } else if few { BESIDE.to_vec() } else { CASCADE.to_vec() };
-        Run { page, random: Random::new(seed), classes, few, live: vec![1], next: 2, now: 0.0, log }
+        Run { page, random: Random::new(seed), classes, app, few, live: vec![1], next: 2, now: 0.0, log }
     }
 
     fn say(&self, step: String) {
@@ -144,6 +154,45 @@ impl Run {
         self.page.engine.insert(id, parent, before);
         self.live.push(id);
         self.next += 1;
+    }
+
+    /// A box that scrolls, with rows of which most do not show. Random changes alone hardly ever make one.
+    fn add_list(&mut self) -> u32 {
+        let list = self.next;
+        self.say(format!("list {list} with 24 rows"));
+        self.page.engine.create_element(list, "div");
+        self.page.engine.set_attribute(list, "style", Some("height: 200px; overflow: auto"));
+        self.page.engine.insert(list, self.live[0], 0);
+        self.live.push(list);
+        self.next += 1;
+        for _ in 0..24 {
+            let (tag, class, row) = (self.random.pick(&TAGS), self.class_list(), self.next);
+            self.page.engine.create_element(row, tag);
+            self.page.engine.set_attribute(row, "class", Some(&class));
+            self.page.engine.set_attribute(row, "style", Some("display: block; height: 60px"));
+            self.page.engine.create_text(row + 1, self.random.pick(&TEXTS));
+            self.page.engine.insert(row + 1, row, 0);
+            self.page.engine.insert(row, list, 0);
+            self.live.extend([row, row + 1]);
+            self.next += 2;
+        }
+        list
+    }
+
+    /// The hot update during development: other rules for the same page. What waits for the picture can come between.
+    fn new_tables(&mut self) {
+        let other = self.random.one_in(2);
+        self.say(format!("new tables, other ones: {other}"));
+        self.page.engine.clear_tables();
+        self.check_late();
+        let engine = &mut self.page.engine;
+        if other {
+            engine.load(include_bytes!("counters.vgcss"), false).unwrap();
+        } else if self.app {
+            load_app(engine);
+        } else {
+            engine.load(include_bytes!("cascade.vgcss"), false).unwrap();
+        }
     }
 
     fn keep_a_root(&mut self, id: u32) {
@@ -380,8 +429,8 @@ impl Run {
         if !self.page.engine.has_selection() {
             return;
         }
-        let drawn = |page: &Page| -> [Vec<String>; 2] {
-            page.log.borrow().shown([3000.0, 800.0]).iter().map(|part| format!("{part:?}")).partition::<Vec<_>, _>(|line| line.contains("a: 0.6 }")).into()
+        let drawn = |page: &Page| -> [Parts; 2] {
+            page.parts([3000.0, 800.0]).into_iter().partition::<Vec<_>, _>(|(_, what)| what.contains("a: 0.6 }")).into()
         };
         let [before, rest] = drawn(&self.page);
         self.page.engine.refresh_selection();
@@ -389,8 +438,8 @@ impl Run {
         self.page.flush();
         let [marks, others] = drawn(&self.page);
         // A text at the edge of two pixels can take the other one, and its marks go with it.
-        if rest == others {
-            assert_eq!(before, marks, "marks");
+        if same_parts(&rest, &others) {
+            assert!(same_parts(&before, &marks), "marks {before:?}, and in a new paint {marks:?}");
         }
         // A drag goes on, unless a script sets the selection.
         if !self.random.one_in(8) {
@@ -488,6 +537,18 @@ impl Run {
         }
     }
 
+    /// Of what shows, nothing waits for the picture to be out. The rest is drawn at some other time, or a change comes first.
+    fn check_late(&mut self) {
+        let engine = &self.page.engine;
+        if engine.paint_dirty || engine.layout_dirty || !engine.has_late_boxes() || self.random.one_in(3) {
+            return;
+        }
+        self.say("draw the rest".into());
+        assert_eq!(self.page.finish(), Undrawn::default());
+        assert!(!self.page.engine.has_late_boxes());
+        RESTS.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// What the changes left has to look like the same document styled from the start.
     fn check_styles(&mut self) {
         self.page.engine.input.now = self.now;
@@ -553,14 +614,26 @@ impl Run {
 
 fn any(seed: u64, log: Arc<Mutex<Vec<String>>>) {
     let mut run = Run::new(seed, log);
+    let list = (seed % 5 == 0).then(|| run.add_list());
     for _ in 0..STEPS {
         if run.random.one_in(3) { run.act() } else { run.change(true) }
+        let scroller = list.map_or(NONE, |list| run.page.engine.node_of(list));
+        if scroller != NONE && run.random.one_in(5) {
+            let to = [0.0, run.random.below(2000) as f32 - 200.0];
+            run.say(format!("scroll the list to {to:?}"));
+            run.page.engine.scroll_to(scroller, to);
+        }
+        run.check_late();
+        if run.random.one_in(60) {
+            run.new_tables();
+        }
         if run.random.one_in(4) {
             run.page.engine.sweep(run.random.below(20));
             run.frame();
             run.check_places();
             run.check_boxes();
             run.check_hidden();
+            run.check_late();
         }
     }
     run.close();
@@ -579,8 +652,8 @@ fn styles(seed: u64, log: Arc<Mutex<Vec<String>>>) {
     run.close();
 }
 
-/// Runs documents until the time is over, each in its own thread, so that one without an end is found.
-fn repeat(name: &str, seconds: u64, one: fn(u64, Arc<Mutex<Vec<String>>>)) {
+/// Runs documents until the time is over, each in its own thread, so that one without an end is found. Returns their number.
+fn repeat(name: &str, seconds: u64, one: fn(u64, Arc<Mutex<Vec<String>>>)) -> u64 {
     let number = |key: &str| std::env::var(key).ok().and_then(|v| v.parse::<u64>().ok());
     let time = Duration::from_secs(number("VGCSS_RANDOM_SECONDS").unwrap_or(seconds));
     let (start, first) = (Instant::now(), number("VGCSS_RANDOM_SEED").unwrap_or(1));
@@ -604,11 +677,16 @@ fn repeat(name: &str, seconds: u64, one: fn(u64, Arc<Mutex<Vec<String>>>)) {
         seed += 1;
     }
     println!("{name}: {} documents in {:?}", seed - first, start.elapsed());
+    seed - first
 }
 
 #[test]
 fn random_changes_and_input_do_no_harm() {
-    repeat("any", 10, any);
+    let documents = repeat("any", 10, any);
+    let rests = RESTS.load(Ordering::Relaxed);
+    println!("any: the rest of a page was drawn {rests} times");
+    // A single seed can be a document without a long list.
+    assert!(rests > 0 || documents < 50, "no document had something that is drawn after the picture");
 }
 
 #[test]

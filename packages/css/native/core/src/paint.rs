@@ -26,6 +26,25 @@ pub struct Painted {
     nudge: f32,
     /// The baseline of the marker outside of a list item.
     marker: Option<f32>,
+    /// The item has what the box shows. If not, the box is in `Engine::late`.
+    drawn: bool,
+}
+
+/// A box in a list that is painted, but not drawn yet.
+struct Late {
+    node: NodeId,
+    /// The nearest box around it, or itself, that `hide_rows` can hide.
+    row: NodeId,
+    place: [f32; 2],
+}
+
+/// Most of a long page does not show, and to draw it takes longer than to paint the part that does. So boxes in a row that
+/// is hidden are drawn when the picture is out, or when the row shows, whatever comes first.
+#[derive(Default)]
+pub struct LateBoxes {
+    boxes: Vec<Late>,
+    /// The next paint draws everything.
+    hurry: bool,
 }
 
 impl Painted {
@@ -78,6 +97,12 @@ impl Engine {
         self.scroll.bars.iter_mut().for_each(Bar::forget);
     }
 
+    /// The same, and nothing waits until the picture is out.
+    pub fn repaint_at_once(&mut self) {
+        self.repaint();
+        self.late.hurry = true;
+    }
+
     /// Records the item of one node again.
     pub fn redraw(&mut self, node: NodeId) {
         self.paint_dirty = true;
@@ -127,10 +152,64 @@ impl Engine {
         // 0 means no paint.
         self.scroll.paints = self.scroll.paints.wrapping_add(1).max(1);
         let rows = std::mem::take(&mut self.scroll.rows);
+        // The walk finds again what is not drawn.
+        self.late.boxes.clear();
         let lifts = self.lifts();
-        self.paint_box(self.root, 0, 0, Place { from: [0.0; 2], base: [0.0; 2], cut: [[0.0; 2]; 4], masked: false, port: None }, &lifts);
+        self.paint_box(self.root, 0, 0, Place { from: [0.0; 2], base: [0.0; 2], cut: [[0.0; 2]; 4], masked: false, port: None, row: NONE }, &lifts);
         self.hide_rows(None);
         self.show_others(&rows);
+        self.late.hurry = false;
+        self.draw_shown();
+    }
+
+    /// After rows were shown without a paint.
+    pub fn draw_shown_now(&mut self) {
+        // A paint that has to come does it, with what the boxes hold by then.
+        if !self.paint_dirty && !self.layout_dirty {
+            self.draw_shown();
+        }
+    }
+
+    /// Draws the late boxes in rows that are not hidden.
+    fn draw_shown(&mut self) {
+        let mut last = (NONE, false);
+        for late in std::mem::take(&mut self.late.boxes) {
+            if last.0 != late.row {
+                last = (late.row, self.is_in_hidden_row(late.row));
+            }
+            if last.1 {
+                self.late.boxes.push(late);
+            } else {
+                self.draw(late.node, late.place);
+            }
+        }
+    }
+
+    fn is_in_hidden_row(&self, node: NodeId) -> bool {
+        let mut up = node;
+        while up != NONE {
+            if self.nodes[up as usize].layout.as_deref().is_some_and(|l| l.hidden) {
+                return true;
+            }
+            up = self.stack_parent(up);
+        }
+        false
+    }
+
+    pub fn has_late_boxes(&self) -> bool {
+        !self.late.boxes.is_empty()
+    }
+
+    /// Draws what the last paint left out because it does not show. The picture stays the same.
+    pub fn draw_late(&mut self) {
+        if self.paint_dirty || self.layout_dirty {
+            // The boxes can hold another text by now.
+            self.late.hurry = true;
+            return;
+        }
+        for late in std::mem::take(&mut self.late.boxes) {
+            self.draw(late.node, late.place);
+        }
     }
 
     /// The nearest pixel of the screen, in CSS pixels. As in browsers, boxes and baselines start on whole pixels.
@@ -283,9 +362,8 @@ impl Engine {
     /// `from` and `base` are places in the document, without transforms and scroll positions, see `item_state`.
     ///
     /// Returns what the box covers with all that is in its item, in the item around it: left, top, right and bottom.
-    fn paint_box(&mut self, node: NodeId, parent_item: u32, index: i32, Place { from, base, cut, masked, port }: Place, lifts: &Lifts) -> [f32; 4] {
+    fn paint_box(&mut self, node: NodeId, parent_item: u32, index: i32, Place { from, base, cut, masked, port, row }: Place, lifts: &Lifts) -> [f32; 4] {
         let style = self.nodes[node as usize].style.clone();
-        let anonymous = self.nodes[node as usize].kind == Kind::Anonymous;
         let pinned = style.layout.position == Position::Sticky || self.is_fixed_to_page(node);
         if pinned {
             self.scroll.pinned.push(node);
@@ -323,7 +401,7 @@ impl Engine {
             let still = p.size.iter().zip(size).all(|(a, b)| (a - b).abs() < 0.01) && (!holds_text || (p.nudge - nudge).abs() < 0.01);
             p.version == version && p.marker == marker && p.cut == cut && still && Rc::ptr_eq(&p.style, &style)
         };
-        let redraw = !old.as_deref().is_some_and(|p| same(p) && p.state.masked == next.masked && p.state.clip == next.clip) || had_front != split;
+        let redraw = !old.as_deref().is_some_and(|p| p.drawn && same(p) && p.state.masked == next.masked && p.state.clip == next.clip) || had_front != split;
         if moved {
             self.host.update_item(item, &next);
         }
@@ -342,57 +420,15 @@ impl Engine {
         }
         // Always look: the first paint has to remember the colours.
         let recoloured = self.inline_colors_changed(node);
-        if redraw || recoloured {
-            self.stats.painted += 1;
-            self.host.clear_item(item);
-            if split {
-                self.host.clear_item(front);
-            }
-            if next.clip == 2 {
-                let [x, y, w, h] = next.clip_rect;
-                self.host.mask(item, mask::CONTENT);
-                self.host.draw_box(item, &BoxPaint { x, y, radius: inner, fill: Rgba::WHITE, ..BoxPaint::plain([w, h]) });
-                self.host.mask(item, mask::END);
-            }
-            let style = cut_style(&style, size, cut);
-            if !anonymous && style.text.visible {
-                let cover = style.mask.clone().filter(|m| m.masks());
-                match cover {
-                    Some(cover) if next.masked == 0 => {
-                        self.draw_layers(node, item, &cover, &style, [0.0; 2], size, [0.0; 4], Some(self.own_background(node, &style)));
-                    }
-                    cover => {
-                        if let Some(cover) = cover {
-                            self.host.mask(item, mask::ITEM);
-                            self.draw_layers(node, item, &cover, &style, [0.0; 2], size, [0.0; 4], Some(Rgba::WHITE));
-                            self.host.mask(item, mask::END);
-                        }
-                        if self.is_blurred(node) {
-                            self.draw_decoration(node, item, &shadows_only(&style), [0.0; 2], size);
-                        } else {
-                            self.draw_decoration(node, item, &style, [0.0; 2], size);
-                        }
-                    }
-                }
-                if self.nodes[node as usize].hosted & hosted::PICTURE != 0 {
-                    self.draw_picture(node, item, &style, size);
-                }
-                if self.is_drawing(node) {
-                    if let Some(drawing) = self.drawing(node, self.content_rect(node, size)) {
-                        self.host.draw_vector(item, &drawing.markup, drawing.rect, drawing.tone.map(Rgba::clamped), false);
-                    }
-                }
-            }
-            let over = if split { front } else { item };
-            if let Some(baseline) = marker {
-                self.draw_marker(node, over, baseline);
-            }
-            self.draw_parts(node, over, size);
-            self.draw_lines(node, over, place);
-            self.draw_control(node, over);
-        }
         if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
-            state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, nudge, marker }));
+            state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, nudge, marker, drawn: !redraw && !recoloured }));
+        }
+        if redraw || recoloured {
+            if row == NONE || self.late.hurry {
+                self.draw(node, place);
+            } else {
+                self.late.boxes.push(Late { node, row, place });
+            }
         }
         // Whether scroll positions alone say what shows of the boxes in this one. A transform and `sticky` can move it without
         // a paint. The window does not move with the root, as other boxes that scroll do with what is in them.
@@ -416,7 +452,8 @@ impl Engine {
             let sleeve = if lifted { self.wear_sleeve(child, node, item, index, &inner, masked) } else { None };
             let (parent, index, masked) = sleeve.map_or((item, index, masked), |(sleeve, cuts)| (sleeve, 0, masked || cuts));
             let port = port.filter(|_| !lifted);
-            let part = self.paint_box(child, parent, index, Place { from, base: place, cut, masked, port }, lifts);
+            let row = if rows.capacity() > 0 && !lifted { child } else { row };
+            let part = self.paint_box(child, parent, index, Place { from, base: place, cut, masked, port, row }, lifts);
             covers = join(covers, part);
             if sleeve.is_none() {
                 if rows.capacity() > 0 && part != EVERYWHERE {
@@ -436,6 +473,65 @@ impl Engine {
             covers = own;
         }
         if pinned || covers == EVERYWHERE { EVERYWHERE } else { mapped(covers, &next.matrix) }
+    }
+
+    /// Records what a painted box shows, without the boxes in it.
+    fn draw(&mut self, node: NodeId, place: [f32; 2]) {
+        let Some(layout) = self.nodes[node as usize].layout.as_deref_mut() else { return };
+        let (item, front) = (layout.item, layout.front);
+        let Some(painted) = layout.painted.as_deref_mut().filter(|p| !p.drawn) else { return };
+        painted.drawn = true;
+        let (style, size, cut, next, marker) = (painted.style.clone(), painted.size, painted.cut, painted.state, painted.marker);
+        let split = front != 0;
+        let anonymous = self.nodes[node as usize].kind == Kind::Anonymous;
+        let radius = self.inner_corners(node, &style, size, cut);
+        self.stats.painted += 1;
+        self.host.clear_item(item);
+        if split {
+            self.host.clear_item(front);
+        }
+        if next.clip == 2 {
+            let [x, y, w, h] = next.clip_rect;
+            self.host.mask(item, mask::CONTENT);
+            self.host.draw_box(item, &BoxPaint { x, y, radius, fill: Rgba::WHITE, ..BoxPaint::plain([w, h]) });
+            self.host.mask(item, mask::END);
+        }
+        let style = cut_style(&style, size, cut);
+        if !anonymous && style.text.visible {
+            let cover = style.mask.clone().filter(|m| m.masks());
+            match cover {
+                Some(cover) if next.masked == 0 => {
+                    self.draw_layers(node, item, &cover, &style, [0.0; 2], size, [0.0; 4], Some(self.own_background(node, &style)));
+                }
+                cover => {
+                    if let Some(cover) = cover {
+                        self.host.mask(item, mask::ITEM);
+                        self.draw_layers(node, item, &cover, &style, [0.0; 2], size, [0.0; 4], Some(Rgba::WHITE));
+                        self.host.mask(item, mask::END);
+                    }
+                    if self.is_blurred(node) {
+                        self.draw_decoration(node, item, &shadows_only(&style), [0.0; 2], size);
+                    } else {
+                        self.draw_decoration(node, item, &style, [0.0; 2], size);
+                    }
+                }
+            }
+            if self.nodes[node as usize].hosted & hosted::PICTURE != 0 {
+                self.draw_picture(node, item, &style, size);
+            }
+            if self.is_drawing(node) {
+                if let Some(drawing) = self.drawing(node, self.content_rect(node, size)) {
+                    self.host.draw_vector(item, &drawing.markup, drawing.rect, drawing.tone.map(Rgba::clamped), false);
+                }
+            }
+        }
+        let over = if split { front } else { item };
+        if let Some(baseline) = marker {
+            self.draw_marker(node, over, baseline);
+        }
+        self.draw_parts(node, over, size);
+        self.draw_lines(node, over, place);
+        self.draw_control(node, over);
     }
 
     /// The box itself with its shadows.
@@ -1110,6 +1206,8 @@ struct Place {
     cut: Corners,
     /// Inside a mask. Godot cannot draw a mask in a mask, so round corners in there cut nothing.
     masked: bool,
+    /// The nearest box, from this one on, that `hide_rows` can hide, or `NONE`.
+    row: NodeId,
 }
 
 const NOWHERE: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
