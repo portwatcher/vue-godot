@@ -347,21 +347,21 @@ The `godot` module is built from the pinned Godot 4.8 API
 (`native/src/generated`). Everything else that the running engine registers
 in `ClassDB` is reflected at run time and behaves like a generated class:
 
-- classes of other GDExtensions in the project (for example the Npcify SDK's
-  `NpcifyCharacter`, or a desktop integration singleton);
+- classes of other GDExtensions in the project (for example the Acme SDK's
+  `AcmeCharacter`, or a desktop integration singleton);
 - engine classes, methods, properties, signals, constants and enum values
   that are newer than 4.8 when godot-js-runtime runs on a newer Godot.
 
 ```ts
-import { NpcifyCharacter, Node3D } from 'godot'
+import { AcmeCharacter, Node3D } from 'godot'
 
-const character = new NpcifyCharacter()
+const character = new AcmeCharacter()
 character.configure('https://api.example', 'character-id') // default api_key
 character.stream_replies = false // property accessor
 character.conversation_created.connect((id: string) => {}) // Signal object
 character instanceof Node3D // true
 
-export default class Pet extends NpcifyCharacter {
+export default class Pet extends AcmeCharacter {
   // script base class
   configure(baseUrl: string, characterId: string, apiKey = '') {
     super.configure(baseUrl, characterId, apiKey) // native method
@@ -441,7 +441,7 @@ property against the nearest common ancestor of the listed classes
 
 ```ts
 mesh.material_override = new StandardMaterial3D() // ok
-mesh.material_override = new NpcifyToonMaterial() // ok: a Material of another extension
+mesh.material_override = new AcmeToonMaterial() // ok: a Material of another extension
 mesh.material_override = null // ok
 mesh.material_override = new Node() // TypeError: ... expected Material
 font.fallbacks = otherFont.fallbacks // typed arrays take Godot arrays and JS arrays

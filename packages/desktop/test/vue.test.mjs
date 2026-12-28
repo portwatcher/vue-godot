@@ -217,7 +217,7 @@ test('<TrayIcon :template> forwards template mode on mount, reacts to updates, a
   const icon = vue.ref('res://tray.svg')
   const isTemplate = vue.ref(true)
   const app = createTestApp({
-    render: () => vue.h(desktopVue.TrayIcon, { icon: icon.value, tooltip: 'Npcify', template: isTemplate.value }),
+    render: () => vue.h(desktopVue.TrayIcon, { icon: icon.value, tooltip: 'Acme', template: isTemplate.value }),
   })
   app.mount(tree.root)
   await flush(clock)
