@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import * as fs from 'node:fs'
 import { createRequire } from 'node:module'
 import * as path from 'node:path'
@@ -112,7 +113,7 @@ class Follower {
   private since = 0
   private timer: NodeJS.Timeout | undefined
   private running: Promise<void> | null = null
-  private isStopped = false
+  private state: 'new' | 'following' | 'stopped' = 'new'
   private readonly output: DevOutput
   private readonly environment: DevEnvironment
   private readonly entries: Map<string, string>
@@ -146,8 +147,18 @@ class Follower {
     return inside.startsWith('..') || path.isAbsolute(inside) ? `/@fs/${file.split(path.sep).join('/').replace(/^\//, '')}` : `/${inside}`
   }
 
+  /** Reads the sources once the watcher hears of each change, so none can get lost between the two. */
+  async start(): Promise<void> {
+    const { watcher } = this.server
+    // The event comes only once, and nothing but this field says that it is over. With `server.watch: null` there is no field.
+    if ((watcher as { _readyEmitted?: boolean })._readyEmitted === false) await once(watcher, 'ready')
+    if (this.state !== 'new') return
+    this.state = 'following'
+    this.changed(0)
+  }
+
   changed(wait = QUIET): void {
-    if (this.isStopped) return
+    if (this.state !== 'following') return
     this.since ||= performance.now()
     clearTimeout(this.timer)
     this.timer = setTimeout(() => void this.build(), wait)
@@ -173,10 +184,10 @@ class Follower {
       // Vite hands out a new server before its plugins have started. A second call only waits for the first one.
       await this.environment.pluginContainer.buildStart()
       const { modules } = await this.crawl([...setup, ...this.entries.values()])
-      if (this.isStopped) return
+      if (this.state === 'stopped') return
       this.modules = modules
     } catch (problem) {
-      if (this.isStopped || isOutdated(problem)) return this.changed()
+      if (this.state === 'stopped' || isOutdated(problem)) return this.changed()
       error = describe(problem, config.root)
       // Some editors save a file in two steps.
       if (error !== this.lastError) config.logger.error(`[vue-godot] ${error}`, { timestamp: true, error: problem as Error })
@@ -208,7 +219,7 @@ class Follower {
   }
 
   async stop(): Promise<void> {
-    this.isStopped = true
+    this.state = 'stopped'
     clearTimeout(this.timer)
     await this.running
   }
@@ -260,7 +271,7 @@ function devPlugins(onBuild: (build: DevBuild) => void): DevPlugins {
       const next = new Follower(server, onBuild)
       void follower?.stop()
       follower = next
-      return () => next.changed(0)
+      return () => void next.start()
     },
     resolveId(source) {
       return isExternal(externals, source) ? EXTERNAL_ID + source : null
