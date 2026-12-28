@@ -92,6 +92,7 @@ reload for each save, and `dist/dev/` has a `.gdignore`.
 | --- | --- |
 | The app does not follow at all | It runs a build. Start it again after `npm run dev` says `ready` |
 | The page opens again after each save | Something between the file and `main.ts` accepts no change. A `.vue` file always does |
+| On Windows with Tailwind, it opens again for a `.vue` file too | `@vue-godot/cli` is older than 0.0.17. Update it |
 | `vue-godot dev needs Vite 6 or later` | Update `vite` and `@vitejs/plugin-vue` |
 | `vueGodotCss() has to come after vue()` | Change the order in `plugins`. Otherwise `<style scoped>` would count for the whole page |
 

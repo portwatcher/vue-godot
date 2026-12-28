@@ -8,10 +8,10 @@ import { startDevServer } from '../dist/dev/server.js'
 import { STUB_MARK } from '../dist/dev/protocol.js'
 
 const REPO_MODULES = fileURLToPath(new URL('../../../node_modules', import.meta.url))
-const config = ({ root = '', entry = 'vue/', outDir = 'dist', external = "['godot', /^addon:/]" } = {}) => `import vue from '@vitejs/plugin-vue'
+const config = ({ root = '', plugins = '', entry = 'vue/', outDir = 'dist', external = "['godot', /^addon:/]" } = {}) => `import vue from '@vitejs/plugin-vue'
 export default {
   ${root}
-  plugins: [vue()],
+  plugins: [vue(), ${plugins}],
   // The link to node_modules would share one cache between all tests that run now.
   cacheDir: '.vite',
   // \`useFsEvents\`: the watcher of Linux and Windows, also on a Mac.
@@ -136,6 +136,26 @@ test('a save that the watcher does not tell is found too', () =>
     while (!read(`dev/${manifest.modules[APP].file}`).includes('three'))
   }))
 
+test('a module accepts its changes also when a plugin told Vite its file by another address first', () =>
+  withServer(
+    {
+      // As Tailwind does on Windows, when it is faster than the first import of the component.
+      'vite.config.mjs': config({
+        plugins: `{
+          name: 'faster',
+          enforce: 'pre',
+          async transform(_code, id) {
+            if (id.endsWith('/main.ts')) await this.environment.moduleGraph.ensureEntryFromUrl('/@fs/' + id.replace(/^\\//, '').replace('main.ts', 'App.vue'))
+          },
+        }`,
+      }),
+    },
+    async ({ build, read }) => {
+      const { modules } = await build()
+      assert.match(read(`dev/${modules[APP].file}`), /\.createHotContext\)\("\/vue\/App\.vue"\)/)
+    },
+  ))
+
 test('broken code leaves the last modules in place, also when the app starts with it', () =>
   withServer({ 'vue/App.vue': '<template><Label></template>' }, async ({ build, save }) => {
     const broken = await build()
@@ -184,7 +204,8 @@ const pages = import.meta.glob('./pages/*.ts', { eager: true })
       const third = await save('vue/pages/more.ts', 'export default 2\n')
       assert.match(app(third), /pages\/more\.ts/)
       fs.rmSync(path.join(directory, 'vue/pages/more.ts'))
-      assert.doesNotMatch(app(await build()), /pages\/more\.ts/)
+      // A new file can give two builds, so the next one can still be of the time before.
+      while (app(await build()).includes('pages/more.ts'));
     },
   ))
 
