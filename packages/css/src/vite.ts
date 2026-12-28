@@ -90,7 +90,7 @@ export function vueGodotCss(): Plugin[] {
         `export default (host) => loadSheet(${name}, host)`,
         'if (import.meta.hot) {',
         '  import.meta.hot.accept()',
-        "  if (!isShown) import.meta.hot.invalidate('new styles on an open page need vuegodot_css 0.0.17 or later')",
+        "  if (!isShown) import.meta.hot.send('vue-godot:reopen', 'new styles on an open page need vuegodot_css 0.0.17 or later')",
         '}',
       ].join('\n')
     },

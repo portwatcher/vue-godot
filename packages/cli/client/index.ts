@@ -19,7 +19,7 @@ import {
   type Window,
 } from 'godot'
 import type { DevManifest, DevModule } from './manifest'
-import { type Exports, Modules, type Run, type Script } from './modules'
+import { type Exports, Modules, type Plan, type Run, type Script } from './modules'
 import { ErrorPanel } from './panel'
 import { VueApps } from './vue'
 
@@ -90,6 +90,8 @@ class Session {
   /** The app did not take the last code well. Only a new start brings it into a known state. */
   private isBroken = false
   private isLeaving = false
+  /** The code of the app did not load, so an empty script stands for it. */
+  private isEmpty = false
   /** The error on the panel. */
   private told: string | null = null
   private trial: { frames: number; done: (errors: unknown[]) => void } | null = null
@@ -133,8 +135,9 @@ class Session {
   open(entry: string): Exports {
     for (let reads = 0; ; reads++) {
       try {
-        for (const url of this.modules.manifest.setup) this.modules.load(url)
+        // A build that never compiled has no modules at all.
         if (!this.modules.manifest.modules[entry]) throw new Error(this.modules.manifest.error ?? `The build has no module ${entry}`)
+        for (const url of this.modules.manifest.setup) this.modules.load(url)
         const exports = this.modules.load(entry)
         if (this.isEditor) return exports
         if (this.modules.manifest.error) this.tell(this.modules.manifest.error)
@@ -148,6 +151,7 @@ class Session {
           continue
         }
         if (this.isEditor) throw error
+        this.isEmpty = true
         this.failed([error])
         // The node keeps a script that works, so it can start again with the next code.
         return withStart({ default: class extends Node { override _ready(): void {} } }, this)
@@ -223,15 +227,20 @@ class Session {
   private take(manifest: DevManifest): void {
     // The old code goes on.
     if (manifest.error) return this.tell(manifest.error)
+    // Also when nothing of it runs yet: code that threw is not among the modules.
+    if (this.isBroken) return this.restart(manifest, 'the app had an error')
     const plan = this.modules.plan(manifest)
     if (plan.changed.length === 0) {
       this.modules.manifest = manifest
       this.modules.prune()
-      return this.isBroken ? undefined : this.untell()
+      return this.untell()
     }
-    if (this.isBroken) return this.restart(manifest, 'the app had an error')
+    if (!plan.reason) this.modules.emit('vite:beforeUpdate', { type: 'update', updates: [] })
+    this.update(plan, manifest, plan.changed)
+  }
+
+  private update(plan: Plan, manifest: DevManifest, changed: string[]): void {
     if (plan.reason) return this.restart(manifest, plan.reason)
-    this.modules.emit('vite:beforeUpdate', { type: 'update', updates: [] })
     let update
     try {
       update = this.modules.prepare(plan, manifest)
@@ -242,12 +251,12 @@ class Session {
     }
     this.attempt(update.apply, (errors) => {
       if (errors.length === 0) {
+        const refused = this.modules.refusedPlan()
+        if (refused) return this.update(refused, manifest, changed)
         this.modules.prune()
         this.untell()
-        console.log(`[vue-godot] updated ${plan.changed.map(shortName).join(', ')}`)
+        console.log(`[vue-godot] updated ${changed.map(shortName).join(', ')}`)
         this.modules.emit('vite:afterUpdate', { type: 'update', updates: [] })
-        const refused = this.modules.refusedPlan()
-        if (refused) this.restart(manifest, `${refused.changed.map(shortName).join(', ')} cannot take the change`)
         return
       }
       const error = describe(errors[0])
@@ -314,6 +323,7 @@ class Session {
       },
       (errors) => {
         if (errors.length) return this.failed(errors)
+        if (this.isEmpty) return
         this.isBroken = false
         if (!this.handover?.failed && !this.modules.manifest.error) this.untell()
       },

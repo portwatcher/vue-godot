@@ -46,6 +46,8 @@ export interface Plan {
   again: Set<string>
   /** `accepted` runs again, and `by` gets it. They are the same for a component. */
   updates: { by: string; accepted: string }[]
+  /** Modules that run already and that these updates have to get: see `refusedPlan`. */
+  renewed: ReadonlySet<string>
   /** Why the page has to open again. */
   reason?: string
 }
@@ -68,6 +70,10 @@ export interface ModulesOptions {
 
 const EXTERNAL = 'external:'
 const CLIENT = '/@vite/client'
+/** A module sends this when only a new start of the app helps. */
+const REOPEN = 'vue-godot:reopen'
+
+declare const console: { error(...values: unknown[]): void }
 
 /** The object that `import.meta.hot` is. */
 export interface HotContext {
@@ -80,7 +86,7 @@ export interface HotContext {
   invalidate(message?: string): void
   on(event: string, listener: Listener): void
   off(event: string, listener: Listener): void
-  send(): void
+  send(event: string, message?: unknown): void
 }
 
 export class Modules {
@@ -88,6 +94,9 @@ export class Modules {
   private readonly data = new Map<string, Exports>()
   /** Modules that said during an update that they cannot take it. */
   private refused: string[] = []
+  /** Those of them that the modules above them know of already. */
+  private readonly answered = new Set<string>()
+  private reopens: string | undefined
   private readonly client: Exports
 
   constructor(
@@ -187,26 +196,35 @@ export class Modules {
         if (module) module.listeners = module.listeners.filter(([name, known]) => name !== event || known !== listener)
       },
       // There is no way back to the server.
-      send() {},
+      send: (event, message) => {
+        if (event === REOPEN) this.reopens = String(message)
+      },
     }
   }
 
   /** Tells the modules about an event of Vite, such as `vite:beforeUpdate`. */
   emit(event: string, data: unknown): void {
     for (const { listeners } of this.modules.values()) {
-      for (const [name, listener] of [...listeners]) if (name === event) listener(data as never)
+      for (const [name, listener] of [...listeners]) {
+        if (name !== event) continue
+        try {
+          listener(data as never)
+        } catch (error) {
+          console.error(`[vue-godot] A listener of ${event} had an error.`, error)
+        }
+      }
     }
   }
 
-  private boundaries(start: string, plan: Plan): string | undefined {
+  private boundaries(starts: Iterable<string>, plan: Plan): string | undefined {
     const seen = new Set<string>()
-    const visit = (url: string, isRefused = false): string | undefined => {
+    const visit = (url: string): string | undefined => {
       if (seen.has(url)) return undefined
       seen.add(url)
       const module = this.modules.get(url)
       if (!module) return undefined
       plan.again.add(url)
-      if (module.acceptsSelf && !isRefused) {
+      if (module.acceptsSelf) {
         plan.updates.push({ by: url, accepted: url })
         return undefined
       }
@@ -221,20 +239,28 @@ export class Modules {
       }
       return undefined
     }
-    return visit(start, this.refused.includes(start))
+    for (const start of starts) {
+      const reason = visit(start)
+      if (reason) return reason
+    }
+    return undefined
   }
 
   /** What a manifest changes. Modules that nothing imported yet are new for the app anyway. */
   plan(manifest: DevManifest): Plan {
+    this.refused = []
+    this.reopens = undefined
+    this.answered.clear()
     const changed = [...this.modules.values()].filter(({ url, version }) => (manifest.modules[url] ?? { version }).version !== version).map(({ url }) => url)
     return this.planFor(changed)
   }
 
   private planFor(changed: string[]): Plan {
-    const plan: Plan = { changed, again: new Set(), updates: [] }
-    for (const url of changed) {
-      plan.reason ??= this.boundaries(url, plan)
-    }
+    return this.planFrom(changed, { changed, again: new Set(), updates: [], renewed: new Set() })
+  }
+
+  private planFrom(starts: Iterable<string>, plan: Plan): Plan {
+    plan.reason ??= this.boundaries(starts, plan)
     plan.updates = plan.updates.filter(({ by, accepted }, index) => plan.updates.findIndex((other) => other.by === by && other.accepted === accepted) === index)
     return plan
   }
@@ -255,7 +281,7 @@ export class Modules {
     const onlyDraws = (url: string): boolean => {
       const old = before.get(url)
       const script = manifest.modules[url]?.script
-      return !!old && script !== undefined && script === old.scriptHash && ![...old.imports].some((from) => before.has(from))
+      return !!old && script !== undefined && script === old.scriptHash && ![...old.imports].some((from) => before.has(from) || plan.renewed.has(from))
     }
     // Vue changes a component in place, so the way back needs the parts of the old one.
     const old = new Map([...before].map(([url, { exports }]) => [url, withCopies(exports)]))
@@ -322,11 +348,21 @@ export class Modules {
     }
   }
 
-  /** The plan for the modules that called `invalidate()` since the last time. */
+  /** The plan for the modules that called `invalidate()` during an update: those that import them get the change. */
   refusedPlan(): Plan | null {
-    if (!this.refused.length) return null
-    const plan = this.planFor([...new Set(this.refused)])
+    // As in Vite, a module that says it again for the same change is not heard.
+    const changed = [...new Set(this.refused)].filter((url) => !this.answered.has(url))
+    const reason = this.reopens
     this.refused = []
+    this.reopens = undefined
+    if (!changed.length && !reason) return null
+    const plan: Plan = { changed, again: new Set(), updates: [], renewed: new Set(changed), reason }
+    for (const url of changed) {
+      this.answered.add(url)
+      const importers = this.modules.get(url)?.importers ?? new Set()
+      if (!importers.size) plan.reason ??= `nothing accepts a change of ${url}`
+      this.planFrom(importers, plan)
+    }
     return plan
   }
 
