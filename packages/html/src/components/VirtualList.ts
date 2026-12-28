@@ -20,6 +20,7 @@ import {
   toNumericPixels,
   type HtmlStyle,
 } from '../utils/styleMapping.js'
+import { useScrollArea } from '../utils/scrollArea.js'
 import { htmlStyleProp } from '../utils/styleProps.js'
 import { useHtmlComponentStyleResolver } from '../utils/styleResolver.js'
 import { createDefaultSlot } from '../utils/slots.js'
@@ -253,9 +254,14 @@ export const VirtualList = defineComponent({
   emits: ['scroll', 'scrollStarted', 'scrollEnded', 'update:scrollOffset'],
   setup(props, { attrs, emit, slots }) {
     const resolveStyle = useHtmlComponentStyleResolver('VirtualList', attrs)
+    const touch = useScrollArea()
     let scrollNode: unknown = null
     let verticalScrollbarSignal: GodotSignalLike | null = null
     const internalScrollOffset = ref(0)
+    let firstScrollOffset: number | null = null
+    /** What the app asked for last, and where the node was then or has said to be since. */
+    let askedScrollOffset: number | null = null
+    let nodeScrollOffset = 0
 
     function syncScrollOffsetFromNode(): void {
       if (!hasScrollVertical(scrollNode)) {
@@ -263,9 +269,30 @@ export const VirtualList = defineComponent({
       }
 
       const nextScrollOffset = nonNegativeFinite(scrollNode.scroll_vertical)
+      nodeScrollOffset = nextScrollOffset
       internalScrollOffset.value = nextScrollOffset
       emit('update:scrollOffset', nextScrollOffset)
       emit('scroll', nextScrollOffset)
+    }
+
+    /**
+     * Goes where the app wants, but not to the place that this list has told
+     * it: a `ScrollContainer` ends the scroll of a finger when its place is
+     * set, also when it is there already.
+     */
+    function followScrollOffset(asked: number | null): void {
+      if (asked === askedScrollOffset) {
+        return
+      }
+      askedScrollOffset = asked
+      if (
+        asked != null &&
+        asked !== nodeScrollOffset &&
+        hasScrollVertical(scrollNode)
+      ) {
+        nodeScrollOffset = asked
+        scrollNode.scroll_vertical = asked
+      }
     }
 
     const scrollingCallable = new Callable(
@@ -338,6 +365,11 @@ export const VirtualList = defineComponent({
         controlledScrollOffset != null
           ? nonNegativeFinite(controlledScrollOffset)
           : internalScrollOffset.value
+      if (firstScrollOffset == null) {
+        firstScrollOffset = scrollOffset
+        askedScrollOffset = controlledScrollOffset
+        nodeScrollOffset = scrollOffset
+      }
       const range = resolveVirtualListRange({
         itemCount,
         itemHeight,
@@ -350,21 +382,26 @@ export const VirtualList = defineComponent({
         horizontal_scroll_mode: toScrollMode(false, 'disabled'),
         vertical_scroll_mode: toScrollMode(true, props.scrollbarMode),
         'custom_minimum_size:y': viewportHeight,
-        onScrollStarted: () => emit('scrollStarted'),
+        onScrollStarted: () => {
+          touch.stopPresses()
+          emit('scrollStarted')
+        },
         onScrollEnded: () => emit('scrollEnded'),
         onVnodeMounted: (vnode: VNode) => {
           attachScrollNode(vnode.el)
         },
         onVnodeUpdated: (vnode: VNode) => {
           attachScrollNode(vnode.el)
+          followScrollOffset(controlledScrollOffset)
         },
         onVnodeUnmounted: () => {
           clearScrollNode()
         },
       }
 
+      touch.applyTouchProps(nodeProps)
       applyScrollContainerStyleProps(nodeProps, style, 'VirtualList')
-      applyFiniteNumberProp(nodeProps, 'scroll_vertical', scrollOffset)
+      applyFiniteNumberProp(nodeProps, 'scroll_vertical', firstScrollOffset)
       applyFiniteNumberProp(
         nodeProps,
         'scroll_vertical_custom_step',

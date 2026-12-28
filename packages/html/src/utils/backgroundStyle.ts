@@ -1,4 +1,5 @@
 import { StyleBoxFlat, StyleBoxTexture, type Texture2D } from 'godot'
+import { MouseFilter } from './controlInput.js'
 import { parseGodotColor } from './godotColor.js'
 import {
   resolveBorderRadii,
@@ -8,9 +9,6 @@ import {
 
 const AxisStretchMode = {
   STRETCH: 0,
-} as const
-const MouseFilter = {
-  IGNORE: 2,
 } as const
 
 export function resolveBackgroundImageSource(

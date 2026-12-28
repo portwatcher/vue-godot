@@ -9,27 +9,21 @@ import {
 } from '@vue-godot/html'
 import { h, ref } from '@vue/runtime-core'
 import {
-  Control,
   HSlider,
-  Input,
-  InputEventJoypadButton,
-  InputEventScreenTouch,
   InputMap,
   JoyButton,
   Key,
   MouseButton,
   Vector2,
-  Vector2i,
 } from 'godot'
 import {
   assert,
   equal,
   frames,
   near,
-  root,
 } from '../../../browser/test/runtime/screen-3d-world'
 import { createSuite, type RuntimeCase } from '../../../browser/test/runtime/suite-runner'
-import { MountedApp } from './mounted-app'
+import { type Desk, gamepadEvent, type Render, withDesk as useDesk } from './desk'
 
 const { KEY_A, KEY_ENTER, KEY_ESCAPE, KEY_RIGHT, KEY_SPACE } = Key
 const { JOY_BUTTON_A, JOY_BUTTON_DPAD_UP } = JoyButton
@@ -38,66 +32,15 @@ const SIZE = { width: 200, height: 100 }
 const INSIDE = new Vector2(100, 50)
 const OUTSIDE = new Vector2(500, 400)
 
-/** An app with one component, and the names of the events that it has emitted. */
-class Desk extends MountedApp {
-  private seen: string[] = []
-
-  constructor(render: (on: (name: string) => () => void) => ReturnType<typeof h>) {
-    super(
-      () => render((name) => () => this.seen.push(name)),
-      {
-        // Only a component that tells its state gets these.
-        stylesheets: [
-          createHtmlStyleSheet(`
-            .link:hover, .form:hover { opacity: 0.5; }
-            .link:focus, .form:focus { opacity: 0.25; }
-            .button:active { opacity: 0.125; }
-            .button:hover { color: #ff0000; }
-          `),
-        ],
-      },
-    )
-  }
-
-  get control(): Control {
-    const { node } = this
-    assert(node instanceof Control, 'no Control')
-    return node
-  }
-
-  /** The events since the last call. */
-  async take(): Promise<string> {
-    await frames(2)
-    const all = this.seen.join(' ')
-    this.seen = []
-    return all
-  }
-
-  /** As the system sends it: Godot makes the events of a mouse for the finger too. */
-  finger(at: Vector2, pressed: boolean, canceled = false): void {
-    const event = new InputEventScreenTouch()
-    event.position = at
-    event.pressed = pressed
-    event.canceled = canceled
-    Input.parse_input_event(event)
-    Input.flush_buffered_events()
-  }
-  tap(at: Vector2): void {
-    this.finger(at, true)
-    this.finger(at, false)
-  }
-
-  gamepad(button: number): void {
-    for (const pressed of [true, false]) this.player.send(gamepadEvent(button, pressed))
-  }
-}
-
-function gamepadEvent(button: number, pressed: boolean): InputEventJoypadButton {
-  const event = new InputEventJoypadButton()
-  event.button_index = button
-  event.pressed = pressed
-  return event
-}
+/** Only a component that tells its state gets these. */
+const stylesheets = [
+  createHtmlStyleSheet(`
+    .link:hover, .form:hover { opacity: 0.5; }
+    .link:focus, .form:focus { opacity: 0.25; }
+    .button:active { opacity: 0.125; }
+    .button:hover { color: #ff0000; }
+  `),
+]
 
 /** `ui_accept` has only keys at first. A project adds the button of its gamepad, also for the buttons of Godot. */
 async function withGamepad(work: () => Promise<void>): Promise<void> {
@@ -110,23 +53,8 @@ async function withGamepad(work: () => Promise<void>): Promise<void> {
   }
 }
 
-type Render = ConstructorParameters<typeof Desk>[0]
-
-function withDesk(render: Render, work: (desk: Desk) => Promise<void>): () => Promise<void> {
-  return async () => {
-    // Without a display the window has 64 × 64 pixels.
-    root().size = new Vector2i(960, 640)
-    await frames(2)
-    const desk = new Desk(render)
-    try {
-      await frames(2)
-      await work(desk)
-    } finally {
-      desk.close()
-      await frames(2)
-    }
-  }
-}
+const withDesk = (render: Render, work: (desk: Desk) => Promise<void>) =>
+  useDesk(render, work, { stylesheets })
 
 /** What is no press in a browser: a move, the other buttons, the wheel and a key that is no Enter and no Space. */
 function doOtherThings(desk: Desk): void {

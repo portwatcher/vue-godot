@@ -123,7 +123,8 @@ export async function gone(ids: Record<string, unknown>, when: string): Promise<
   }
 }
 
-const GAME = `extends Node
+/** A game behind the interface: it keeps what `_unhandled_input()` gets. */
+export const GAME = `extends Node
 var seen: Array[String] = []
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:

@@ -871,6 +871,14 @@ The component supports `horizontal`, `vertical`, `scrollbarMode`, `horizontalScr
 The inner content container expands to fill the viewport on both axes while
 still growing with its children along enabled scroll axes.
 
+#### Fingers in a list
+
+In a `<ScrollView>` and a `<VirtualList>` a finger can start on a `<Pressable>`, `<Button>`, `<A>`, `<Switch>` or check box. When it moves by 8 pixels the list scrolls, and the control gives up its press: a `<Pressable>` emits `pressOut` without `press` or `longPress`. A finger that starts on a `<Select>`, a slider or a text field belongs to that control and does not scroll the list.
+
+- For this the controls in a list have `mouse_filter` `PASS`, and the list has a `scroll_deadzone` of 8. Both are normal attributes, so `:mouse_filter="Control.MouseFilter.MOUSE_FILTER_STOP"` on a control gives the old behavior back, and `:scroll_deadzone="16"` on the list takes another distance. The project setting `gui/common/default_scroll_deadzone` counts for all lists when it is more than 0.
+- A `<Pressable>` or an `<Overlay>` with `closeOnClick` around the list does not get the press of a control in it.
+- The mouse ends at the list. The touch events of a finger go on, as for a text in the list, so a game with `_unhandled_input()` can get the `InputEventScreenTouch` of a tap on a control in a list, unless a control around the list stops it.
+
 ### VirtualList large-list scope
 
 `<VirtualList>` maps to a vertical Godot `ScrollContainer`, renders only the fixed-height visible row window, and fills the rest of the scroll range with top and bottom spacer `Control` nodes:
@@ -890,7 +898,7 @@ still growing with its children along enabled scroll axes.
 </VirtualList>
 ```
 
-It supports `items` or `itemCount`, `itemHeight`, `height`, `overscan`, `scrollOffset`, `keyField`, `keyExtractor`, `scrollbarMode`, `scrollStep`, `style`, `contentStyle`, and `itemStyle`. The default slot receives `{ item, index, key, range }`. Each row takes exactly `itemHeight`: the padding, border and margin of `itemStyle` are inside that height, and a `gap` in `contentStyle` is ignored (use a margin in `itemStyle`). Choose an `itemHeight` that the content of a row fits in, because Godot never makes a control smaller than its content. The component listens to the internal vertical `ScrollBar`'s `scrolling` signal to update the rendered range and emit `scroll` plus `update:scrollOffset`. It also emits `scrollStarted` and `scrollEnded`.
+It supports `items` or `itemCount`, `itemHeight`, `height`, `overscan`, `scrollOffset`, `keyField`, `keyExtractor`, `scrollbarMode`, `scrollStep`, `style`, `contentStyle`, and `itemStyle`. The default slot receives `{ item, index, key, range }`. Each row takes exactly `itemHeight`: the padding, border and margin of `itemStyle` are inside that height, and a `gap` in `contentStyle` is ignored (use a margin in `itemStyle`). Choose an `itemHeight` that the content of a row fits in, because Godot never makes a control smaller than its content. The component listens to the internal vertical `ScrollBar`'s `scrolling` signal to update the rendered range and emit `scroll` plus `update:scrollOffset`. It also emits `scrollStarted` and `scrollEnded`. [Fingers](#fingers-in-a-list) scroll it as they do a `<ScrollView>`.
 
 ### Progress and loading indicators
 
@@ -1042,7 +1050,7 @@ Routes are plain objects with `name`, optional `title`, `params`, and `meta`. Sl
 
 It supports `disabled`, `longPressDelay`, `minTouchTarget`, `style`, and default slot content. Events are `press`, `click`, `longPress`, `pressIn`, `pressOut`, `hoverIn`, `hoverOut`, `focus`, `blur`, and `stateChange`. The default slot also receives `{ hovered, pressed, focused, disabled }`.
 
-It is pressed by what presses a button in a browser: the main mouse button, a finger, Enter and Space (the action `ui_accept`). Other mouse buttons, the wheel and other keys do nothing. The release makes the `press`; there is none when the mouse leaves first, after a `longPress`, or when the system takes the finger away, as for a gesture of the system.
+It is pressed by what presses a button in a browser: the main mouse button, a finger, Enter and Space (the action `ui_accept`). Other mouse buttons, the wheel and other keys do nothing. The release makes the `press`; there is none when the mouse leaves first, after a `longPress`, when a [list around it scrolls](#fingers-in-a-list), or when the system takes the finger away, as for a gesture of the system.
 
 ### SafeAreaView layout scope
 

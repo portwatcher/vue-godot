@@ -10,6 +10,7 @@ import {
   normalizeHtmlStyle,
   type HtmlStyle,
 } from '../utils/styleMapping.js'
+import { useScrollArea } from '../utils/scrollArea.js'
 import { htmlStyleProp } from '../utils/styleProps.js'
 import { useHtmlComponentStyleResolver } from '../utils/styleResolver.js'
 import { asDefaultSlot } from '../utils/slots.js'
@@ -84,6 +85,7 @@ export const ScrollView = defineComponent({
   },
   setup(props, { attrs, slots }) {
     const resolveStyle = useHtmlComponentStyleResolver('ScrollView', attrs)
+    const touch = useScrollArea()
 
     return () => {
       const horizontal = props.horizontal === true
@@ -101,7 +103,9 @@ export const ScrollView = defineComponent({
           vertical,
           props.verticalScrollbar ?? scrollbarMode,
         ),
+        onScrollStarted: touch.stopPresses,
       }
+      touch.applyTouchProps(nodeProps)
 
       applyScrollContainerStyleProps(
         nodeProps,

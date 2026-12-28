@@ -11,6 +11,7 @@ import {
   focusPropOptions,
 } from '../utils/focus.js'
 import { useInteractionState } from '../utils/interactionState.js'
+import { useScrollAreaPress } from '../utils/scrollArea.js'
 import { extractTextFromSlot } from '../utils/slotText.js'
 import { htmlStyleProp } from '../utils/styleProps.js'
 import {
@@ -48,6 +49,7 @@ export const A = defineComponent({
   setup(props, { attrs, slots, emit }) {
     const resolveStyle = useHtmlComponentStyleResolver('A', attrs)
     const interaction = useInteractionState(() => props.disabled === true)
+    const list = useScrollAreaPress(interaction.stopPress)
 
     return () => {
       const { style, stateStyles } = resolveStyle(
@@ -71,6 +73,7 @@ export const A = defineComponent({
 
       interaction.applyControlSignals(nodeProps)
       interaction.applyButtonSignals(nodeProps)
+      list.applyButtonProps(nodeProps)
       applyCommonControlStyleProps(nodeProps, style, 'A')
       applyControlStateFontColorProps(nodeProps, stateStyles)
       applyMinTouchTargetProps(nodeProps, props)

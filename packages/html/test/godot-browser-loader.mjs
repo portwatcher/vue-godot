@@ -101,6 +101,14 @@ export function load(url, context, nextLoad) {
           }
         }
 
+        export class Control extends CanvasItem {}
+
+        export class ProjectSettings {
+          static get_setting(name, fallback) {
+            return globalThis.__godotProjectSettings?.[name] ?? fallback
+          }
+        }
+
         // As in Godot, only the action event has the name of an action.
         const ACTION_KEYS = { ui_accept: [4194309, 32], ui_cancel: [4194305] }
 
@@ -113,6 +121,15 @@ export function load(url, context, nextLoad) {
 
           device = 0
           pressed = false
+          meta = new Map()
+
+          has_meta(name) {
+            return this.meta.has(name)
+          }
+
+          set_meta(name, value) {
+            this.meta.set(name, value)
+          }
 
           is_action() {
             return false
