@@ -43,7 +43,7 @@ the fixture app coverage. It must demonstrate:
 
 Before changing the serious demo coverage:
 
-- add both apps to the root README examples table
+- add both apps to the example list of the root README
 - keep each app's package scripts compatible with the fixture app build contract
 - include both apps in `test/fixture-apps.test.mjs`
 - run `npm run check:serious-examples`, which is also part of `npm run check`

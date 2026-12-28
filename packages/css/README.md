@@ -37,6 +37,9 @@ npm run build:native --workspace=packages/css -- --platform android --arch x86_6
 
 An app that you export in debug mode also needs the libraries of `--target template_debug`. So does the editor. `--target all` builds both.
 
+Turn on the project setting `internationalization/locale/include_text_server_data`. Without it, exported apps cannot wrap Chinese,
+Japanese and other text without spaces.
+
 ### iOS
 
 Releases have the libraries for iOS since 0.0.18. To build them yourself on a Mac with Xcode, for the device and the simulator of this Mac:
@@ -52,9 +55,6 @@ for iOS stops, because `vuegodot_css.gdextension` names them.
 iOS 18 and later have Chinese letters in a format of Apple only, which Godot cannot read. The engine then asks Core Text for the
 outlines and writes a TrueType font of them into the caches of the app. This takes about a second for each weight, once. The font
 stays on the device of the user.
-
-Turn on the project setting `internationalization/locale/include_text_server_data`. Without it, exported apps cannot wrap Chinese,
-Japanese and other text without spaces.
 
 ## With Vite
 
@@ -138,7 +138,7 @@ The engine gets the batch at the next read, or in a microtask. The user-agent ta
 | `@vue-godot/css` | `ChangeBatch` | Collects tree changes. `take()` returns their `numbers` and `texts`. One for each document |
 | | `STATE_BITS` | Bits for `ChangeBatch.setState`, such as `hover` and `disabled` |
 | | `ElementHost` and related types | The element interface for renderers. The design document says which parts work |
-| `@vue-godot/css/host` | `SurfaceHost` | `ElementHost` over `CssSurface`, with `control` (the Godot node), `goBack()` (Android) and `setScrollbars('overlay' \| 'none')` (for a mouse). Runs only in Godot |
+| `@vue-godot/css/host` | `SurfaceHost` | `ElementHost` over `CssSurface`, with `control` (the Godot node), `goBack()` (Android), `getCaretRect()` and `setScrollbars('overlay' \| 'none')` (for a mouse). Runs only in Godot |
 | `@vue-godot/css/vite` | `vueGodotCss()` | [The plugin](#with-vite) for Vite 6 or later. Runs only in Node.js |
 | `@vue-godot/css/client` | types only | `virtual:vue-godot-css` and `*.css?table` for TypeScript |
 | `@vue-godot/css/compiler` | `compileCss(source, options?)` | Compiles final CSS. Returns `table` (bytes), `stats` and `warnings`. Runs only in Node.js |
@@ -205,7 +205,7 @@ The Godot class of the add-on, a `Control`.
 On a Mac these scripts show no window, no icon in the Dock, and do not come to the front: `scripts/windowless.mjs` runs an
 editor build of Godot in the mode of the game view, from a copy of the app in `~/Library/Caches/vue-godot`.
 
-`parity`, `chinese`, `smoke`, `selection` and `bench` need `GODOT_BIN`, an installed Google Chrome (or another build of it in `CHROME_BIN`) and the native build. They run on macOS and Windows; on Windows Godot opens a window for `--picture`. `bench:android` also needs the
+`parity`, `chinese`, `smoke`, `selection`, `scrollbars`, `blur`, `reuse` and `bench` need `GODOT_BIN`, an installed Google Chrome (or another build of it in `CHROME_BIN`) and the native build. `fonts` needs only `GODOT_BIN`. `parity`, `chinese`, `smoke`, `selection` and `bench` run on macOS and Windows; on Windows Godot opens a window for `--picture`. `bench:android` also needs the
 Android build, the Android export templates of Godot and a keystore in the `GODOT_ANDROID_KEYSTORE_RELEASE_*` variables.
 
 ## Third-party software

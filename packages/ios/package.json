@@ -1,7 +1,7 @@
 {
   "name": "@vue-godot/ios",
   "version": "0.0.1",
-  "description": "Browser sign-in, app links, Keychain storage, safe area, keyboard and back gesture for Vue Godot on iOS",
+  "description": "Browser sign-in, custom URL schemes, Keychain storage, safe area, keyboard and back gesture for Vue Godot on iOS",
   "type": "module",
   "repository": {
     "type": "git",

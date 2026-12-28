@@ -158,6 +158,6 @@ When closing an issue that is referenced in a tracker or meta issue (e.g. a beta
 - **New `@vue-godot/html` component** — add a section in `App.vue` that renders the component with representative props, events, and reactive state. Use PascalCase tag names (e.g. `<Div>`, `<Button>`) for proper IDE type resolution.
 - **New `@vue-godot/browser` API** — add a smoke test in the `runBrowserTests()` function that instantiates or calls the API and reports success/failure.
 - **Removed / renamed component or API** — remove or update the corresponding section in `App.vue`.
-- **New `htmlTags` entry** — also add the tag to the `htmlTags` array in `apps/html-demo/vue/vite.config.ts` and in `packages/cli/src/integrate.ts` (`generateHtmlViteConfig`).
+- **New `htmlTags` entry** — also add the tag to the `htmlTags` array in `apps/html-demo/vue/vite.config.ts` and to `HTML_COMPONENT_TAGS` in `packages/cli/src/html-tags.ts`.
 
 The demo must build successfully (`npm run build` from the app directory) after every change.

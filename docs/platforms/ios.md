@@ -1,10 +1,9 @@
 # iOS And Apple Platform Guide
 
-Use this guide with the shared [production](../production.md),
-[permissions](../permissions.md), [plugin adapter](../plugins.md),
-[compatibility](../compatibility.md), and
-[real device release checklist](../real-device-release.md) docs when preparing
-iOS, iPadOS, visionOS, or other Apple-platform exports.
+Use this guide with the [production guide](../../packages/cli/templates/docs/production.md)
+that the CLI puts into a new project, and the shared [permissions](../permissions.md),
+[plugin adapter](../plugins.md) and [compatibility](../compatibility.md) docs when
+preparing iOS, iPadOS, visionOS, or other Apple-platform exports.
 
 ## Build Checklist
 
@@ -87,22 +86,24 @@ the add-on `vuegodot_css` 0.0.18 or newer.
 
 | App capability                                        | Apple setup                                                                                                            |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Camera adapters / `getUserMedia({ video: true })`     | `NSCameraUsageDescription`                                                                                             |
-| Microphone adapters / `getUserMedia({ audio: true })` | `NSMicrophoneUsageDescription`                                                                                         |
+| `openCamera()`, camera adapters / `getUserMedia({ video: true })` | `NSCameraUsageDescription`: the export option `privacy/camera_usage_description` |
+| Microphone capture and adapters / `getUserMedia({ audio: true })` | `NSMicrophoneUsageDescription`: the export option `privacy/microphone_usage_description` |
 | Geolocation adapters / `navigator.geolocation`        | Location usage description keys required by the native location plugin, commonly `NSLocationWhenInUseUsageDescription` |
-| Photo or media library access                         | `NSPhotoLibraryUsageDescription` when a plugin uses the photo library                                                  |
+| Photo or media library access                         | `NSPhotoLibraryUsageDescription` when a plugin uses the photo library; the photo picker of `pickFiles()` needs none |
 | Notifications                                         | User notification authorization plus plugin-specific notification setup                                                |
 | Universal links / associated domains                  | Associated Domains entitlement and native link handling plugin                                                         |
 
-The browser package does not trigger Apple permission prompts directly.
-`navigator.permissions.query()` is query-only. Native plugins or app-specific
-bridges own permission requests and should report status through
+With `@vue-godot/ios` the prompts come from `requestDevicePermission()`, `openCamera()`,
+`Notification.requestPermission()` and `navigator.mediaDevices.getUserMedia({ audio })`.
+`navigator.permissions.query()` is query-only. For other permissions native plugins
+or app-specific bridges ask, and report the status through
 `PermissionAdapter` or the capability-specific adapter.
 
 ## Adapter-Backed APIs
 
-Register Apple-backed adapters before `installBrowserAPIs()` when you want
-browser-shaped globals to appear during startup:
+[`@vue-godot/ios`](../../packages/ios/README.md) registers the adapters of the
+[iOS layer](#ios-layer). Location and `getUserMedia({ video })` need a plugin of your own.
+Register its adapter before `installBrowserAPIs()`:
 
 ```ts
 import { installBrowserAPIs } from '@vue-godot/browser'
@@ -128,19 +129,13 @@ report `permission-denied` when the native authorization state denies access.
 
 ## Deep Links And Share Sheets
 
-Core Godot does not expose a portable incoming URL event stream or native share
-sheet API. Use plugin-backed adapters:
-
-- `DeepLinkAdapter` for custom URL schemes, universal links, and runtime URL
-  open events.
-- `ShareAdapter` for native share sheets.
-- `NotificationAdapter` for local or remote notification display where a plugin
-  provides that capability.
+`@vue-godot/ios` opens the app with custom URL schemes, shows the share sheet and shows
+local notifications. Universal Links and remote push need a plugin of your own, with a
+`DeepLinkAdapter` or a `NotificationAdapter`. Keep its associated domains, push
+setup and entitlements in the app repository.
 
 Route incoming URLs through the patterns in the
-[routing guide](../routing.md). Keep URL scheme registration, associated
-domains, push notification setup, and entitlements next to the native plugin
-configuration in the app repository.
+[routing guide](../routing.md).
 
 ## Storage, Network, And Media
 

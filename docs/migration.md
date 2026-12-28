@@ -8,9 +8,9 @@ explicit `@vue-godot/device` adapters.
 This guide covers the stable way: Godot nodes and `@vue-godot/html`. There is a
 second way for web apps, still a **prototype**: `@vue-godot/dom` keeps the web
 templates, the CSS (also Tailwind and `<style scoped>`) and small DOM code, and
-draws them with a native CSS engine. It runs on macOS and Android and has known
-gaps; read the [DOM subset](./dom.md) and the [CSS engine](./css-engine.md)
-before you choose it.
+draws them with a native CSS engine. It has libraries for macOS, Windows x64,
+Android and iOS, and it has known gaps; read the [DOM subset](./dom.md) and the
+[CSS engine](./css-engine.md) before you choose it.
 
 Use this guide with:
 
@@ -72,8 +72,9 @@ npx vue-godot integrate --html
 8. Extract the godot-js-runtime release ZIP at the project root, run `npm run build` and
    `npm run check:exports`, then test in an official Godot editor.
 
-See the `@vue-godot/html` README's lowercase tag migration section for the
-exact `isNativeTag`, `isCustomElement`, `htmlPlugin`, and Volar setup.
+See the [lowercase tag section](../packages/html/README.md#lowercase-tag-compatibility-migrating-existing-spas)
+of the `@vue-godot/html` README for the exact `isNativeTag`, `isCustomElement`,
+`htmlPlugin`, and Volar setup.
 
 ### Migration Audit
 
@@ -95,6 +96,13 @@ The report also suggests equivalent `@vue-godot/html` components for browser
 tags such as `<div>`, `<button>`, `<input>`, and `<img>`. It is a triage tool,
 not a runtime guarantee; validate the migrated app in the Godot editor and on
 target devices.
+
+It does not see everything. These parts of a web app are bad candidates for
+`@vue-godot/html`, also when the audit finds little in them:
+
+- editors with `contenteditable`
+- data grids that measure the DOM
+- libraries that draw maps or charts into a DOM, SVG or canvas element
 
 ### What Usually Ports Cleanly
 

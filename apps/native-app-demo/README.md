@@ -44,5 +44,5 @@ consumer for the complete runtime release matrix. A successful exported launch
 prints `[godot-js-runtime-export] VUE PASS` with the runtime, official Godot,
 and platform versions. From the repository root, `npm run
 smoke:platform-exports` tests in-tree native payloads; pass `--release-dir
-.artifacts/godot-js-runtime/0.0.1` to repeat the same exports and launches from a clean,
+.artifacts/godot-js-runtime/<version>` to repeat the same exports and launches from a clean,
 checksummed universal release ZIP.

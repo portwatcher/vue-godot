@@ -28,7 +28,7 @@ the rules by id, class, tag and attribute. Elements that the style sheet cannot 
 builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A change of a class, an
 attribute or a state such as `:hover` marks only the elements that a rule with it can reach. What is beside or inside
 the element counts only when the element also has the rest of what the rule asks of it, so the mouse over a long list
-restyles two rows. Only changed items are recorded again. A clipped box has a second canvas item for its content. Scrolling will be a
+restyles two rows. Only changed items are recorded again. A clipped box has a second canvas item for its content. Scrolling is a
 transform on that item, without JavaScript, cascade or layout.
 
 ### Package layout
@@ -45,12 +45,12 @@ transform on that item, without JavaScript, cascade or layout.
 | `packages/css/addon/vuegodot_css` | The add-on that an app installs |
 | `packages/css/src/host.ts` | `SurfaceHost`: the element interface over the native control |
 | `packages/css/scripts` | Native build, benchmark, parity, coverage |
-| `scripts/utils/native-addon.mjs` | The steps of the native build that `vuegodot_desktop` has too |
+| `scripts/utils/native-addon.mjs` | The steps of the native build that the other native add-ons have too |
 
 ### Platforms
 
-macOS (arm64 and x86_64), Windows x64 and Android (arm64 and x86_64). The core has no code for one system. The shell has
-parts for Android and for Windows, the choice of a system font. On Windows both link the C++ runtime statically, and the build fails when the library
+macOS (arm64 and x86_64), Windows x64, Android (arm64 and x86_64) and iOS (device and simulator). The core has no code for one
+system. The shell has parts for Android, for Windows and for the systems of Apple, the choice of a system font. On Windows both link the C++ runtime statically, and the build fails when the library
 asks for its DLL. CI draws pages on Windows with the release library, compares the boxes and the pictures with Chrome, loads the debug
 library through the shipped `.gdextension`, and sends real input events.
 
@@ -68,6 +68,8 @@ library through the shipped `.gdextension`, and sends real input events.
   Heiti TC for traditional Chinese, which every Mac has. Hiragino Sans GB has two weights: 500 looks like 400. Heiti TC has no bold one,
   so the engine draws it thicker. When Godot cannot read a font for another reason, the engine tries it once. After such a font it also
   turns off Godot's own search for fonts, which would read the file again.
+- iOS 18 and later have PingFang only with such outlines. There the engine writes a TrueType font of them, see the
+  [README](../packages/css/README.md#ios).
 - On Windows kana and hangul do not decide: the font of the device's language gives every letter that it has. The font of a Chinese
   word then does not depend on what came before it on the page. Asked for one letter without a language, Windows names a Japanese font
   for 源 and a traditional Chinese one for 资, and at a weight of 500 only the first is bold. `npm run chinese` checks this.
@@ -100,7 +102,7 @@ library through the shipped `.gdextension`, and sends real input events.
 
 ### Lists
 
-- `list-style-type` knows `none`, `disc`, `circle`, `square` and the number styles of the counters; `list-style-position` is `outside` or
+- `list-style-type` knows `none`, `disc`, `circle`, `square`, the number styles of the counters and a text in quotes; `list-style-position` is `outside` or
   `inside`. The marker has the font and the colour of the item, or those of the rules for `::marker` (`color`, `font`, `line-height`).
 - `summary` has the triangle of Chrome (`disclosure-closed`, `disclosure-open`). A closed `details` shows only its first `summary`
   and hides its own text too. Chrome moves this `summary` to the top, and writes "Details" where there is none. Both are missing here.
@@ -331,7 +333,7 @@ Special attributes:
 ### Transitions and animations (work)
 
 - `transition` runs for the properties of the list in `core/src/motion.rs`: opacity, transforms and `transform-origin`, colours, shadows, sizes, insets,
-  margins, padding, borders, radii, gaps, flex factors, grid tracks of the same number, font size, line height, letter spacing
+  margins, padding, borders, outlines, radii, `background-position`, `background-size`, `object-position`, gaps, flex factors, grid tracks of the same number, font size, line height, letter spacing
   and `visibility`. `auto` and other keywords change at once, and other properties do not animate.
 - `@keyframes` run with every `animation-*` property except `animation-composition` and `animation-timeline`.
 - The events are `transitionrun`, `transitionstart`, `transitionend`, `transitioncancel`, `animationstart`,
@@ -406,7 +408,7 @@ Special attributes:
   the page is above everything. A Godot control of the app (`setControl`) is above the whole page, so it covers a bar.
 - Not there: bars that take room, as Chrome has them on Windows, with `scrollbar-gutter`, and the parts and sizes of `::-webkit-scrollbar`.
 
-### Events (work, except `load` and `resize`)
+### Events (work, except `load` and `error`)
 
 - The engine finds the target and sends one `HostEvent`. **The caller** runs capture, target and
   bubble through its own tree, then returns the answer. The engine does not know listeners, only
@@ -501,7 +503,7 @@ It costs nothing while nothing is selected: a paint looks at one flag.
 |---|---|
 | `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`; without that call the size of the texture counts. The caller also sends `load` and `error` |
 | `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS. The list of an input method opens under the caret, and text that is being composed shows only in the window with the keyboard |
-| `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list An option that is too long ends at the content box, with an ellipsis for `text-overflow: ellipsis`. `appearance: base-select` has no effect: Chrome lets a long text run over the arrow there. |
+| `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list. An option that is too long ends at the content box, with an ellipsis for `text-overflow: ellipsis`. `appearance: base-select` has no effect: Chrome lets a long text run over the arrow there. |
 | `progress`, and `input` of the types `range`, `color` and `file` | Drawn from their parts, see below |
 | `svg` | Drawn by the engine from its own subtree, see below |
 | Every other Godot control, such as a 3D view | `setControl`: the engine keeps it on the content box, with the clip and visibility of the element |

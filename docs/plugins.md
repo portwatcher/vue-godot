@@ -1,28 +1,28 @@
 # Plugin And Adapter Guide
 
-Vue Godot does not bundle native camera, microphone capture, location,
-notification, or share-sheet plugins for mobile. Instead, native
-integrations register adapters through `@vue-godot/device`, and browser-like
+Native integrations register adapters through `@vue-godot/device`, and browser-like
 wrappers in `@vue-godot/browser` expose those capabilities only when a real
-backend is present.
+backend is present. Vue Godot has optional add-ons for desktop, Android and iOS that
+register most of them. For the rest, such as geolocation, an app brings its own plugin.
 
-For desktop apps Vue Godot ships one first-party native add-on,
-`vuegodot_desktop` (a small GDExtension, built from
+For desktop apps there is `vuegodot_desktop` (a small GDExtension, built from
 `packages/desktop/native` with the same godot-cpp commit as godot-js-runtime). It is
 optional: copy `addons/vuegodot_desktop/` into the project to enable the
 macOS desktop features of [`@vue-godot/desktop`](../packages/desktop/README.md)
 (all Spaces, accessory mode, non-activating windows, keyboard focus hand-back,
-real hide, launch at login, global hotkeys, App Nap opt-out). `installDesktop()`
-registers its Keychain store as the `secure-storage` adapter and its
-`AVCaptureDevice` status as the microphone `PermissionAdapter`. Without the
-add-on these report `missing-plugin`. On Windows x64 the add-on has a
-[part of them](../packages/desktop/README.md#windows); the rest, and all of
-them on Linux, report `unsupported-platform`.
+real hide, launch at login, global hotkeys, App Nap opt-out, screen capture,
+microphone capture). `installDesktop()` registers its Keychain store as the
+`secure-storage` adapter, its `AVCaptureDevice` status as the microphone
+`PermissionAdapter`, and its microphone as `microphone-capture` and, when the app has
+none, `media-devices`. Without the add-on these report `missing-plugin`. The `files`
+adapter opens the dialogs of the system and needs no add-on. On Windows x64 the add-on has a
+[part of them](../packages/desktop/README.md#windows); the rest, and on Linux
+all of them but launch at login, report `unsupported-platform`.
 
-For Android it ships `vuegodot_android`, an Android plugin (AAR) with an export
+For Android there is `vuegodot_android`, an Android plugin (AAR) with an export
 plugin that writes the manifest entries. [`@vue-godot/android`](../packages/android/README.md)
 registers it as the `browser-session`, `deep-links`, `secure-storage`, `insets`, `back`,
-`files`, `share`, `permissions`, `microphone-capture`, `audio-session`, `system`,
+`files`, `share`, `permissions`, `microphone-capture`, `media-devices` (the microphone), `audio-session`, `system`,
 `network`, `haptics`, `sensors`, `notifications` and `camera` adapter. It needs a Gradle
 export; without the add-on in the APK these report `missing-plugin`. Camera, microphone,
 notifications and network state are off until a project setting turns them on.
@@ -118,7 +118,8 @@ Current first-party contracts:
 | `files` | `FilesAdapter` | `pickFiles()` / `saveFile()` from `@vue-godot/device/files`; the dialogs of the system in `@vue-godot/desktop` (no add-on), Android in `@vue-godot/android`, iOS in `@vue-godot/ios` |
 | `microphone-capture` | `MicrophoneCaptureAdapter` | `startMicrophoneCapture()` from `@vue-godot/device/microphone-capture` |
 | `audio-session` | `AudioSessionAdapter` | `requestAudioFocus()` / `onAudioRouteChange()` from `@vue-godot/device/audio-session` |
-| `network` | `NetworkAdapter` | `getNetworkState()` / `onNetworkChange()` from `@vue-godot/device/network` |
+| `camera` | `CameraAdapter` | `openCamera()` from `@vue-godot/device/camera` |
+| `network` | `NetworkAdapter` | `getNetworkState()` / `onNetworkChange()` from `@vue-godot/device/network`; `navigator.onLine` follows it |
 | `system` | `SystemAdapter` | `getPreferredLocales()` / `onAppStateChange()` from `@vue-godot/device/system` |
 | `haptics` | `HapticsAdapter` | `hapticFeedback()` from `@vue-godot/device/haptics` |
 | `sensors` | `MotionSensorsAdapter` | `startSensor()` from `@vue-godot/device/sensors` |
@@ -293,6 +294,10 @@ Native notification plugins can either be used through the browser-shaped
   },
 }
 ```
+
+A track can also have `setEnabled()`, `subscribeEnded()`, `getSettings()`, and what
+hands its content on: `connectAudio()`, `openVideo()` and `openAudio()`. See
+`DeviceMediaTrack` in `@vue-godot/device`.
 
 The browser package wraps this in `GodotMediaStream` and
 `GodotMediaStreamTrack`. Native plugins still own device enumeration, capture

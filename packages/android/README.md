@@ -73,6 +73,7 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | `navigator.mediaDevices.enumerateDevices()` | `@vue-godot/browser` | `AudioManager.getDevices()`: the microphones, with names after the user has allowed them |
 | `requestAudioFocus()`, `getAudioRoute()`, `onAudioRouteChange()` | `@vue-godot/device/audio-session` | `AudioManager` |
 | `getPreferredLocales()`, `onAppStateChange()` | `@vue-godot/device/system` | Languages of the app or the phone, activity states |
+| `getSystemTimeZone()` | `@vue-godot/device/system` | `TimeZone` (add-on 0.0.5 or newer) |
 | `getNetworkState()`, `onNetworkChange()` | `@vue-godot/device/network` | `ConnectivityManager` |
 | `hapticFeedback()` | `@vue-godot/device/haptics` | `performHapticFeedback()`; no `VIBRATE` permission |
 | `startSensor()` | `@vue-godot/device/sensors` | Gyroscope and game rotation vector |
@@ -365,7 +366,7 @@ request are never dropped.
 | Command | Checks |
 | --- | --- |
 | `npm test --workspace=packages/android` | TypeScript, against a fake add-on |
-| `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files, accept lists, audio blocks, permission states), then both AARs |
+| `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files, accept lists, audio blocks, camera pictures, permission states), then both AARs |
 | `npm run proof:android --workspace=android-demo -- <apk>` | Every service in an exported APK on an emulator |
 
 ## Requirements

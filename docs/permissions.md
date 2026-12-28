@@ -5,8 +5,8 @@ configuration. Browser-like APIs expose predictable JavaScript behavior, but
 platform permission prompts and native plugin setup remain owned by Godot, the
 standalone JavaScript runtime, or an explicit `@vue-godot/device` adapter.
 
-`@vue-godot/android` adds no Android permission: Custom Tabs, links, Keystore storage,
-insets and the back gesture need none.
+`@vue-godot/android` adds an Android permission only for a service that you switch on, see
+[Android](#android). Custom Tabs, links, Keystore storage, insets and the back gesture need none.
 
 ## Rules
 
@@ -46,8 +46,10 @@ returns a concrete `granted`, `denied`, or `prompt` state for that name.
 
 ## Adapter-Backed APIs
 
-Register native/plugin-backed capabilities before calling `installBrowserAPIs()`
-when you want browser-like globals to appear at startup:
+Register native/plugin-backed capabilities before calling `installBrowserAPIs()`: it
+makes the global `Notification` only when its adapter is there.
+`navigator.geolocation` and `navigator.mediaDevices` exist from the time their adapter
+is registered.
 
 ```ts
 import { installBrowserAPIs } from '@vue-godot/browser'
@@ -104,11 +106,14 @@ Common Android permissions used by Vue Godot APIs:
 With [`@vue-godot/android`](../packages/android/README.md) the settings
 `vue_godot_android/services/camera`, `/microphone`, `/notifications` and `/network_state` add the
 permissions `CAMERA`, `RECORD_AUDIO`, `POST_NOTIFICATIONS` and `ACCESS_NETWORK_STATE`. Leave the
-ones in the export preset off, and ask with `requestDevicePermission()`; `openCamera()` asks by itself. Files, sharing
+ones in the export preset off, and ask with `requestDevicePermission()`; `openCamera()` and
+`getUserMedia({ audio })` ask by themselves. Files, sharing
 and `hapticFeedback()` need no permission.
 
 Runtime requests such as `OS.request_permission()` are not called by the browser
-package; only `Notification.requestPermission()` asks, through a `PermissionAdapter`. Request permissions from your app or native plugin, then expose the
+package. `Notification.requestPermission()` asks through a `PermissionAdapter`, and
+`getUserMedia()` leaves the question to the registered media adapter. Without such an
+adapter request permissions from your app or native plugin, then expose the
 result through a `PermissionAdapter` or capability-specific adapter. Apps that
 want to call Godot directly can import:
 
@@ -138,18 +143,19 @@ Godot and native plugins own iOS, macOS, and visionOS permission prompts and
 entitlements. `OS.get_granted_permissions()` exposes saved sandbox folder
 grants on macOS, and `@vue-godot/device/permissions` exposes
 `listGrantedPermissions()` plus `revokeGrantedPermissions()` for that Godot
-surface. General camera, microphone, location, notification, and visionOS
-prompts still need platform-native code or plugin-backed adapters that document
-the exact plist keys or entitlements they need. On iOS
-[`@vue-godot/ios`](../packages/ios/README.md) asks for the camera, the microphone and
-notifications; each question comes from the app, not from the start. Typical examples
-include:
+surface. On iOS [`@vue-godot/ios`](../packages/ios/README.md) asks for the camera, the
+microphone and notifications, and on macOS
+[`@vue-godot/desktop`](../packages/desktop/README.md) for the microphone and the screen
+recording; each question comes from the app, not from the start. Location, the camera and
+notifications on macOS, and visionOS prompts still need platform-native code or
+plugin-backed adapters that document the exact plist keys or entitlements they need.
+Typical examples include:
 
 | API           | Common Apple setup                                                     |
 | ------------- | ---------------------------------------------------------------------- |
 | Geolocation   | Location usage description keys required by the native location plugin |
-| Camera        | Camera usage description key                                           |
-| Microphone    | Microphone usage description key                                       |
+| Camera        | Camera usage description key, `privacy/camera_usage_description` in the export preset |
+| Microphone    | Microphone usage description key, `privacy/microphone_usage_description` in the export preset |
 | Notifications | User notification authorization and platform notification setup        |
 
 If a required key or entitlement is absent, adapters should report

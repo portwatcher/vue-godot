@@ -27,6 +27,7 @@ addons/godot_js_runtime/
 ├── manifest.json
 ├── bin/
 ├── licenses/
+├── typings/
 ├── LICENSE
 ├── README.md
 └── THIRD_PARTY_NOTICES.md
@@ -84,7 +85,7 @@ To migrate a project:
 godot-js-runtime refuses to start while `addons/godotjs` is still in the
 project, because Godot would load both and register the JavaScript language
 twice. Until the settings are renamed it reads the old `godotjs/runtime/*`
-keys and warns (0.1.x only).
+keys and warns.
 
 ## Development
 
@@ -141,7 +142,8 @@ checksums, and the complete debug/release platform matrix.
 
 ## Runtime modules
 
-godot-js-runtime provides `godot` and `godot-js` to project scripts. TypeScript
+godot-js-runtime provides `godot`, `godot-js` and a compatibility subset of
+`godot-jsb` to project scripts. TypeScript
 declarations are maintained in `packages/cli/templates/typings` so Vue Godot's
 npm CLI can generate project types without treating the native extension as an
 npm dependency. The standalone demo in `apps/godot-js-runtime-demo` exercises the

@@ -25,7 +25,7 @@ Godot static memory, wrapper roots, and callback roots.
 
 The official-Godot host gate currently enforces a 250ms first Vue mount, a
 500ms runtime/context initialization, a 2s first module evaluation, a 10s cold
-process launch to the first rendered frame, and ten serious-demo remount cycles
+process launch to the first rendered frame, and ten remount cycles of the demo
 within 5s. After forced QuickJS collection and final unmount it permits at most
 2 MiB above the pre-mount QuickJS baseline and 32 MiB above the pre-mount Godot
 static-memory baseline. The existing deterministic 200-cycle/1s cleanup budget
@@ -76,8 +76,9 @@ a rule has to say how often it is wrong. This one is for a collected version, no
 **1. Instructions on a Mac.** `npm run bench --workspace=packages/css -- login-card layout-mix text-looks lists --count` with the
 library of each version. A mount may take at most 2 % more on each of the four pages. More needs an explanation.
 
-**2. The two versions on the device**, in turns: old, new, old, new. Ten runs of `scripts/scroll-device.sh` for each version, as many
-of the old one as of the new one each time that the device is started, and 20 first mounts of each page with `npm run bench:android`.
+**2. The two versions on the device**, in turns: old, new, old, new. Ten runs of `packages/dom/scripts/scroll-device.sh` for each version, as many
+of the old one as of the new one each time that the device is started, and 20 first mounts of each page with
+`npm run bench:android --workspace=packages/css`.
 Runs with other heavy work beside them do not count and go again.
 `node packages/dom/scripts/scroll-compare.mjs <old> <new> <folder>...` then deals the labels again, 20,000 times, only within one start
 of the device, and counts how often chance alone gives a loss as large as the real one:
@@ -126,7 +127,7 @@ runs with a desktop Godot, which gives the same loops on the host.
 
 ## Draw Only What Changed
 
-Godot draws every frame, whether or not something changed. New projects and the
+Godot draws every frame, whether or not something changed. New projects and most
 demo apps therefore turn on the low processor mode of Godot in `project.godot`:
 
 ```ini
@@ -175,7 +176,7 @@ one screen with a game.
 ## The Renderer
 
 New projects use the Compatibility renderer of Godot, and so do the demo apps except
-the desktop companion, which has Mobile. Compatibility draws everything that an app
+the desktop companion, which has Mobile, and `screen-3d-demo`, which has Forward+. Compatibility draws everything that an app
 of components, CSS and simple 3D needs, runs on the oldest hardware, and takes the
 least memory. An app that shows nothing, at rest on macOS (median of three
 processes):
@@ -402,7 +403,7 @@ covers:
   checks.
 
 The Node checks are intentionally deterministic. The official-Godot half uses
-the real GDExtension and serious demo; exported desktop/mobile measurements are
+the real GDExtension and `apps/html-demo`; exported desktop/mobile measurements are
 added by the platform release gates because their numbers depend on the target
 runner or device.
 
@@ -434,9 +435,9 @@ one step and prints what the CSS engine spends it on. The files are in
 - vue-godot is an app that is exported with the release template and the release
   libraries. The scripts are compiled to bytecode, Vue is the production build.
 - `godot-vapor`, `blink-vapor` and `webkit-vapor` are the same page compiled to
-  Vapor, the mode of Vue 3.6 without a virtual DOM. They need a DOM with support
-  for it and are not in the comparison by default: set `--engines`, and
-  `VAPOR_CHECKOUT` to a checkout that has both.
+  Vapor, the mode of Vue 3.6 without a virtual DOM. They are not in the
+  comparison by default: set `--engines`. `VAPOR_CHECKOUT` takes
+  `@vue-godot/dom` and Vue 3.6 from another checkout.
 - Blink is Chrome for Testing without a window. WebKit is a small app around
   `WKWebView`. All have 412 × 915 CSS pixels at a ratio of 2.
 - `list` has 143 rows of 7 elements, `mixed` 40 cards of 25 elements with wrapped
@@ -795,7 +796,7 @@ Android tells the processor time of a process but not its instructions.
 **Speed of the steps: no conclusion.** Three rounds in the emulator (Android 16,
 arm64, on a Mac with other work) did not agree. The same step of the same engine
 took up to five times as long in one round as in another. An emulator would not
-tell the speed of a phone in any case.
+tell the speed of a phone in any case: see [On A Phone](#on-a-phone).
 
 Two results hold although the numbers vary. These are ranges, with and without
 Vapor, not medians:

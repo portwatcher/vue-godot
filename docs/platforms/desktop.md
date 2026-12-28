@@ -1,9 +1,9 @@
 # Desktop Platform Guide
 
-Use this guide with the shared [production](../production.md),
-[permissions](../permissions.md), [plugin adapter](../plugins.md), and
-[compatibility](../compatibility.md) docs when preparing Windows, macOS, or
-Linux exports.
+Use this guide with the [production guide](../../packages/cli/templates/docs/production.md)
+that the CLI puts into a new project, and the shared [permissions](../permissions.md),
+[plugin adapter](../plugins.md) and [compatibility](../compatibility.md) docs when
+preparing Windows, macOS, or Linux exports.
 
 ## Build Checklist
 
@@ -29,7 +29,7 @@ from an exported app.
 | External URLs         | `openExternalUrl()` delegates to Godot `OS.shell_open()`, which also opens files and programs: check the address first.   |
 | Window lifecycle      | `onAppLifecycleEvent()` maps the signals of the `Window` node, such as focus, blur, close request, and DPI changes.       |
 | Desktop windows, tray | `@vue-godot/desktop`: see [Desktop Layer](#desktop-layer) below.                                                        |
-| Camera and microphone | Core Godot APIs and plugins vary by platform; use adapter status checks before showing capture UI.                        |
+| Camera and microphone | `@vue-godot/desktop` records the microphone on macOS and Windows. The camera needs a plugin; check its adapter status before showing capture UI. |
 | Sensors and vibration | Handheld sensors and vibration are usually unavailable on desktop; report unsupported states instead of faking data.      |
 
 ## Desktop Layer
@@ -41,13 +41,6 @@ passthrough outside irregular content, tray menus, browser sign-in through a
 loopback redirect, and the native add-on `vuegodot_desktop`. Run
 `vue-godot integrate --desktop` to add it to a project; `vue-godot doctor`
 checks the settings below. `apps/desktop-companion-demo` is the reference app.
-
-## Web Pages In A Window
-
-[`@vue-godot/css`](../../packages/css/README.md) and [`@vue-godot/dom`](../../packages/dom/README.md) draw Vue web templates with a
-native CSS engine, the add-on `vuegodot_css`. It has libraries for macOS (universal) and Windows x64, and none for Linux. The
-Windows library needs no Visual C++ runtime on the computer. The font of a page should come with the app: `system-ui` and other names
-of the system give another font, and so other widths, on each platform.
 
 ### Capabilities Per Platform
 
@@ -76,7 +69,7 @@ Windows rows without the add-on come from Godot's sources.
 | Launch at login | Add-on `SMAppService`, exported signed app, macOS 13+ (proved: register and unregister) | Add-on: Run key, exported app | Package: XDG autostart entry | Package: XDG autostart entry |
 | Global hotkey with press and release | Add-on, no extra permission (proved) | Add-on `RegisterHotKey` | — | — |
 | Dialogs to pick and save files | Godot, no add-on (from its sources and unit tests, not proved with a real dialog) | Godot (same) | Godot, needs a desktop portal | Godot, needs a desktop portal |
-| Secure storage | Add-on Keychain, asynchronous: a Keychain prompt blocks neither the main thread nor JavaScript (proved) | — | — | — |
+| Secure storage | Add-on Keychain, asynchronous: a Keychain prompt blocks neither the main thread nor JavaScript (proved); or a file | Package: a file, not encrypted (`secureStorageBackend: 'file'`) | Package: a file (same) | Package: a file (same) |
 | Microphone permission status/request | Add-on `AVCaptureDevice` | Add-on: the system's switch, no prompt | `unknown` | `unknown` |
 | Microphone capture | Add-on | Add-on | — | — |
 | Screen capture, screen state | Add-on, macOS 14+ | Add-on, with the system's picker | — | — |
@@ -88,16 +81,14 @@ Windows rows without the add-on come from Godot's sources.
 
 Copy `addons/vuegodot_desktop/` into the project: unpack
 `vuegodot-desktop-v<version>.zip` from a `vuegodot_desktop-v<version>` GitHub
-release (`desktop-native-v<version>` up to 0.0.5; verify it with the release's `SHA256SUMS`), or use the repository
+release (verify it with the release's `SHA256SUMS`), or use the repository
 build. The `@vue-godot/desktop` npm package holds
 no `.gdextension`, so a `node_modules/` folder inside the Godot project never
 makes Godot load the library a second time; keep `node_modules/.gdignore`
 anyway (written by `vue-godot integrate`, checked by `vue-godot doctor`).
 
 The package reaches the add-on through the `VueGodotDesktop` singleton that
-godot-js-runtime 0.1.0 and newer export from `godot`. With GodotJS 0.0.1 (the
-runtime's earlier name) the add-on loads but counts as missing
-(`missing-plugin`), and one console warning names the required version.
+godot-js-runtime exports from `godot`.
 
 ### Project Settings
 
@@ -157,7 +148,8 @@ still hands the focus back afterwards. Mac App Store builds must turn it off.
   policy opts out while a window is visible. A slow synchronous call on the
   main thread looks the same: the exported demo's 1 fps came from reading the
   launch-at-login status every 200 ms (100–300 ms per `SMAppService` request),
-  which the add-on now caches (see troubleshooting).
+  which the add-on now caches (see
+  [troubleshooting](../troubleshooting.md#a-background-desktop-app-runs-at-12-fps-macos)).
 - Godot draws nothing to windows that are fully covered (for example by
   Notification Center); the frame rate then drops until they are visible.
 - Godot 4.8 can crash when the editor quits after the first import that
@@ -183,6 +175,13 @@ its own viewport), and restores the cursor, the input source and the front
 app. `--app <Exported.app> --login-item` repeats it on an exported app and
 adds one launch-at-login register/unregister pair.
 
+## Web Pages In A Window
+
+[`@vue-godot/css`](../../packages/css/README.md) and [`@vue-godot/dom`](../../packages/dom/README.md) draw Vue web templates with a
+native CSS engine, the add-on `vuegodot_css`. It has libraries for macOS (universal) and Windows x64, and none for Linux. The
+Windows library needs no Visual C++ runtime on the computer. The font of a page should come with the app: `system-ui` and other names
+of the system give another font, and so other widths, on each platform.
+
 ## macOS Sandboxing And Permissions
 
 macOS exports can be sandboxed depending on your distribution target and export
@@ -192,8 +191,9 @@ permission prompts.
 
 Godot exposes saved sandbox folder grants through `OS.get_granted_permissions()`
 where available. `@vue-godot/device/permissions` wraps that surface with
-`listGrantedPermissions()` and `revokeGrantedPermissions()`. Camera,
-microphone, location, and notification prompts still need platform-native code
+`listGrantedPermissions()` and `revokeGrantedPermissions()`. For the microphone
+use `requestMicrophonePermission()` of [`@vue-godot/desktop`](../../packages/desktop/README.md).
+Camera, location, and notification prompts still need platform-native code
 or plugin-backed adapters that document their plist keys and entitlements.
 
 ## Native Plugins
