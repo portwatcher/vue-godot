@@ -14,8 +14,8 @@ export function writeWhole(file: string, content: string | Uint8Array): void {
     try {
       return fs.renameSync(waiting, file)
     } catch (error) {
-      // Windows refuses this while the app reads the old file.
-      if (attempt === 20) throw error
+      // Windows refuses this while the app reads the old file, or a virus scanner the new one.
+      if (attempt === 200) throw error
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
     }
   }

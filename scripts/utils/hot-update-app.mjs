@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeWhole } from '../../packages/cli/dist/dev/output.js'
 import { delay, godotCommandArguments, stopProcess, waitFor } from '../smoke-utils.mjs'
 
 const PROBE = `extends Node
@@ -139,8 +140,7 @@ export class RunningApp {
   async ask(name, more = {}) {
     const id = String(++this.#next)
     const file = path.join(this.projectDir, 'probe.json')
-    fs.writeFileSync(`${file}.tmp`, JSON.stringify({ id, name, ...more }))
-    fs.renameSync(`${file}.tmp`, file)
+    writeWhole(file, JSON.stringify({ id, name, ...more }))
     await this.#until(() => this.#answers.has(id), `an answer to ${name}`, 5_000)
     return this.#answers.get(id)
   }
