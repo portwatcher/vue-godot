@@ -39,13 +39,35 @@ test('tells iOS the scheme that ends a page', async () => {
   assert.deepEqual(await signedIn, { type: 'redirect', url: 'myapp://return?code=1' })
 })
 
+test('opens a page with the list of both phones: iOS has no https links', async () => {
+  const native = installNative()
+  install()
+  const signedIn = device.openBrowserSession({
+    url: 'https://a.test/login',
+    redirectPrefix: ['HTTPS://a.test/return', 'myapp://return'],
+  })
+  await settle()
+  assert.deepEqual(native.named('openPage'), [[1, 'https://a.test/login', '', 'myapp']])
+  native.push({ type: 'link', url: 'myapp://return?code=1', source: 'browser' })
+  assert.deepEqual(await signedIn, { type: 'redirect', url: 'myapp://return?code=1' })
+})
+
 test('refuses a page whose link does not come back to this app', async () => {
   const native = installNative()
   install()
-  await assert.rejects(device.openBrowserSession({ url: 'https://a.test/', redirectPrefix: 'https://a.test/return' }), {
-    code: 'export-misconfiguration',
-    message: /vue_godot_ios\/deep_links\/schemes/,
-  })
+  for (const [redirectPrefix, named] of [
+    ['https://a.test/return', 'https://a.test/return'],
+    [['https://a.test/return', 'https://b.test/return'], 'https://a.test/return, https://b.test/return'],
+    // A scheme that is not set is a mistake, also beside one that is.
+    [['https://a.test/return', 'wrong://return'], 'wrong://return'],
+    [['wrong://return', 'myapp://return'], 'wrong://return'],
+    [['http://a.test/return', 'myapp://return'], 'http://a.test/return'],
+  ]) {
+    await assert.rejects(device.openBrowserSession({ url: 'https://a.test/', redirectPrefix }), {
+      code: 'export-misconfiguration',
+      message: new RegExp(`with ${named}: .*vue_godot_ios/deep_links/schemes`),
+    })
+  }
   assert.deepEqual(native.named('openPage'), [])
 })
 

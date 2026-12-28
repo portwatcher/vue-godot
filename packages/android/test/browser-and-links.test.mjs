@@ -77,6 +77,11 @@ test('refuses addresses that cannot work', async () => {
     code: 'export-misconfiguration',
     message: /other:\/\/auth/,
   })
+  // Android has a setting for https links, so one that is not set is a mistake.
+  await assert.rejects(open({ redirectPrefix: ['myapp://auth', 'https://other.test/auth'] }), {
+    code: 'export-misconfiguration',
+    message: /with https:\/\/other\.test\/auth: /,
+  })
 })
 
 test('the first link and later links reach the app once, also before it listens', async () => {

@@ -20,7 +20,8 @@ export interface BrowserSessionOptions {
   url: string
   /**
    * The address, or addresses, that end the session, e.g. an https App Link
-   * and a custom scheme as its fallback. See matchesRedirectPrefix().
+   * and a custom scheme as its fallback. See matchesRedirectPrefix(). iOS
+   * ignores the https one beside a custom scheme.
    */
   redirectPrefix: string | readonly string[]
   /** Rejects the promise. It cannot close the page the user is looking at. */
