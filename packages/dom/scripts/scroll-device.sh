@@ -2,19 +2,24 @@
 # The list of `bench/scroll.ts` on a device: the tests that the app makes itself, then real fingers through the input of
 # the system. On an emulator also the same page in Chrome with the same fingers. The times are those of the display.
 #   bash scroll-device.sh <serial> <apk> <folder for the results> [scroll.html]
-# It installs and removes only org.vuegodot.scrollbench. It reads only the log of that app. Before each finger it looks
+# With REACT_NATIVE=<apk of scripts/bench-react-native-build.mjs> also the same lists there. PICTURES=<folder> has their
+# pictures: `node scripts/scroll.mjs` leaves them in `scroll-pictures`, in the folder of its project for user data.
+# It installs and removes only org.vuegodot.scrollbench and org.vuegodot.race.reactnative. It reads only the log of that app. Before each finger it looks
 # whether the app is in front, and ends if not: a call or another app never gets a finger.
 [ -n "$3" ] || { sed -n '4p' "$0"; exit 1; }
-APP=org.vuegodot.scrollbench; APK=$2; OUT=$3; HTML=$4; HERE=$(cd "$(dirname "$0")" && pwd)
+[ -z "$REACT_NATIVE" ] || [ -d "$PICTURES" ] || { echo "PICTURES has to be the folder with the pictures"; exit 1; }
+APP=org.vuegodot.scrollbench; APK=$2; OUT=$3; HTML=$4; RIVAL=org.vuegodot.race.reactnative; HERE=$(cd "$(dirname "$0")" && pwd)
 SDK=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 adb() { perl -e 'alarm shift; exec @ARGV' 60 "$SDK/platform-tools/adb" -s "$SERIAL" "$@" < /dev/null; }
 SERIAL=$1
 case "$HTML:$SERIAL" in :*|*:emulator-*) ;; *) echo "The page in Chrome is only for an emulator: on a phone it is the browser of its owner"; exit 1;; esac
 [ "$(adb get-state 2>/dev/null)" = device ] || { echo "This device is not connected"; exit 1; }
-if adb shell pm path $APP | grep -q package; then echo "$APP is installed already: remove it first"; exit 1; fi
+for app in $APP ${REACT_NATIVE:+$RIVAL}; do
+  if adb shell pm path $app | grep -q package; then echo "$app is installed already: remove it first"; exit 1; fi
+done
 mkdir -p "$OUT"
 server=
-end() { [ -n "$server" ] && kill "$server" 2>/dev/null; adb reverse --remove tcp:8917 > /dev/null 2>&1; adb uninstall $APP > /dev/null 2>&1; }
+end() { [ -n "$server" ] && kill "$server" 2>/dev/null; adb reverse --remove tcp:8917 > /dev/null 2>&1; adb uninstall $APP > /dev/null 2>&1; [ -z "$REACT_NATIVE" ] || adb uninstall $RIVAL > /dev/null 2>&1; }
 trap end EXIT
 read -r W H <<< "$(adb shell wm size | tail -1 | tr -d '\r' | sed 's/.*: //; s/x/ /')"
 
@@ -26,7 +31,7 @@ swipe() { # package, layer, name of the finger, file, duration, wait
   echo "$out" | sed "s/^/$3 /" >> "$4"
 }
 X=$((W / 3)); LOW=$((H * 80 / 100)); HIGH=$((H * 35 / 100))
-fingers() { # name, pattern of the layer, package
+fingers() { # name, pattern of the layer, package, number of flings
   local layer= n one time newest=-1
   # Chrome keeps layers of earlier pages: the one with the newest picture counts.
   while read -r one; do
@@ -43,7 +48,7 @@ fingers() { # name, pattern of the layer, package
   for n in 1 2 3; do
     swipe "$3" "$layer" "drag$n" "$OUT/$1.txt" 1500 0
   done
-  for n in 1 2 3 4 5 6; do
+  for n in $(seq 1 "${4:-6}"); do
     swipe "$3" "$layer" "fling$n" "$OUT/$1.txt" 90 1.4
   done
 }
@@ -73,6 +78,19 @@ if [ -n "$HTML" ]; then
     adb shell am start -a android.intent.action.VIEW -d "http://127.0.0.1:8917/$(basename "$HTML")?mode=$mode" com.android.chrome > /dev/null
     sleep 14
     fingers "chrome-$mode" 'com.android.chrome.*ChildSurface' com.android.chrome
+  done
+fi
+if [ -n "$REACT_NATIVE" ]; then
+  adb shell am force-stop $APP
+  adb install -r "$REACT_NATIVE" > /dev/null || { echo "install failed"; exit 1; }
+  files=/sdcard/Android/data/$RIVAL/files
+  adb shell mkdir -p $files; adb push "$PICTURES" $files/ > /dev/null
+  for mode in all rows cells; do
+    adb shell am force-stop $RIVAL
+    adb shell "am start -n $RIVAL/.MainActivity --es config '{\"scroll\":\"$mode\",\"pictures\":\"file://$files/$(basename "$PICTURES")\"}'" > /dev/null
+    sleep 5
+    # The fifth fling reaches the end of `rows`. There React Native draws nothing, which is not a dropped picture.
+    fingers "react-native-$mode" "^$RIVAL/.*MainActivity" $RIVAL "$([ $mode = rows ] && echo 4)"
   done
 fi
 node "$HERE/scroll-sum.mjs" "$OUT"

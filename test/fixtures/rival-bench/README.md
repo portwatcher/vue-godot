@@ -7,6 +7,8 @@ also run QuickJS and Taffy, beside vue-godot, Blink and WebKit:
 - [PocketJS](https://github.com/pocket-nexus/pocketjs) 0.18.0: its own Vue Vapor mode, a core in Rust that draws with
   wgpu. The page is `pocketjs/List.vue`, the host is its `macos-widget`.
 
+React Native is measured on a phone and has [its own page](react-native/README.md).
+
 `shared/plan.ts` is the same for both. It repeats the steps of `test/fixtures/webview-race/page/main.ts`: a cold round, 20
 warm rounds, 30 rounds that count, then each step 30 or 40 times at 50 ms, then 5 seconds at rest.
 
