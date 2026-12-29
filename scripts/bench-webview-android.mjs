@@ -56,7 +56,13 @@ const vapor = names.some((name) => name.endsWith('-vapor'))
 // The app of the WebView has both pages.
 const apps = {
   godot: [APP, 'race-godot.apk'],
+  'godot-low': [APP, 'race-godot.apk'],
   webview: [`${APP}.webview`, 'race-webview.apk'],
+  'react-native': [`${APP}.reactnative`, 'race-react-native.apk'],
+  // The same app after `cmd package compile`: its Java and Kotlin are machine code, as after some days on a phone.
+  'react-native-compiled': [`${APP}.reactnative`, 'race-react-native.apk'],
+  // The same, and `Open` is a `Pressable` with a text in it.
+  'react-native-pressable': [`${APP}.reactnative`, 'race-react-native.apk'],
   'godot-vapor': [`${APP}.vapor`, 'race-godot-vapor.apk'],
   'webview-vapor': [`${APP}.webview`, 'race-webview.apk'],
 }
@@ -107,6 +113,20 @@ const [width, height] = /(\d+)x(\d+)/
   .slice(1)
   .map(Number)
 
+// The page is as wide as the screen, in the pixels that the density of the phone gives.
+const density = Number(shell('wm', 'density').trim().split(/\s+/).pop())
+const cssWidth = Math.round((width * 160) / density)
+
+/** What `cmd package compile` did last. A new installation has only what the installer does. */
+let compiled = false
+function compile(app, wanted) {
+  if (wanted === compiled) return
+  // Only the system may take the machine code away again, but an update of the app does it too.
+  if (wanted) shell(`cmd package compile -m speed -f ${app}`)
+  else adb('install', '-r', '-g', path.join(artifacts, 'race-react-native.apk'))
+  compiled = wanted
+}
+
 function engine(name) {
   const [app] = apps[name]
   let pids = []
@@ -120,16 +140,30 @@ function engine(name) {
       // An export of Godot by someone else restarts adb, and that ends the way back to this computer.
       adb('reverse', `tcp:${server.port}`, `tcp:${server.port}`)
       shell('am', 'force-stop', app)
+      if (name.startsWith('react-native')) compile(app, name !== 'react-native')
       before = renderers()
       if (name.startsWith('godot')) {
         const folder = `/sdcard/Android/data/${app}/files`
         const file = path.join(artifacts, 'android-job.json')
-        fs.writeFileSync(file, JSON.stringify({ config, fps: 0 }))
+        fs.writeFileSync(
+          file,
+          JSON.stringify({
+            config,
+            fps: 0,
+            lowProcessor: name === 'godot-low',
+            viewport: [cssWidth, Math.round((cssWidth * height) / width)],
+          }),
+        )
         shell('mkdir', '-p', folder)
         adb('push', file, `${folder}/job.json`)
       }
       const url = `${server.origin}/${name.endsWith('-vapor') ? 'vapor.html' : ''}?${encodeURIComponent(JSON.stringify(config))}`
-      const command = `am start -n ${activities[app]}${name.startsWith('webview') ? ` --es url '${url}'` : ''}`
+      const extra = name.startsWith('webview')
+        ? ` --es url '${url}'`
+        : name.startsWith('react-native')
+          ? ` --es config '${JSON.stringify({ ...config, pressable: name.endsWith('-pressable') })}'`
+          : ''
+      const command = `am start -n ${activities[app]}${extra}`
       // The clock of the device, right before the start.
       startedAt = Number(shell(`date +%s%N; ${command}`).split('\n')[0]) / 1e6
     },
@@ -185,6 +219,8 @@ const about = {
     shell('dumpsys', 'webviewupdate'),
   )?.[0],
   screen: [width, height],
+  density,
+  temperature: shell('dumpsys', 'battery').match(/temperature: (\d+)/)?.[1],
   gpu: /GLES: (.*)/.exec(shell('dumpsys', 'SurfaceFlinger'))?.[1],
 }
 console.log(JSON.stringify(about))

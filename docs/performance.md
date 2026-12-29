@@ -887,8 +887,8 @@ What is not equal:
 - **NSH needs more than its number says.** The window server of macOS puts its layers together, and nobody can count
   that for one app. To a smaller part that is also true for WebKit.
 - **The pages are not equal to the pixel.** PocketJS has no ellipsis and no semibold face, for example.
-- Electron, Tauri, MyGo and GPUI themselves are not measured. Blink is the engine of Electron, and WebKit is the one of
-  Tauri and of web pages in MyGo on a Mac. What these frameworks add is not in the numbers.
+- Electron, Tauri, MyGo and GPUI themselves are not measured, and React Native only [on a phone](#on-a-phone). Blink is the
+  engine of Electron, and WebKit is the one of Tauri and of web pages in MyGo on a Mac. What these frameworks add is not in the numbers.
 
 ### On A Phone
 
@@ -932,9 +932,57 @@ The rest is about the app, so Chrome has no part in it:
 
 - vue-godot is at rest in the low processor mode and had only started. Capacitor had done the steps before. Without this
   mode vue-godot needs 269 MB and 21 % of one core.
-- The script behind it is `scripts/bench-webview-android.mjs`. Three changes are not in the repository: the app of Capacitor
-  in place of the small one, the page in Chrome, and the low processor mode.
+- The script behind it is `scripts/bench-webview-android.mjs`. Two changes are not in the repository: the app of Capacitor
+  in place of the small one, and the page in Chrome.
 - One phone is one phone. iPhones and the components of Ionic are not measured.
+
+**React Native**, on the same phone on 2026-12-29: version 0.89.1 with its New Architecture and Hermes, the template of a new
+project as a release build, and the same list written again in React. vue-godot is commit e0367d0f with `vuegodot_css` 0.0.18 and ran
+in turns with it, three processes each. Milliseconds in which the threads of the script and of the page worked for one change, hot. For
+vue-godot that is one thread, with the drawing of Godot:
+
+|                 | vue-godot        | React Native     |
+| --------------- | ---------------- | ---------------- |
+| list: mount     | 28.2 (28.0–28.5) | 153 (152–154)    |
+| list: one class | 8.96 (8.94–9.25) | 11.2 (11.0–11.3) |
+| list: 50 texts  | 9.63 (9.62–9.95) | 24.0 (23.8–25.2) |
+| list: theme     | 5.95 (5.87–6.13) | 120 (119–121)    |
+| list: reverse   | 13.0 (12.9–13.4) | 65.7 (65.6–67.2) |
+| list: unmount   | 5.47 (3.84–5.94) | 27.9 (27.3–31.0) |
+
+Processor time of all threads of the app for one change, with the frames between the changes. vue-godot draws all the time here, and
+React Native only when something changes:
+
+|                         | vue-godot        | React Native     |
+| ----------------------- | ---------------- | ---------------- |
+| list: mount and unmount | 31.8 (31.5–32.3) | 144 (144–146)    |
+| list: one class         | 22.5 (22.5–22.8) | 23.3 (23.3–24.0) |
+| list: 50 texts          | 25.0 (25.0–26.0) | 49.3 (49.0–49.5) |
+| list: theme             | 36.0 (35.7–36.7) | 132 (131–132)    |
+| list: reverse           | 27.3 (27.0–27.3) | 71.7 (71.3–72.7) |
+
+The app:
+
+|                                                              | vue-godot        | React Native     |
+| ------------------------------------------------------------ | ---------------- | ---------------- |
+| first start after the installation, to the first content, ms | 1236 (1208–1254) | 496 (494–497)    |
+| later starts, to the first content, ms                       | 593 (547–1206)   | 491 (482–506)    |
+| memory at rest after a start, MB                             | 225 (224–233)    | 103 (103–107)    |
+| memory at rest after all steps, MB                           | 264 (247–265)    | 228 (226–234)    |
+| processor at rest, % of one core                             | 3.76 (3.36–3.77) | 4.14 (3.75–4.35) |
+| dropped frames, scrolling with a finger                      | 0 of 3392        | 0 of 3141        |
+| APK, MB                                                      | 40.2             | 18.4             |
+
+- **All 143 rows exist on both sides.** React Native recommends `FlatList` for long lists, which builds only the rows near the
+  screen. The scroll test uses it for two of its three lists, where vue-godot also builds only those rows.
+- A row in React is a component with `memo`, so one changed row renders one row. The colors are in a context, because React Native
+  has no variables for them, so each row renders again for another theme. In CSS that is one class.
+- The text `Open` has an `onPress`. In another run it was a `Pressable` with a text in it: a mount took 157 ms instead of 144, and the
+  theme 118 ms instead of 108. The app compiled with `cmd package compile -m speed` was not faster than as the installer leaves it.
+- The memory after a start and the processor at rest are those of vue-godot in the low processor mode. The memory after all steps is
+  without it.
+- The scripts are `scripts/bench-react-native-build.mjs`, `scripts/bench-webview-android.mjs` and
+  `packages/dom/scripts/scroll-device.sh`. [What starts and what ends each number](../test/fixtures/rival-bench/react-native/README.md).
 
 ## Bundle And Build Hygiene
 

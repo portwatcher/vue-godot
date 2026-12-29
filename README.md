@@ -142,21 +142,22 @@ Both styles can be used in the same template.
 
 Vue Godot is for apps where the interface and a Godot scene belong together: games, 3D
 characters, 3D viewers, screens inside a 3D world. For an ordinary app without 3D,
-Electron, Tauri and Capacitor are the mature choices.
+Electron, Tauri, Capacitor and React Native are the mature choices.
 
-| Framework                                                  | You write the interface in                                      | Who draws it                                   | Platforms                                                                        | 3D                       | Screen readers                    |
-| ---------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------ | --------------------------------- |
+| Framework                                                  | You write the interface in                                      | Who draws it                                   | Platforms                                                                             | 3D                       | Screen readers                    |
+| ---------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------ | --------------------------------- |
 | **Vue Godot**                                              | Vue, with Godot nodes or with web templates and CSS (prototype) | Godot, or our CSS engine inside Godot          | macOS, Windows, Linux, Android, iOS, web. Web templates: macOS, Windows, Android, iOS | Godot, in the same scene | Only for Godot nodes, set by hand |
-| [Electron](https://www.electronjs.org/docs/latest/)        | Any web framework                                               | Its own Chromium                               | macOS, Windows, Linux                                                            | WebGL, WebGPU            | Yes                               |
-| [Tauri](https://v2.tauri.app/start/)                       | Any web framework                                               | The web view of the system                     | macOS, Windows, Linux, iOS, Android                                              | WebGL                    | Through the web view              |
-| [Capacitor](https://capacitorjs.com/docs), also with Ionic | Any web framework                                               | The web view of the system                     | iOS, Android, web                                                                | WebGL                    | Through the web view              |
-| [MyGo](https://github.com/egoist/mygo)                     | Any web framework, or Go                                        | The web view of the system, or MyGo on the GPU | macOS, Windows, Linux, iOS, Android; web for its own UI                          | WebGL in a web page      | Yes                               |
-| [GPUI](https://github.com/zed-industries/gpui)             | Rust                                                            | GPUI on the GPU                                | macOS, Windows, Linux, FreeBSD, web; iOS is experimental                         | –                        | Yes                               |
-| [NSH](https://github.com/longbridge/nsh)                   | Its own TSX, or Rust                                            | The native views of the system                 | iOS, Android, macOS, Windows, Linux, web, terminal                               | –                        | Yes                               |
-| [PocketJS](https://github.com/pocket-nexus/pocketjs)       | Solid, or others with an adapter                                | Its Rust core                                  | macOS, browsers, iOS, PSP, PS Vita and other small devices                       | Over its own 3D scenes   | –                                 |
+| [Electron](https://www.electronjs.org/docs/latest/)        | Any web framework                                               | Its own Chromium                               | macOS, Windows, Linux                                                                 | WebGL, WebGPU            | Yes                               |
+| [Tauri](https://v2.tauri.app/start/)                       | Any web framework                                               | The web view of the system                     | macOS, Windows, Linux, iOS, Android                                                   | WebGL                    | Through the web view              |
+| [Capacitor](https://capacitorjs.com/docs), also with Ionic | Any web framework                                               | The web view of the system                     | iOS, Android, web                                                                     | WebGL                    | Through the web view              |
+| [React Native](https://reactnative.dev), also with Expo    | React                                                           | The native views of the system                 | iOS, Android; macOS, Windows, web and TV from other projects                          | Libraries: WebGL, WebGPU | Yes                               |
+| [MyGo](https://github.com/egoist/mygo)                     | Any web framework, or Go                                        | The web view of the system, or MyGo on the GPU | macOS, Windows, Linux, iOS, Android; web for its own UI                               | WebGL in a web page      | Yes                               |
+| [GPUI](https://github.com/zed-industries/gpui)             | Rust                                                            | GPUI on the GPU                                | macOS, Windows, Linux, FreeBSD, web; iOS is experimental                              | –                        | Yes                               |
+| [NSH](https://github.com/longbridge/nsh)                   | Its own TSX, or Rust                                            | The native views of the system                 | iOS, Android, macOS, Windows, Linux, web, terminal                                    | –                        | Yes                               |
+| [PocketJS](https://github.com/pocket-nexus/pocketjs)       | Solid, or others with an adapter                                | Its Rust core                                  | macOS, browsers, iOS, PSP, PS Vita and other small devices                            | Over its own 3D scenes   | –                                 |
 
-From the documentation of each project on 2026-12-28; `–` means that we found nothing about
-it there. Vue Godot has no builds for game consoles, and nobody has tested it on one.
+From the documentation of each project on 2026-12-28, React Native on 2026-12-29; `–` means that
+we found nothing about it there. Vue Godot has no builds for game consoles, and nobody has tested it on one.
 
 ### Benchmarks
 
@@ -183,29 +184,33 @@ NSH 0.11.0 and PocketJS 0.18.0:
 ² NSH and PocketJS had done all steps before, the others only started.
 
 - Electron brings Chromium. Tauri and the web pages of MyGo use WebKit on a Mac. We did not
-  measure these frameworks themselves, nor GPUI.
+  measure these frameworks themselves, nor GPUI. React Native is only measured on the phone below.
 - Vue Godot is good at large changes and bad at small ones: Vue compares the whole list to change
   one class. From a key to its picture that takes 4.8 ms, and 2.2 ms in Chromium.
 - At rest and for its memory, Vue Godot draws only when something changes, as new projects do. The
   changes were measured without this mode.
 
 On a phone with Android 11, an Adreno 650 and a 90 Hz display, 2026-12-28. Capacitor uses the web view of
-the phone, here Chromium 75 from 2019, so the steps are compared with Chrome 159 instead:
+the phone, here Chromium 75 from 2019, so the steps are compared with Chrome 159 instead. React Native is
+0.89.1 as a release build, with the same list written again in React:
 
-|                                        | Vue Godot | Web       | Which         |
-| -------------------------------------- | --------- | --------- | ------------- |
-| Build the list, ms                     | 34.7      | **24.7**  | Chrome 159    |
-| Change one class, ms                   | 9.22      | **2.38**  | Chrome 159    |
-| Change 50 texts, ms                    | 10.2      | 10.1      | Chrome 159    |
-| Switch between light and dark, ms      | **10.5**  | 32.5      | Chrome 159    |
-| Reverse the list, ms                   | **14.2**  | 26.1      | Chrome 159    |
-| First start after the installation, ms | 1227      | **379**   | Capacitor 9.2 |
-| Later starts, ms                       | 594       | **374**   | Capacitor 9.2 |
-| Dropped frames while scrolling         | 0 of 3390 | 3 of 3287 | Capacitor 9.2 |
-| Memory at rest, MB                     | 217       | **170**   | Capacitor 9.2 |
-| Size of the APK, MB                    | 40.2      | **1.3**   | Capacitor 9.2 |
+|                                        | Vue Godot | React Native ¹ | Web       | Which web     |
+| -------------------------------------- | --------- | -------------- | --------- | ------------- |
+| Build the list, ms                     | 34.7      | 153            | **24.7**  | Chrome 159    |
+| Change one class, ms                   | 9.22      | 11.2           | **2.38**  | Chrome 159    |
+| Change 50 texts, ms                    | 10.2      | 24.0           | 10.1      | Chrome 159    |
+| Switch between light and dark, ms      | **10.5**  | 120            | 32.5      | Chrome 159    |
+| Reverse the list, ms                   | **14.2**  | 65.7           | 26.1      | Chrome 159    |
+| First start after the installation, ms | 1227      | 496            | **379**   | Capacitor 9.2 |
+| Later starts, ms                       | 594       | 491            | **374**   | Capacitor 9.2 |
+| Dropped frames while scrolling         | 0 of 3390 | 0 of 3141      | 3 of 3287 | Capacitor 9.2 |
+| Memory at rest, MB ²                   | 217       | **103**        | 170       | Capacitor 9.2 |
+| Size of the APK, MB                    | 40.2      | 18.4           | **1.3**   | Capacitor 9.2 |
 
-The memory of Vue Godot is the one after a start, and that of Capacitor the one after all steps.
+¹ Measured on 2026-12-29 in turns with Vue Godot, whose steps were faster that day than in this table. All 143
+rows exist on every side; the `FlatList` of React Native would build only those near the screen.
+² Vue Godot and React Native had only started, Capacitor had done all steps before.
+
 [How we measured, with all ranges and what is not equal](./docs/performance.md#compared-with-other-frameworks).
 
 ## Install godot-js-runtime in any Godot project
