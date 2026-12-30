@@ -60,7 +60,7 @@ export interface MicrophoneDevice {
  * - `device-lost`: the device went away and no default input is left (the capture stopped).
  * - `unsupported-format`: the device delivers samples the capture cannot read (the capture stopped).
  * - `start-failed`: AVAudioEngine did not start (`status` has its error code).
- * - `superseded`: a newer start came before this one had started (the device is closed).
+ * - `superseded`: a newer start took the microphone, before this one had started or while it ran.
  * - `timeout`: the add-on gave no answer within `startTimeoutMs` (the device is closed if it opens later).
  * - `unsupported`: no add-on with the feature `microphone-capture`.
  */
@@ -122,7 +122,10 @@ export interface MicrophoneCaptureOptions {
    */
   voiceProcessing?: boolean
   onBlock: (block: MicrophoneBlock) => void
-  /** The capture stopped by itself (`device-lost`, `unsupported-format`) or a restart failed. */
+  /**
+   * The capture stopped by itself (`device-lost`, `unsupported-format`), a restart failed, or a newer start took the
+   * microphone (`superseded`). Not for its own `stop()`.
+   */
   onError?: (error: MicrophoneCaptureError) => void
   /** The default input device changed; the capture goes on with the new one. */
   onDeviceChange?: (device: MicrophoneDevice) => void
@@ -150,7 +153,7 @@ function failureMessage(reason: MicrophoneCaptureFailureReason, status: number, 
     case 'unsupported-format':
       return 'The microphone delivers samples the capture cannot read; the capture stopped.'
     case 'superseded':
-      return 'A newer microphone capture started before this one had started.'
+      return 'A newer microphone capture took the microphone.'
     case 'timeout':
       return 'The microphone capture gave no answer in time; it is closed if it opens later.'
     case 'unsupported':
@@ -214,7 +217,7 @@ function callSafely(callback: () => void): void {
 }
 
 // The running capture, or a start that has not had its answer yet.
-let current: { stop: (reason?: MicrophoneCaptureFailureReason) => void } | null = null
+let current: { stop(reason?: MicrophoneCaptureFailureReason): void; supersede(): void } | null = null
 
 /**
  * Start capturing. Shows no prompt: rejects with `not-determined` when the
@@ -222,8 +225,8 @@ let current: { stop: (reason?: MicrophoneCaptureFailureReason) => void } | null 
  * without opening the device. The device opens on the add-on's own queue
  * (the main thread does not wait for it); the promise settles with the
  * add-on's answer, or `timeout` after `startTimeoutMs`. One capture at a
- * time: a new start stops the running one, and a start still waiting for
- * its answer rejects with `superseded`. While the capture runs the add-on
+ * time: a new start stops the running one, whose `onError` then gets
+ * `superseded`, and a start still waiting for its answer rejects with it. While the capture runs the add-on
  * keeps the app out of App Nap and the power policy out of idle, so blocks
  * keep their pace.
  */
@@ -240,7 +243,7 @@ export async function startMicrophoneCapture(options: MicrophoneCaptureOptions):
     const reason = permission === 'prompt' ? 'not-determined' : 'not-granted'
     throw new MicrophoneCaptureError(reason, 0, failureMessage(reason, 0))
   }
-  current?.stop('superseded')
+  current?.supersede()
   const blockMs = Math.min(200, Math.max(5, options.blockMs ?? 20))
   const requested = nativeDesktop.microphoneCaptureStart({
     block_ms: blockMs,
@@ -286,9 +289,16 @@ export async function startMicrophoneCapture(options: MicrophoneCaptureOptions):
         handle.stop()
       },
     }
-    // Before the answer a stop rejects the start (`superseded` by a newer
-    // start); after it, it stops the capture.
+    // Before the answer a stop rejects the start; after it, it stops the capture.
     const handle = {
+      supersede() {
+        const wasRunning = capture.running
+        handle.stop()
+        if (!wasRunning) return
+        // After the newer start: `onError` may start one itself.
+        const error = new MicrophoneCaptureError('superseded', 0, failureMessage('superseded', 0))
+        void Promise.resolve().then(() => callSafely(() => options.onError?.(error)))
+      },
       stop(reason: MicrophoneCaptureFailureReason = 'superseded') {
         if (!running) return
         if (started) end()

@@ -1,0 +1,12 @@
+<main class="flex w-full flex-col items-start gap-3 bg-base-100 p-4 text-base-content">
+  <select class="select w-60"><option>Some long name · 4 points for each 1,000 characters</option></select>
+  <select class="select select-sm w-40"><option>Some long name · 4 points for each 1,000 characters</option></select>
+  <select class="select w-60"><option>Short</option></select>
+  <select class="h-10 w-60 appearance-none border bg-base-200 pl-3 pr-8 text-sm"><option>Cut off without an ellipsis, because nobody asks for one</option></select>
+  <select class="h-10 w-60 appearance-none truncate border bg-base-200 pl-3 pr-8 text-sm"><option>Cut off with an ellipsis at the end of the content box</option></select>
+  <select class="h-10 w-60 appearance-none text-ellipsis border bg-base-200 pl-3 pr-8 text-sm"><option>Only text-overflow, and nothing that hides the overflow</option></select>
+  <div class="w-full text-sm">
+    Inline <select class="h-10 w-40 appearance-none truncate border bg-base-200 pl-3 pr-8 text-sm"><option>An option in a line of text</option></select>
+    <input class="h-10 w-32 border bg-base-200 px-4 text-sm" value="Padding">
+  </div>
+</main>

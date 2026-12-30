@@ -13,6 +13,7 @@ import { runInputPanelCheck } from './check-input-panel.mjs'
 import { runTrayIconCheck } from './check-tray-icon.mjs'
 import { runAudioBlocksCheck } from './check-audio-blocks.mjs'
 import { runCaptureImageCheck } from './check-capture-image.mjs'
+import { runEarlyInputCheck } from './check-early-input.mjs'
 import { runWindowsPictureCheck } from './check-windows-picture.mjs'
 import { runMicStreamCheck } from './check-mic-stream.mjs'
 import { runSpacePlacementCheck } from './check-space-placement.mjs'
@@ -57,6 +58,14 @@ func _init() -> void:
 	# The capture start refuses without the permission and opens no device
 	# (VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS=denied stands in for a refusal).
 	report["microphone_capture_refused"] = d.microphone_capture_start({"block_ms": 20})
+	# The list of the microphones needs no permission, and opens nothing. No name goes into the report.
+	var list_started := Time.get_ticks_usec()
+	var microphones: Array = d.microphone_devices()
+	report["microphone_list_usec"] = Time.get_ticks_usec() - list_started
+	report["microphone_count"] = microphones.size()
+	report["microphones_wrong"] = microphones.filter(func(one: Dictionary) -> bool:
+		return one.size() != 2 or one["id"].length() != 64 or one["name"].is_empty()).size()
+	report["microphone_list_again"] = d.microphone_devices() == microphones
 	report["microphone_capture_state"] = d.microphone_capture_state()
 	report["login_item"] = d.login_item_status()
 	report["microphone"] = d.microphone_status()
@@ -430,7 +439,10 @@ export function runNativeSmoke() {
       if (typeof report.screen_capture_status?.supported !== 'boolean') failures.push(`screen_capture_status: ${JSON.stringify(report.screen_capture_status)}`)
       if (typeof report.screen_state?.locked !== 'boolean' || typeof report.screen_state?.displays_asleep !== 'boolean') failures.push(`screen state: ${JSON.stringify(report.screen_state)}`)
       if (report.microphone_capture_refused?.error !== 'not-granted') failures.push(`microphone capture start without permission: ${JSON.stringify(report.microphone_capture_refused)}`)
-      if (report.microphone_capture_state?.running !== false) failures.push('microphone capture running after a refusal')
+      if (report.microphone_capture_state?.running !== false) failures.push('microphone capture running after a refusal or the list')
+      if (!report.features?.includes('microphone-list') || report.microphones_wrong !== 0 || report.microphone_list_again !== true) {
+        failures.push(`microphone list: ${report.microphone_count} entries, ${report.microphones_wrong} wrong, the same again: ${report.microphone_list_again}`)
+      }
       if (report.screen_capture_status?.requested !== false) failures.push('screen capture: requested without a request')
       if (report.hotkey_check_unknown?.error !== 'unknown-key') failures.push(`hotkey_check unknown key: ${JSON.stringify(report.hotkey_check_unknown)}`)
       if (report.hotkey_check_free?.ok !== true) failures.push(`hotkey_check Cmd+Ctrl+F19: ${JSON.stringify(report.hotkey_check_free)}`)
@@ -588,6 +600,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Placement of all-Spaces windows on the active Space (fake windows, virtual clock).
     const spacePlacement = process.platform === 'darwin' ? runSpacePlacementCheck() : { ok: true, skipped: true }
     if (!spacePlacement.ok) failures.push(`space placement: ${spacePlacement.failures.join('; ')}`)
+    // Waiting events come before the next frame: the real run loop and event queue of AppKit, frames as Godot runs them.
+    const earlyInput = process.platform === 'darwin' ? runEarlyInputCheck() : { ok: true, skipped: true }
+    if (!earlyInput.ok) failures.push(`early input: ${earlyInput.failures.join('; ')}`)
     // Capture image steps on synthetic pictures: size, brightness grid, change, encoding and their cost.
     const captureImage = process.platform === 'darwin' ? runCaptureImageCheck() : { ok: true, skipped: true }
     if (!captureImage.ok) failures.push(`capture image: ${captureImage.failures.join('; ')}`)
@@ -601,7 +616,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!micStream.ok) failures.push(`mic stream: ${micStream.failures.join('; ')}`)
     console.log(
       JSON.stringify(
-        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, inputPanel, trayIcon, spacePlacement, captureImage, windowsPicture, audioBlocks, micStream },
+        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, inputPanel, trayIcon, spacePlacement, earlyInput, captureImage, windowsPicture, audioBlocks, micStream },
         null,
         2,
       ),

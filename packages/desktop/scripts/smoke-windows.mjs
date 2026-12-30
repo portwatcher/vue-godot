@@ -5,11 +5,9 @@
 // Without an option: headless, the calls that need no window. No microphone or
 // screen is opened and no Run entry is written. --window also opens a window,
 // hides and shows it, presses Ctrl+Alt+F9 and moves the mouse.
-import { spawnSync } from 'node:child_process'
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.mjs'
+import { packageRoot } from './lib/godot.mjs'
+import { openWindow, requirePassed, runChecks, showChecks } from './lib/smoke.mjs'
 
 const headlessChecks = `
 	check("platform", d.get_platform() == "windows")
@@ -19,6 +17,7 @@ const headlessChecks = `
 	check("unknown key", d.hotkey_register("Nope", 2).error == "unknown-key")
 	check("no window", not d.order_out_window(0) and not d.set_window_click_region(0, true, PackedVector2Array()))
 	check("microphone status", d.microphone_status() in ["granted", "denied"])
+	check("microphones", d.microphone_devices().all(func(one): return one.id.length() == 64 and not one.name.is_empty()))
 	check("microphone closed", not d.microphone_capture_state().running)
 	check("screen state", d.get_screen_state().ok)
 	check("no screen selection", not d.screen_capture_status().granted and not d.screen_capture_pick(0))
@@ -33,24 +32,6 @@ const headlessChecks = `
 	check("hotkey released", d.hotkey_unregister(key.id) and d.hotkey_count() == 0)
 `
 
-// Each group runs in its own program, so a failure or a crash at the exit has
-// one possible cause.
-const openWindow = `
-	root.borderless = true
-	root.position = Vector2i(100, 100)
-	root.size = Vector2i(400, 300)
-	await create_timer(1.0).timeout
-	var handle := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE)
-	check("window has a handle", handle != 0)
-`
-const showChecks = `${openWindow}
-	check("window shows", d.is_window_on_screen(handle))
-	check("window hides", d.order_out_window(handle) and not d.is_window_on_screen(handle))
-	await create_timer(0.3).timeout
-	check("window shows again", d.order_front_window(handle, true) and d.is_window_on_screen(handle))
-	await create_timer(0.3).timeout
-	check("window keeps its size", root.size == Vector2i(400, 300))
-`
 const inputChecks = `${openWindow}
 	var events := []
 	var on_hotkey := func(id, pressed): events.append([id, pressed])
@@ -73,81 +54,23 @@ const inputChecks = `${openWindow}
 	check("click region off", d.set_window_click_region(handle, false, PackedVector2Array()))
 `
 
-const script = (checks, addon) => `extends SceneTree
-
-var d: Object
-var capture := []
-var failures := []
-
-func check(name: String, ok: bool) -> void:
-	print(("ok " if ok else "FAILED ") + name)
-	if not ok:
-		failures.append(name)
-
-func wait_for(done: Callable, seconds := 5.0) -> void:
-	var end := Time.get_ticks_msec() + seconds * 1000
-	while not done.call() and Time.get_ticks_msec() < end:
-		await process_frame
-
-func _initialize() -> void:
-	run.call_deferred()
-
-func run() -> void:
-	d = Engine.get_singleton("VueGodotDesktop") if Engine.has_singleton("VueGodotDesktop") else null
-	check("add-on: " + str(d != null), (d != null) == ${addon})
-	if not failures:
-		await checks()
-	print("VGD_WINDOWS " + JSON.stringify({ "failures": failures }))
-	quit(1 if failures else 0)
-
-func checks() -> void:${checks}`
-
 const windowed = process.argv.includes('--window')
 if (process.platform !== 'win32') throw new Error('smoke:windows runs on Windows x64')
-const { executable } = requireGodotExecutable()
 const WINDOW_ARGS = ['--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--rendering-driver', 'opengl3_angle']
 
-/** Run the checks in a new project; the exit code, or an error text. */
-const run = (name, checks, args, addon = true) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vgd-windows-'))
-  try {
-    fs.writeFileSync(path.join(dir, 'project.godot'), 'config_version=5\n\n[application]\n\nconfig/name="vgd-windows-smoke"\n')
-    fs.mkdirSync(path.join(dir, '.godot'))
-    if (addon) {
-      installAddon(dir)
-      fs.writeFileSync(path.join(dir, '.godot/extension_list.cfg'), 'res://addons/vuegodot_desktop/vuegodot_desktop.gdextension\n')
-    }
-    fs.writeFileSync(path.join(dir, 'smoke.gd'), script(checks, addon))
-    const result = spawnSync(executable, [...args, '--path', dir, '--script', 'smoke.gd'], {
-      encoding: 'utf-8',
-      timeout: 120_000,
-      env: {
-        ...process.env,
-        VGD_SMOKE_INPUT: path.join(packageRoot, 'scripts/windows-input.ps1'),
-        VGD_SMOKE_INPUT_OUT: path.join(dir, 'input.txt'),
-      },
-    })
-    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
-    const passed = output.includes('VGD_WINDOWS {"failures":[]}')
-    const exit = result.signal ?? `0x${(result.status >>> 0).toString(16)}`
-    console.log(`== ${name}\n${output}\n== ${name}: checks ${passed ? 'pass' : 'FAIL'}, exit ${exit}\n`)
-    return { name, passed, exit }
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
-}
+const inputEnv = (dir) => ({
+  VGD_SMOKE_INPUT: path.join(packageRoot, 'scripts/windows-input.ps1'),
+  VGD_SMOKE_INPUT_OUT: path.join(dir, 'input.txt'),
+})
 
-const results = [run('headless', headlessChecks, ['--headless'])]
+const results = [runChecks('headless', headlessChecks, ['--headless'])]
 if (windowed) {
   results.push(
-    run('engine without the add-on', openWindow, WINDOW_ARGS, false),
-    run('window', openWindow, WINDOW_ARGS),
-    run('show and hide', showChecks, WINDOW_ARGS),
-    run('hotkey and click region', inputChecks, WINDOW_ARGS),
+    runChecks('engine without the add-on', openWindow, WINDOW_ARGS, { addon: false }),
+    runChecks('window', openWindow, WINDOW_ARGS),
+    runChecks('show and hide', showChecks, WINDOW_ARGS),
+    runChecks('hotkey and click region', inputChecks, WINDOW_ARGS, { env: inputEnv }),
   )
 }
-const bad = results.filter((result) => !result.passed || result.exit !== '0x0')
-if (bad.length > 0) {
-  throw new Error(`Windows smoke failed: ${bad.map(({ name, passed, exit }) => `${name} (checks ${passed ? 'pass' : 'fail'}, exit ${exit})`).join('; ')}`)
-}
+requirePassed(results)
 console.log('[smoke-windows] ok')

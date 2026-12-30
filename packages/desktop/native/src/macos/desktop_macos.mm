@@ -22,12 +22,14 @@
 #include <map>
 #include <mutex>
 
+#include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "desktop_platform.h"
 #include "audio_blocks.h"
 #include "capture_image.h"
+#include "early_input.h"
 #include "mic_stream.h"
 #include "godot_appkit.h"
 #include "input_panel.h"
@@ -492,8 +494,9 @@ void remove_window_observers(NSNumber *key) {
 // it is ordered in after its behaviour, its non-activating style or the app's
 // policy changed. Godot orders a sub-window that takes no focus relative to
 // the main window, which puts it on the main window's (desktop) Space.
+// A window with a dialog stays where it is: ordered out, it would lose it.
 void bring_to_active_space(NSWindow *window) {
-	if (window != nil && window.isVisible) {
+	if (window != nil && window.isVisible && !vgd_macos::has_dialog(window)) {
 		NSWindowCollectionBehavior behavior = window.collectionBehavior;
 		[window orderOut:nil];
 		window.collectionBehavior = NSWindowCollectionBehaviorDefault;
@@ -528,7 +531,7 @@ void install_space_placement() {
 	hooks.windows = ^NSArray * {
 		NSMutableArray *shown = [NSMutableArray array];
 		for (NSWindow *window in g_all_spaces_original.keyEnumerator) {
-			if (window.isVisible) {
+			if (window.isVisible && !vgd_macos::has_dialog(window)) {
 				[shown addObject:window];
 			}
 		}
@@ -627,6 +630,27 @@ bool key_code_for(const String &key, UInt32 &code) {
 	return true;
 }
 
+// Seconds from one frame to the next that OS::add_frame_delay() keeps now. Godot also pauses while no window can draw. Then it is
+// longer than this in some apps without the low processor mode, and Godot sleeps for the rest.
+double pause_of_godot() {
+	const godot::OS *os = godot::OS::get_singleton();
+	int64_t microseconds = 0;
+	if (os->is_in_low_processor_usage_mode()) {
+		microseconds = os->get_low_processor_usage_mode_sleep_usec();
+	}
+	const int64_t max_fps = godot::Engine::get_singleton()->get_max_fps();
+	if (max_fps > 0) {
+		microseconds = std::max(microseconds, int64_t(1000000) / max_fps);
+	}
+	return double(microseconds) / 1e6;
+}
+
+// Godot makes a film, or counts its frames and not the time. It does not pause then.
+bool has_fixed_frame_rate() {
+	NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+	return [arguments containsObject:@"--fixed-fps"] || [arguments containsObject:@"--write-movie"];
+}
+
 } // namespace
 
 namespace vgd {
@@ -649,6 +673,15 @@ void core_init(const LaunchSettings &settings) {
 		g_last_other_app = front;
 	}
 	install_app_observers();
+	if (settings.input_before_frame) {
+		vgd_macos::EarlyInputOptions options;
+		options.had_frame = [] { return godot::Engine::get_singleton()->get_process_frames() > 0; };
+		if (settings.input_ends_pause && !has_fixed_frame_rate()) {
+			options.pause = pause_of_godot;
+			options.frames_drawn = [] { return int64_t(godot::Engine::get_singleton()->get_frames_drawn()); };
+		}
+		vgd_macos::early_input_install(options);
+	}
 	if (settings.launch_in_background) {
 		// A prohibited app cannot be activated: Godot's activation when it
 		// shows the main window is refused. finish_launch() restores the
@@ -704,6 +737,7 @@ void shutdown() {
 	}
 	g_observers = nil;
 	vgd_macos::space_placement_uninstall();
+	vgd_macos::early_input_uninstall();
 	if (g_wheel_monitor != nil) {
 		[NSEvent removeMonitor:g_wheel_monitor];
 		g_wheel_monitor = nil;
@@ -760,10 +794,17 @@ PackedStringArray supported_features() {
 		features.push_back("window-minimize-events");
 		features.push_back("tray-template-icon");
 	}
+	if (vgd_macos::early_input_installed()) {
+		features.push_back("input-before-frame");
+	}
+	if (vgd_macos::early_input_ends_pause()) {
+		features.push_back("input-ends-pause");
+	}
 	if (NSApp != nil) {
 		features.push_back("screen-state");
 	}
 	features.push_back("microphone-capture");
+	features.push_back("microphone-list");
 	if (@available(macOS 14.0, *)) {
 		features.push_back("screen-capture");
 	}
@@ -826,7 +867,7 @@ bool order_out_window(int64_t handle) {
 	}
 	// Close any active input panel attached to this parent before hiding it.
 	vgd_macos::input_panel_end_for_parent(window, "parent-hidden");
-	[window orderOut:nil];
+	vgd_macos::order_out(window);
 	return true;
 }
 
@@ -835,11 +876,7 @@ bool order_front_window(int64_t handle, bool make_key) {
 	if (window == nil) {
 		return false;
 	}
-	if (make_key && window.canBecomeKeyWindow) {
-		[window makeKeyAndOrderFront:nil];
-	} else {
-		[window orderFrontRegardless];
-	}
+	vgd_macos::order_front(window, make_key);
 	return true;
 }
 
@@ -2518,26 +2555,36 @@ void mic_feed_buffer(vgd_macos::MicStream *stream, MicWake *wake, AVAudioPCMBuff
 	}
 }
 
+// `fallback` when the object does not have the property.
+template <typename Value>
+Value core_audio_value(AudioObjectID object, AudioObjectPropertySelector selector, Value fallback) {
+	const AudioObjectPropertyAddress address = { selector, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+	Value value = fallback;
+	UInt32 size = sizeof(value);
+	return AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &value) == noErr ? value : fallback;
+}
+
 NSString *core_audio_device_name(AudioDeviceID device) {
-	AudioObjectPropertyAddress name_address = { kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
-		kAudioObjectPropertyElementMain };
-	CFStringRef name = nullptr;
-	UInt32 size = sizeof(name);
-	if (AudioObjectGetPropertyData(device, &name_address, 0, nullptr, &size, &name) != noErr || name == nullptr) {
-		return @"";
-	}
-	return (__bridge_transfer NSString *)name;
+	CFStringRef name = core_audio_value<CFStringRef>(device, kAudioObjectPropertyName, nullptr);
+	return name == nullptr ? @"" : (__bridge_transfer NSString *)name;
 }
 
 AudioDeviceID default_input_device() {
-	AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
+	return core_audio_value<AudioDeviceID>(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultInputDevice, kAudioObjectUnknown);
+}
+
+// Whether a user would call it a microphone. AVAudioEngine has a private aggregate device for itself while it records.
+bool is_microphone(AudioDeviceID device) {
+	const AudioObjectPropertyAddress streams = { kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput,
 		kAudioObjectPropertyElementMain };
-	AudioDeviceID device = kAudioObjectUnknown;
-	UInt32 size = sizeof(device);
-	if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr) {
-		return kAudioObjectUnknown;
+	UInt32 size = 0;
+	if (AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &size) != noErr || size == 0 ||
+			core_audio_value<UInt32>(device, kAudioDevicePropertyIsHidden, 0) != 0) {
+		return false;
 	}
-	return device;
+	CFDictionaryRef parts = core_audio_value<CFDictionaryRef>(device, kAudioAggregateDevicePropertyComposition, nullptr);
+	NSDictionary *aggregate = (__bridge_transfer NSDictionary *)parts;
+	return ![aggregate[@kAudioAggregateDeviceIsPrivateKey] boolValue];
 }
 
 void mic_schedule_restart(int64_t session);
@@ -3207,6 +3254,38 @@ Dictionary microphone_capture_drain(int64_t session) {
 	result["dropped"] = chain ? (int64_t)chain->dropped() : (int64_t)0;
 	result["session"] = session;
 	result["running"] = session != 0 && g_mic_session.load() == session;
+	return result;
+}
+
+Array microphone_devices() {
+	Array result;
+	const AudioObjectPropertyAddress address = { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
+		kAudioObjectPropertyElementMain };
+	UInt32 size = 0;
+	if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &address, 0, nullptr, &size) != noErr) {
+		return result;
+	}
+	std::vector<AudioDeviceID> devices(size / sizeof(AudioDeviceID));
+	if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, devices.data()) != noErr) {
+		return result;
+	}
+	devices.resize(size / sizeof(AudioDeviceID));
+	const AudioDeviceID standard = default_input_device();
+	for (const AudioDeviceID device : devices) {
+		CFStringRef uid = is_microphone(device) ? core_audio_value<CFStringRef>(device, kAudioDevicePropertyDeviceUID, nullptr) : nullptr;
+		if (uid == nullptr) {
+			continue;
+		}
+		Dictionary entry;
+		// The UID can have a serial number or a Bluetooth address in it.
+		entry["id"] = to_godot((__bridge_transfer NSString *)uid).sha256_text();
+		entry["name"] = to_godot(core_audio_device_name(device));
+		if (device == standard) {
+			result.push_front(entry);
+		} else {
+			result.push_back(entry);
+		}
+	}
 	return result;
 }
 

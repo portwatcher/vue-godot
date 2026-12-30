@@ -30,6 +30,9 @@ const {
   GodotWebSocket,
   GodotMessageEvent,
   GodotCloseEvent,
+  GodotBroadcastChannel,
+  GodotMessageChannel,
+  GodotMessagePort,
   installBrowserAPIs,
   installPolyfill,
 } = await import('../dist/index.js')
@@ -56,6 +59,9 @@ const patchedGlobals = [
   'WebSocket',
   'MessageEvent',
   'CloseEvent',
+  'MessageChannel',
+  'MessagePort',
+  'BroadcastChannel',
   'TextDecoder',
   'TextEncoder',
   'setTimeout',
@@ -130,6 +136,9 @@ test('installBrowserAPIs installs missing browser globals', async () => {
     assert.equal(globalThis.File, GodotFile)
     assert.equal(globalThis.FileReader, GodotFileReader)
     assert.equal(globalThis.FormData, GodotFormData)
+    assert.equal(globalThis.MessageChannel, GodotMessageChannel)
+    assert.equal(globalThis.MessagePort, GodotMessagePort)
+    assert.equal(globalThis.BroadcastChannel, GodotBroadcastChannel)
     assert.equal(globalThis.Request, GodotRequest)
     assert.equal(globalThis.WebSocket, GodotWebSocket)
     assert.equal(globalThis.MessageEvent, GodotMessageEvent)

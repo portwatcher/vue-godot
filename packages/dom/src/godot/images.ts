@@ -1,6 +1,6 @@
 import { Callable, DirAccess, FileAccess, Image, ImageTexture, PackedByteArray, ResourceLoader, Texture2D, WorkerThreadPool } from 'godot'
 import { digestSync, GodotTextEncoder } from '@vue-godot/browser'
-import { nextFrame } from '../env.js'
+import { nextFrame, perFrame } from '../env.js'
 import { download, hasBytes, localPath, readFile } from './files.js'
 import type { LoadedImage, Platform, Size } from '../platform.js'
 
@@ -20,9 +20,14 @@ export interface ImageLoaderOptions {
 interface Entry {
   texture: Texture2D
   source: Size
+  /** `svg` can be larger than its source. `resource` is an imported picture of Godot, which has one size. */
+  kind: 'pixels' | 'svg' | 'resource'
   bytes: number
   users: number
 }
+
+/** Bytes of new textures in one frame: one picture of 512 x 512 pixels with alpha. */
+const UPLOAD_BYTES = 1 << 20
 
 /** The files of the disk cache: hash of the address, end of the life, size. */
 const CACHED = /^[\da-f]{64}-(\d+)-(\d+)$/
@@ -88,6 +93,9 @@ class DiskCache {
     this.list().delete(key)
     DirAccess.remove_absolute(`${this.directory}/${file.name}`)
   }
+  has(url: string): boolean {
+    return this.limit > 0 && (this.list().get(hash(url))?.expires ?? 0) > Date.now()
+  }
   read(url: string): Uint8Array | null {
     if (!this.limit) return null
     const key = hash(url)
@@ -138,6 +146,7 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
   const cache = new Map<string, Map<number, Entry>>()
   const running = new Map<string, Promise<unknown>>()
   const queue: (() => void)[] = []
+  const upload = perFrame(UPLOAD_BYTES)
   let [active, total] = [0, 0]
 
   const trim = (limit: number): void => {
@@ -176,14 +185,20 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
     const scale = Math.max(wanted.width / source.width, wanted.height / source.height)
     return Math.max(vector ? -4 : 0, Math.floor(-Math.log2(scale) + 1e-3))
   }
-  const cached = (url: string, fit: (source: Size) => Size | null): Entry | null => {
+  /** The smallest one that is large enough. `exact` when no smaller one would do. */
+  const cached = (url: string, fit: (source: Size) => Size | null): { entry: Entry; exact: boolean } | null => {
     const levels = cache.get(url)
     if (!levels) return null
-    const [{ source }] = levels.values()
-    const wanted = levelFor(source, fit(source), [...levels.keys()].some((level) => level < 0))
-    // The closest one that is large enough.
-    const level = [...levels.keys()].filter((entry) => entry <= wanted).sort((a, b) => b - a)[0]
-    return level === undefined ? null : (levels.get(level) ?? null)
+    const [{ source, kind }] = levels.values()
+    const wanted = levelFor(source, fit(source), kind === 'svg')
+    const level = Math.max(...[...levels.keys()].filter((entry) => entry <= wanted))
+    const entry = levels.get(level)
+    return entry ? { entry, exact: level === wanted || kind === 'resource' } : null
+  }
+  /** Whether the file can be read again without the network. */
+  const isNear = (url: string): boolean => {
+    const path = localPath(resolve(url))
+    return !/^https?:/i.test(path) || disk.has(path)
   }
 
   const fetchPicture = async (url: string): Promise<Uint8Array> => {
@@ -199,7 +214,7 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
       const texture = ResourceLoader.load(path)
       if (!(texture instanceof Texture2D)) throw new Error('The resource is not a picture')
       // Godot has it in its own cache and in its own format.
-      return [0, { texture, source: { width: texture.get_width(), height: texture.get_height() }, bytes: 0, users: 0 }]
+      return [0, { texture, source: { width: texture.get_width(), height: texture.get_height() }, kind: 'resource', bytes: 0, users: 0 }]
     }
     const bytes = /^(res|user):/.test(path) ? readFile(path) : await fetchPicture(path)
     const format = bytes && formatOf(bytes)
@@ -219,13 +234,17 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
       level = levelFor(source, fit(source), false)
       for (let step = 0; step < level; step++) await onWorker(image, 'shrink_x2')
     }
-    return [level, { texture: ImageTexture.create_from_image(image), source, bytes: Number(image.get_data_size()), users: 0 }]
+    const size = Number(image.get_data_size())
+    await upload(size)
+    return [level, { texture: ImageTexture.create_from_image(image), source, kind: format === 'svg' ? 'svg' : 'pixels', bytes: size, users: 0 }]
   }
 
   const load = async (url: string, fit: (source: Size) => Size | null): Promise<LoadedImage> => {
+    let known: ReturnType<typeof cached>
     for (;;) {
-      const known = cached(url, fit)
-      if (known) return use(url, known)
+      known = cached(url, fit)
+      // A picture that is drawn much smaller than it is has jagged edges.
+      if (known && (known.exact || !isNear(url))) return use(url, known.entry)
       const other = running.get(url)
       if (!other) break
       // The same picture twice: the second one waits, then looks again. An error is its own to find.
@@ -242,6 +261,10 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
         const picture = use(url, entry)
         trim(maxBytes)
         return picture
+      } catch (error) {
+        // A `blob:` address can be gone, but its picture is here.
+        if (known) return use(url, known.entry)
+        throw error
       } finally {
         running.delete(url)
         const next = queue.shift()

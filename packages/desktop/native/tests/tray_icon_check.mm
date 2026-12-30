@@ -201,7 +201,7 @@ int main() {
 		btn1.imagePosition = NSImageOnly;
 		btn1.image = make_solid_bitmap_image(44, 44, 255, 0, 0, 255);
 		btn1.imageScaling = NSImageScaleProportionallyUpOrDown;
-		btn1.toolTip = @"Npcify";
+		btn1.toolTip = @"Acme";
 		[win1.contentView addSubview:btn1];
 
 		NSWindow *win2 = [[NSWindow alloc] initWithContentRect:NSMakeRect(200, 900, 22, 22)

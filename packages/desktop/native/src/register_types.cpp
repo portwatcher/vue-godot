@@ -7,6 +7,9 @@
 #include <godot_cpp/godot.hpp>
 
 #include "desktop_platform.h"
+#ifdef __linux__
+#include "linux/support.h"
+#endif
 #include "vuegodot_desktop.h"
 
 using namespace godot;
@@ -30,6 +33,8 @@ static void initialize_vuegodot_desktop(ModuleInitializationLevel p_level) {
 		settings.accessory_policy = String(project_setting("vue_godot_desktop/macos/activation_policy", "regular")) == "accessory";
 		settings.nonactivating_windows = bool(project_setting("vue_godot_desktop/macos/nonactivating_windows", true));
 		settings.full_screen_accessory_switch = bool(project_setting("vue_godot_desktop/macos/full_screen_accessory_switch", true));
+		settings.input_before_frame = bool(project_setting("vue_godot_desktop/macos/input_before_frame", true));
+		settings.input_ends_pause = bool(project_setting("vue_godot_desktop/macos/input_ends_pause", true));
 		vgd::core_init(settings);
 		return;
 	}
@@ -67,6 +72,10 @@ GDExtensionBool GDE_EXPORT vuegodot_desktop_library_init(
 	GDExtensionBinding::InitObject init_obj(p_get_proc_address, p_library, r_initialization);
 	init_obj.register_initializer(initialize_vuegodot_desktop);
 	init_obj.register_terminator(uninitialize_vuegodot_desktop);
+#ifdef __linux__
+	// The events of an X server come only to a program that asks for them.
+	init_obj.register_frame_callback([]() { vgd_linux::hotkey_frame(); });
+#endif
 	init_obj.set_minimum_library_initialization_level(MODULE_INITIALIZATION_LEVEL_CORE);
 	return init_obj.init();
 }

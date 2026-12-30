@@ -1,11 +1,46 @@
 // Reads and changes project.godot and export_presets.cfg as text, so that the
-// rest of a file stays as the editor wrote it.
+// rest of a file stays as the editor wrote it. Reads the .gdextension of an add-on.
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 
 /** One result of a platform's part of `vue-godot doctor`. */
 export interface PlatformDoctorCheck {
   status: 'ok' | 'warning' | 'error'
   label: string
   details: string[]
+}
+
+export function readIfPresent(file: string): string {
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : ''
+}
+
+/** Matches source that opens the microphone as a browser does. */
+export const MICROPHONE_STREAM = /\bgetUserMedia\s*\(\s*\{[^}]*\baudio\b/
+
+/* ------------------------------------------------------------------ */
+/*  .gdextension                                                      */
+/* ------------------------------------------------------------------ */
+
+export interface AddonLibraries {
+  /** Every library that the .gdextension names, from the root of the project. */
+  all: string[]
+  /** The ones of them that are not in the `bin` folder of the add-on. */
+  missing: string[]
+  /** `macos`, `windows` and so on. */
+  systems: string[]
+}
+
+/** The libraries of the add-on in `addonDir`, such as `addons/name`. Null without `addons/name/name.gdextension`. */
+export function addonLibraries(targetDir: string, addonDir: string): AddonLibraries | null {
+  const descriptor = path.join(targetDir, addonDir, `${path.basename(addonDir)}.gdextension`)
+  if (!fs.existsSync(descriptor)) return null
+  const entries = [...fs.readFileSync(descriptor, 'utf-8').matchAll(/^ *(\w+)[\w.]* *= *"res:\/\/([^"\n]+)"/gm)]
+  const all = entries.map((match) => match[2])
+  return {
+    all,
+    missing: all.filter((file) => !file.startsWith(`${addonDir}/bin/`) || !fs.existsSync(path.join(targetDir, ...file.split('/')))),
+    systems: [...new Set(entries.map((match) => match[1]))],
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -80,6 +115,11 @@ export interface ExportPreset {
   index: number
   platform: string
   options: Map<string, string>
+}
+
+/** Whether the preset has a text for the option, not only spaces. */
+export function hasOptionText(preset: ExportPreset, key: string): boolean {
+  return (preset.options.get(key) ?? '').trim() !== ''
 }
 
 export function parseExportPresets(text: string): ExportPreset[] {

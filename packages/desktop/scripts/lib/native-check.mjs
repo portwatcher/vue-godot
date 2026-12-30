@@ -31,7 +31,7 @@ export function runNativeCheck({ name, marker, sources, frameworks, flags = [] }
       { encoding: 'utf-8' },
     )
     if (compile.status !== 0) return { ok: false, failures: [`compile: ${compile.stderr}`] }
-    const run = spawnSync(binary, [], { encoding: 'utf-8', timeout: 60_000 })
+    const run = spawnSync(binary, [], { encoding: 'utf-8', timeout: 180_000 })
     const line = (run.stdout ?? '').split('\n').find((entry) => entry.startsWith(`${marker} `))
     if (!line) return { ok: false, failures: [`no report: ${run.stdout}${run.stderr}`] }
     const report = JSON.parse(line.slice(marker.length + 1))

@@ -1,0 +1,83 @@
+#!/usr/bin/env python
+# Build script of the vuegodot_webrtc GDExtension. Use `npm run build:native
+# --workspace=packages/webrtc`: it builds the Rust core, fetches the pinned
+# godot-cpp and runs this file.
+
+EnsureSConsVersion(4, 0)
+
+env = SConscript("third_party/godot-cpp/SConstruct")
+core = ARGUMENTS.get("core")
+if not core and env["platform"] != "web":
+    raise SystemExit("core=<path of libvuegodot_webrtc_core.a> is required")
+
+# Objects of several platforms live side by side.
+simulator = ".simulator" if env["platform"] == "ios" and env["ios_simulator"] else ""
+env["SHOBJSUFFIX"] = ".%s.%s.%s%s.os" % (env["platform"], env["target"], env["arch"], simulator)
+name = [env["platform"], env["target"]]
+APPLE_FRAMEWORKS = ["Accelerate", "CoreMedia", "CoreVideo", "Foundation", "Metal", "VideoToolbox"]
+if env["platform"] == "android":
+    name.append(env["arch"])
+    # Devices with 16 KB pages refuse a library with 4 KB segments.
+    env.Append(LINKFLAGS=["-static-libstdc++", "-Wl,-z,max-page-size=16384"])
+    # Only the entry function is visible. Without this the linker keeps every function of the core, a third of the file.
+    env.Append(LINKFLAGS=["-Wl,--exclude-libs,ALL"])
+    env.Append(LIBS=["mediandk"])
+
+if env["platform"] == "macos":
+    env.Append(CXXFLAGS=["-fobjc-arc"])
+    # As on Android.
+    env.Append(LINKFLAGS=["-Wl,-exported_symbol,_vuegodot_webrtc_library_init"])
+    for framework in APPLE_FRAMEWORKS:
+        env.Append(LINKFLAGS=["-framework", framework])
+
+if env["platform"] == "linux":
+    name.append(env["arch"])
+    # As on Android. The list is for the templates of the C++ library, which are visible in each object.
+    env.Append(LINKFLAGS=["-Wl,--version-script=linux.map"], LIBS=["dl", "pthread"])
+
+if env["platform"] == "windows":
+    name.append(env["arch"])
+    env.Append(CCFLAGS=["/utf-8", "/permissive-"])
+    # The GUIDs and what Media Foundation has in headers, then what Rust and its crates call.
+    env.Append(LIBS=["mfuuid", "wmcodecdspuuid", "ole32", "kernel32", "ntdll", "userenv", "ws2_32", "dbghelp", "bcrypt", "advapi32", "iphlpapi"])
+    env["no_import_lib"] = True
+
+if env["platform"] == "web":
+    name.append(env["arch"])
+    # Only the entry function is visible, as everywhere.
+    env["LINKFLAGS"] = [flag for flag in env["LINKFLAGS"] if flag != "-sSIDE_MODULE=1"]
+    env.Append(LINKFLAGS=["-sSIDE_MODULE=2", "-sEXPORTED_FUNCTIONS=_vuegodot_webrtc_library_init"])
+
+    def embed(target, source, env):
+        with open(str(target[0]), "w", encoding="utf-8") as header:
+            header.write('static const char BROWSER_JS[] = R"JS(%s)JS";\n' % source[0].get_text_contents())
+
+    env.Append(CPPPATH=["build/web"])
+    env.Command("build/web/browser.h", "src/web/browser.js", embed)
+
+folder = "../addon/vuegodot_webrtc/bin"
+if env["platform"] == "ios":
+    # One slice of the XCFramework that build-native.mjs makes.
+    folder = "build/ios/" + ARGUMENTS["ios_folder"]
+    env.Append(CXXFLAGS=["-fobjc-arc"])
+    env.Append(LINKFLAGS=["-Wl,-exported_symbol,_vuegodot_webrtc_library_init", "-Wl,-dead_strip"])
+    for framework in APPLE_FRAMEWORKS:
+        env.Append(LINKFLAGS=["-framework", framework])
+
+# Each system decodes video in its own way. The folder `copied` is for the ones where Godot cannot use the memory of the decoder.
+# `stepwise` is for the ones that decode in the thread of the caller.
+folders = {
+    "macos": ["apple"],
+    "ios": ["apple"],
+    "android": ["android", "copied"],
+    "linux": ["linux", "stepwise", "copied"],
+    "windows": ["windows", "stepwise", "copied"],
+    # The browser has the core and the decoders.
+    "web": ["web", "copied"],
+}[env["platform"]]
+sources = Glob("src/*.cpp") + [Glob("src/%s/%s" % (folder, kind)) for folder in folders for kind in ["*.cpp", "*.mm"]]
+target = env.File("%s/libvuegodot_webrtc.%s%s" % (folder, ".".join(name), env["SHLIBSUFFIX"]))
+library = env.SharedLibrary(target, source=sources, LIBS=env.get("LIBS", []) + ([env.File(core)] if core else []))
+if core:
+    Depends(library, core)
+Default(library)

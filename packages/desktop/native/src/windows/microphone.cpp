@@ -9,6 +9,7 @@
 
 #include "../desktop_platform.h"
 
+#include <mmdeviceapi.h>
 #include <mmsystem.h>
 #include <winrt/Windows.Devices.Enumeration.h>
 #include <winrt/Windows.Foundation.h>
@@ -29,6 +30,8 @@ namespace {
 
 constexpr unsigned RATE = 16000;
 constexpr ULONGLONG LOST_AFTER_MS = 3000;
+// PKEY_Device_FriendlyName, without the library that has it.
+constexpr PROPERTYKEY FRIENDLY_NAME = { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14 };
 
 struct Buffer {
 	WAVEHDR header{};
@@ -55,6 +58,29 @@ void wake() {
 		g_wake_pending = true;
 		emit_deferred("microphone_capture_ready", g_last_session);
 	}
+}
+
+std::wstring id_of(const winrt::com_ptr<IMMDevice> &device) {
+	LPWSTR id = nullptr;
+	if (!device || FAILED(device->GetId(&id))) {
+		return L"";
+	}
+	const std::wstring result = id;
+	CoTaskMemFree(id);
+	return result;
+}
+
+std::wstring name_of(const winrt::com_ptr<IMMDevice> &device) {
+	winrt::com_ptr<IPropertyStore> properties;
+	PROPVARIANT name;
+	PropVariantInit(&name);
+	std::wstring result;
+	if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, properties.put())) &&
+			SUCCEEDED(properties->GetValue(FRIENDLY_NAME, &name)) && name.vt == VT_LPWSTR) {
+		result = name.pwszVal;
+	}
+	PropVariantClear(&name);
+	return result;
 }
 
 void close_device() {
@@ -278,6 +304,37 @@ Dictionary microphone_capture_drain(int64_t session) {
 	result["dropped"] = g_dropped;
 	result["session"] = session;
 	result["running"] = session != 0 && session == g_session;
+	return result;
+}
+
+Array microphone_devices() {
+	Array result;
+	winrt::com_ptr<IMMDeviceEnumerator> system;
+	winrt::com_ptr<IMMDeviceCollection> devices;
+	UINT count = 0;
+	if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(system.put()))) ||
+			FAILED(system->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, devices.put())) || FAILED(devices->GetCount(&count))) {
+		return result;
+	}
+	// WAVE_MAPPER, which the capture opens, takes this one.
+	winrt::com_ptr<IMMDevice> standard;
+	system->GetDefaultAudioEndpoint(eCapture, eConsole, standard.put());
+	const std::wstring standard_id = id_of(standard);
+	for (UINT i = 0; i < count; i++) {
+		winrt::com_ptr<IMMDevice> device;
+		if (FAILED(devices->Item(i, device.put()))) {
+			continue;
+		}
+		const std::wstring id = id_of(device);
+		Dictionary entry;
+		entry["id"] = String(id.c_str()).sha256_text();
+		entry["name"] = String(name_of(device).c_str());
+		if (id == standard_id) {
+			result.push_front(entry);
+		} else {
+			result.push_back(entry);
+		}
+	}
 	return result;
 }
 

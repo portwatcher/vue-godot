@@ -1,0 +1,5 @@
+# The Rust version of the native core. An app or CI must install the Android
+# targets itself: naming them here would make rustup download them unasked.
+[toolchain]
+channel = "1.94.0"
+profile = "minimal"

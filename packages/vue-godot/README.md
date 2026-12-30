@@ -11,6 +11,7 @@ need to import CLI helpers from scripts.
 ```bash
 npx vue-godot create my-game
 npx vue-godot integrate --html
+npx vue-godot dev
 npx vue-godot gen-types
 npx vue-godot doctor
 ```

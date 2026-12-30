@@ -32,19 +32,29 @@ export function chooseSerial(chosen, list) {
   )
 }
 
+const devices = () => execFileSync(adbPath, ['devices'], { encoding: 'utf-8' })
+
+/** Everything that is connected. `state` is `device` when it can be used. */
+export const listDevices = () =>
+  [...devices().matchAll(/^(\S+)\t(.+)$/gm)].map(([, serial, state]) => ({
+    serial,
+    state: state.trim(),
+  }))
+
 let selected
 
 /** Use this device (`--serial`) for every following command. */
 export function selectDevice(serial) {
-  selected = chooseSerial(serial || process.env.ANDROID_SERIAL, () =>
-    execFileSync(adbPath, ['devices'], { encoding: 'utf-8' }),
-  )
+  selected = chooseSerial(serial || process.env.ANDROID_SERIAL, devices)
 }
 
 function onDevice(args) {
   if (!selected) selectDevice()
   return ['-s', selected, ...args]
 }
+
+/** The program and its arguments, for spawn(). */
+export const adbCommand = (...args) => [adbPath, onDevice(args)]
 
 export const adb = (...args) =>
   execFileSync(adbPath, onDevice(args), { encoding: 'utf-8', maxBuffer })

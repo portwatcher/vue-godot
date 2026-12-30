@@ -7,11 +7,15 @@ use crate::host::Host;
 use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
 use crate::motion::Effects;
+use crate::paint::LateBoxes;
+use crate::places::{Places, RuleSet};
+use crate::quick::QuickMap;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
-use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Sheet};
+use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Reach, Sheet};
 use crate::scroll::Scrolling;
+use crate::select::Selection;
 use crate::value::{self, Rgba, Tok, Toks, Unit};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use taffy::style::Display;
@@ -42,6 +46,9 @@ pub struct Node {
     pub box_parent: NodeId,
     pub layout: Option<Box<BoxState>>,
     pub flags: u8,
+    /// The place that the children have as their parent, and the number of the update that asked for it, 0 is none. See `places.rs`.
+    pub place_below: u64,
+    pub place_update: u32,
 }
 
 /// Elements inside elements. What is deeper has no box, because style and paint call themselves for each level. Chrome
@@ -68,6 +75,11 @@ pub mod flag {
     pub const MOVING: u8 = 128;
 }
 
+/// Whether the slot of a node waits for another one. `NONE` is no slot.
+pub fn is_gone(nodes: &[Node], node: NodeId) -> bool {
+    nodes.get(node as usize).is_some_and(|slot| slot.flags & flag::LIVE == 0)
+}
+
 /// What the host shows in the content box of a node.
 pub mod hosted {
     pub const PICTURE: u8 = 1;
@@ -77,9 +89,10 @@ pub mod hosted {
 #[derive(PartialEq, Eq, Hash)]
 struct ShareKey {
     parent: usize,
-    rules: Vec<u32>,
+    rules: RuleSet,
     /// Bits of the size of the container, for the `cq*` units.
     container: [u32; 2],
+    pseudo: u8,
     /// Tag kind and size hints that change the result without a rule.
     extra: u64,
 }
@@ -99,12 +112,19 @@ pub struct Shared {
     pub atom: Atom,
 }
 
+/// Family, weight, italic and language.
+pub type FontKey = (Rc<str>, u16, bool, Rc<str>);
+
 pub struct Engine {
     pub atoms: Atoms,
     strings: Vec<Shared>,
     pub sheet: Sheet,
     pub nodes: Vec<Node>,
     free: Vec<NodeId>,
+    /// Boxes that are gone. To give their memory back takes longer than to take a page away, so it waits for `sweep`.
+    old_boxes: Vec<Box<BoxState>>,
+    /// Free nodes that still hold their attributes, text and style.
+    old_nodes: Vec<NodeId>,
     /// Public ids from the renderer to node slots.
     pub ids: Vec<NodeId>,
     pub root: NodeId,
@@ -114,18 +134,27 @@ pub struct Engine {
     /// `env(safe-area-inset-*)`: top, right, bottom, left.
     safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
-    share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
+    share: QuickMap<ShareKey, (Rc<Style>, Rc<Style>)>,
+    pub places: Places,
+    /// The style that `cascade` makes asked for an attribute, so it is only for this element.
+    asked_attr: Cell<bool>,
+    /// The names in every `attr()` that a style used so far.
+    attrs_asked: RefCell<HashSet<Rc<str>>>,
     /// Elements with a change in them since the last restyle, for `:has()`.
     changed_in: Vec<NodeId>,
-    pub fonts: HashMap<(Rc<str>, u16, bool, Rc<str>), u32>,
+    pub fonts: HashMap<FontKey, u32>,
+    /// The fonts of the last texts, see `font_of`. Who takes something out of `fonts` has to empty this too.
+    pub(crate) last_fonts: Vec<(FontKey, u32)>,
     pub host: Box<dyn Host>,
     pub rem: f32,
     /// `overflow` of `html` and `body`: the first that is set belongs to the page.
     pub page_overflow: [taffy::geometry::Point<taffy::style::Overflow>; 2],
-    /// Background of `html` and `body`: the first that is set covers the page.
-    pub canvas: [Rgba; 2],
+    /// What the last paint drew as the background of the page, see `page_background`.
+    pub canvas: (NodeId, Rgba),
+    pub(crate) late: LateBoxes,
     pub scroll: Scrolling,
     pub input: Input,
+    pub(crate) selection: Selection,
     /// Elements with a running transition or animation, and the time of the last frame.
     pub moving: Vec<NodeId>,
     pub motion_now: f64,
@@ -141,11 +170,17 @@ pub struct Engine {
     pub paint_dirty: bool,
     /// A style with a counter was seen.
     pub uses_counters: bool,
+    /// The numbers of list items, as they show.
+    pub markers: QuickMap<NodeId, Rc<str>>,
+    /// The list items with rules for `::marker`.
+    pub(crate) marker_styles: QuickMap<NodeId, Rc<Style>>,
     /// Nodes that show an SVG document with animations, and when they were last drawn.
     pub moving_pictures: Vec<NodeId>,
     pub pictures_at: f64,
     blank: Rc<Style>,
     pub stats: Stats,
+    /// Memory for lines, see `Engine::keep_lines`. As many as boxes with text were in each other.
+    pub(crate) spare_lines: Vec<crate::layout::Lines>,
     /// The search for a baseline laid out a box again.
     pub(crate) boxes_moved: bool,
     /// Text that the last call through the C ABI returned.
@@ -168,7 +203,7 @@ pub const PAGE_VISIBLE: taffy::geometry::Point<taffy::style::Overflow> =
     taffy::geometry::Point { x: taffy::style::Overflow::Visible, y: taffy::style::Overflow::Visible };
 
 pub struct Names {
-    body: Atom,
+    pub body: Atom,
     /// The `type` attribute.
     pub kind: Atom,
     pub input: Atom,
@@ -178,9 +213,14 @@ pub struct Names {
     pub select: Atom,
     pub svg: Atom,
     pub fieldset: Atom,
+    details: Atom,
+    summary: Atom,
     pub legend: Atom,
     pub option: Atom,
     pub optgroup: Atom,
+    /// `<ol>`, `<ul>` and `<menu>`.
+    pub lists: [Atom; 3],
+    li: Atom,
     class: Atom,
     lang: Atom,
     style: Atom,
@@ -249,9 +289,13 @@ impl Engine {
             select: a("select"),
             svg: a("svg"),
             fieldset: a("fieldset"),
+            details: a("details"),
+            summary: a("summary"),
             legend: a("legend"),
             option: a("option"),
             optgroup: a("optgroup"),
+            lists: [a("ol"), a("ul"), a("menu")],
+            li: a("li"),
             state_attrs: vec![
                 (a("disabled"), state::DISABLED),
                 (a("checked"), state::CHECKED),
@@ -268,21 +312,30 @@ impl Engine {
             sheet: Sheet::default(),
             nodes: Vec::new(),
             free: Vec::new(),
+            old_boxes: Vec::new(),
+            old_nodes: Vec::new(),
             ids: Vec::new(),
             root: NONE,
             env: Env { width: 412.0, height: 915.0, dark: false, reduced_motion: false, hover: false },
             pixel_ratio: 1.0,
             safe_area: [0.0; 4],
             calcs: Rc::default(),
-            share: HashMap::new(),
+            asked_attr: Cell::new(false),
+            attrs_asked: RefCell::default(),
+            share: QuickMap::default(),
+            places: Places::default(),
             changed_in: Vec::new(),
             fonts: HashMap::new(),
+            last_fonts: Vec::new(),
+            spare_lines: Vec::new(),
             host,
             rem: 16.0,
             page_overflow: [PAGE_VISIBLE; 2],
-            canvas: [Rgba::TRANSPARENT; 2],
+            canvas: (NONE, Rgba::TRANSPARENT),
+            late: LateBoxes::default(),
             scroll: Scrolling::default(),
             input: Input::default(),
+            selection: Selection::default(),
             moving: Vec::new(),
             motion_now: 0.0,
             controls: Vec::new(),
@@ -292,6 +345,8 @@ impl Engine {
             layout_dirty: true,
             paint_dirty: true,
             uses_counters: false,
+            markers: QuickMap::default(),
+            marker_styles: QuickMap::default(),
             moving_pictures: Vec::new(),
             pictures_at: 0.0,
             blank: Rc::new(style::initial(style::initial_text(), None)),
@@ -310,6 +365,13 @@ impl Engine {
         Ok(())
     }
 
+    /// Forgets the rules of every table. The nodes stay as they are, with their scroll positions, texts and the focus, and
+    /// get their styles from the tables that come next.
+    pub fn clear_tables(&mut self) {
+        self.sheet = Sheet::default();
+        self.update_media();
+    }
+
     fn update_media(&mut self) {
         let env = MediaEnv {
             width: self.env.width,
@@ -319,7 +381,8 @@ impl Engine {
             hover: self.env.hover,
         };
         self.sheet.media_on = self.sheet.media.iter().map(|m| media_matches(m, &env)).collect();
-        self.share.clear();
+        self.places.clear();
+        self.forget_shared();
         if self.root != NONE {
             self.mark(self.root, flag::SUBTREE);
         }
@@ -387,6 +450,8 @@ impl Engine {
             box_parent: NONE,
             layout: None,
             flags: flag::LIVE | flag::SUBTREE | flag::BOXES,
+            place_below: 0,
+            place_update: 0,
         };
         match self.free.pop() {
             Some(slot) => {
@@ -449,6 +514,8 @@ impl Engine {
         if old == self.root {
             return;
         }
+        // Also when the old root went into another element, and there was none for a while.
+        self.clear_selection();
         if old != NONE {
             self.forget_subtree(old);
             self.drop_boxes(old);
@@ -483,9 +550,11 @@ impl Engine {
             self.root = NONE;
         }
         let list = &mut self.nodes[parent as usize].children;
-        let at = list.iter().position(|n| *n == before).unwrap_or(list.len());
+        // Most nodes go to the end, and a list can be long.
+        let at = if before == NONE { list.len() } else { list.iter().position(|n| *n == before).unwrap_or(list.len()) };
         list.insert(at, child);
         self.nodes[child as usize].parent = parent;
+        self.follow_child(parent, child, at, true);
         self.follow_document(parent);
         // A move below the same parent changes a style only where a rule looks at the order.
         if !stays {
@@ -546,6 +615,58 @@ impl Engine {
         self.sheet.has_subjects = subjects;
     }
 
+    /// What a change beyond the element itself can restyle, as `node` is now: before or after the change.
+    fn reach_of(&self, node: NodeId, asked: &[u32]) -> u8 {
+        let mut reached = 0;
+        if asked.is_empty() || self.is_marked(node) {
+            return 0;
+        }
+        for part in asked.iter().map(|index| &self.sheet.asked[*index as usize]) {
+            if reached | part.reached != reached && matches(self, &part.selector, node, None) {
+                reached |= part.reached;
+            }
+        }
+        reached
+    }
+
+    /// The same for a change of these states.
+    fn reach_of_states(&self, node: NodeId, changed: u32) -> u8 {
+        let states = self.sheet.state_reach.iter().enumerate().filter(|(bit, _)| changed & (1 << bit) != 0);
+        states.fold(0, |reached, (_, reach)| reached | reach.always | self.reach_of(node, &reach.asked))
+    }
+
+    /// What a change of this attribute restyles for every element, and the parts of selectors that ask for it.
+    fn asked_for(&self, node: NodeId, name: Atom, classes: &[Atom], id: Atom) -> (u8, Vec<u32>) {
+        let (mut always, mut asked, marked) = (0, Vec::new(), self.is_marked(node));
+        let mut note = |reach: Option<&Reach>| {
+            let Some(reach) = reach else { return };
+            always |= reach.always;
+            if !marked {
+                asked.extend_from_slice(&reach.asked);
+            }
+        };
+        note(self.sheet.attr_reach.get(&name));
+        if let Some(element) = self.element(node) {
+            if name == self.names.class {
+                let old = &element.classes;
+                for class in old.iter().filter(|c| !classes.contains(c)).chain(classes.iter().filter(|c| !old.contains(c))) {
+                    note(self.sheet.class_reach.get(class));
+                }
+            }
+            if name == self.names.id {
+                note(self.sheet.id_reach.get(&element.id));
+                note(self.sheet.id_reach.get(&id));
+            }
+        }
+        (always, asked)
+    }
+
+    /// Whether the element, what is in it and what comes after it are marked already, as in a page that is being built.
+    fn is_marked(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        slot.flags & flag::SUBTREE != 0 && (slot.parent == NONE || self.nodes[slot.parent as usize].flags & flag::SUBTREE != 0)
+    }
+
     fn mark_subject(&mut self, node: NodeId, subjects: &[HasSubject], earlier: bool) {
         // A new element is marked already, with everything below it.
         let known = if self.nodes[node as usize].flags & flag::SUBTREE != 0 { reach::SELF | reach::DESCENDANTS } else { 0 };
@@ -567,6 +688,7 @@ impl Engine {
         let list = &mut self.nodes[parent as usize].children;
         let at = list.iter().position(|n| *n == node).unwrap_or(0);
         list.remove(at);
+        self.follow_child(parent, node, at, false);
         self.nodes[node as usize].parent = NONE;
         self.follow_document(parent);
         self.structure_changed(parent, at);
@@ -608,23 +730,37 @@ impl Engine {
     /// Frees a subtree. A list instead of a call for each level: a document can be deeper than the stack.
     pub fn release(&mut self, node: NodeId) {
         let mut open = vec![node];
+        let (mut moving, mut controls) = (false, false);
         while let Some(node) = open.pop() {
-            self.release_one(node, &mut open);
+            let slot = &self.nodes[node as usize];
+            if slot.flags & flag::LIVE != 0 {
+                moving |= slot.flags & flag::MOVING != 0;
+                controls |= slot.control.is_some();
+                self.release_one(node, &mut open);
+            }
         }
+        // The slots go to other nodes soon, so no list may hold their numbers. One look for all: most of these lists are short, and
+        // a page that goes has thousands of nodes.
+        let nodes = &self.nodes;
+        if moving {
+            self.moving.retain(|n| !is_gone(nodes, *n));
+        }
+        if controls {
+            self.controls.retain(|n| !is_gone(nodes, *n));
+        }
+        self.containers.retain(|n| !is_gone(nodes, *n));
+        self.forget_scroll();
+        self.forget_gestures();
+        self.forget_spots();
     }
 
     fn release_one(&mut self, node: NodeId, open: &mut Vec<NodeId>) {
-        let slot = &mut self.nodes[node as usize];
-        if slot.flags & flag::LIVE == 0 {
-            return;
+        if !self.markers.is_empty() {
+            self.markers.remove(&node);
         }
-        // The slot goes to another node soon, so no list may hold its number.
-        if slot.flags & flag::MOVING != 0 {
-            self.moving.retain(|n| *n != node);
+        if !self.marker_styles.is_empty() {
+            self.marker_styles.remove(&node);
         }
-        self.containers.retain(|n| *n != node);
-        self.forget_scroll(node);
-        self.forget_gestures(node);
         if self.root == node {
             self.root = NONE;
             self.layout_dirty = true;
@@ -636,8 +772,7 @@ impl Engine {
         let slot = &mut self.nodes[node as usize];
         let public = std::mem::take(&mut slot.public);
         let holds = std::mem::take(&mut slot.hosted) != 0;
-        let children = std::mem::take(&mut slot.children);
-        let pseudos = slot.pseudos;
+        open.extend(slot.children.drain(..).chain(slot.pseudos.into_iter().filter(|p| *p != NONE)));
         if public != 0 {
             self.ids[public as usize] = NONE;
         }
@@ -646,24 +781,23 @@ impl Engine {
         }
         // A node that left this subtree a moment ago can still have its box in here.
         self.drop_box(node);
-        open.extend(children.into_iter().chain(pseudos.into_iter().filter(|p| *p != NONE)));
         self.free.push(node);
+        self.old_nodes.push(node);
     }
 
-    pub fn release_box(&mut self, state: BoxState) {
-        for item in [state.item, state.parts, state.front] {
-            if item != 0 {
-                self.host.free_item(item);
+    /// Gives back the memory of up to `most` boxes, and of as many nodes, that are gone. Returns how many wait at most.
+    pub fn sweep(&mut self, most: usize) -> usize {
+        self.old_boxes.truncate(self.old_boxes.len().saturating_sub(most));
+        let rest = self.old_nodes.len().saturating_sub(most);
+        for node in self.old_nodes.drain(rest..) {
+            let slot = &mut self.nodes[node as usize];
+            // It can be another node again.
+            if slot.flags & flag::LIVE == 0 {
+                (slot.element, slot.text, slot.inline, slot.children) = (None, None, None, Vec::new());
+                slot.style = self.blank.clone();
             }
         }
-        if let Some(ifc) = state.ifc {
-            self.free_text(&ifc);
-        }
-        for anonymous in state.anonymous {
-            // Its run list points at nodes that somebody else owns.
-            self.nodes[anonymous as usize].children.clear();
-            self.release(anonymous);
-        }
+        self.old_boxes.len().max(self.old_nodes.len())
     }
 
     pub fn set_text(&mut self, id: u32, text: &str) {
@@ -672,6 +806,7 @@ impl Engine {
             return;
         }
         let old = self.nodes[node as usize].text.replace(text.into());
+        self.follow_text_change(node);
         let parent = self.nodes[node as usize].parent;
         if parent != NONE {
             if old.is_none_or(|t| t.is_empty()) != text.is_empty() {
@@ -693,25 +828,26 @@ impl Engine {
         if node == NONE || self.nodes[node as usize].element.is_none() {
             return;
         }
-        let mut reached = self.sheet.attr_reach.get(&name).copied().unwrap_or(0);
+        let mut classes: Vec<Atom> = Vec::new();
+        if name == self.names.class {
+            for word in value.unwrap_or("").split_ascii_whitespace() {
+                let atom = self.atoms.intern(word);
+                if !classes.contains(&atom) {
+                    classes.push(atom);
+                }
+            }
+        }
+        let is_id = name == self.names.id;
+        let id_atom = if is_id { self.atoms.intern(value.unwrap_or("")) } else { 0 };
+        let (mut reached, asked) = self.asked_for(node, name, &classes, id_atom);
+        reached |= self.reach_of(node, &asked);
+        if self.attrs_asked.borrow().contains(&**self.atoms.name(name)) {
+            reached |= reach::SELF;
+        }
         if name == self.names.style {
             self.nodes[node as usize].inline =
                 value.filter(|v| !v.trim().is_empty()).map(|v| parse_inline(v, &mut self.atoms));
             reached |= reach::SELF;
-        }
-        if name == self.names.class {
-            let mut next: Vec<Atom> = Vec::new();
-            for word in value.unwrap_or("").split_whitespace() {
-                let atom = self.atoms.intern(word);
-                if !next.contains(&atom) {
-                    next.push(atom);
-                }
-            }
-            let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
-            let old = std::mem::replace(&mut element.classes, next.clone());
-            for class in old.iter().filter(|c| !next.contains(c)).chain(next.iter().filter(|c| !old.contains(c))) {
-                reached |= self.sheet.class_reach.get(class).copied().unwrap_or(0);
-            }
         }
         if name == self.names.width || name == self.names.height {
             reached |= reach::SELF;
@@ -726,20 +862,26 @@ impl Engine {
         if let Some((_, bit)) = self.names.state_attrs.iter().find(|(n, _)| *n == name) {
             let bit = *bit;
             self.set_state(id, bit, value.is_some());
+            if bit == state::OPEN && self.element(node).is_some_and(|e| e.tag == self.names.details) {
+                self.dirty_boxes(node);
+            }
         }
-        let is_id = name == self.names.id;
-        let id_atom = if is_id { self.atoms.intern(value.unwrap_or("")) } else { 0 };
+        // `start`, `reversed` and `value` give other numbers.
+        if self.uses_counters && self.element(node).is_some_and(|e| e.tag == self.names.li || self.names.lists.contains(&e.tag)) {
+            self.layout_dirty = true;
+        }
         let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
         if is_id {
-            for id in [std::mem::replace(&mut element.id, id_atom), id_atom] {
-                reached |= self.sheet.id_reach.get(&id).copied().unwrap_or(0);
-            }
+            element.id = id_atom;
+        }
+        if name == self.names.class {
+            element.classes = classes;
         }
         element.attrs.retain(|(n, _)| *n != name);
         if let Some(value) = &shared {
             element.attrs.push((name, value.clone()));
         }
-        self.invalidate(node, reached);
+        self.invalidate(node, reached | self.reach_of(node, &asked));
         if name == self.names.kind && self.nodes[node as usize].control.is_some() {
             // Check boxes and radio buttons can have `::before` and `::after`, like a plain box.
             let is_input = self.element(node).is_some_and(|e| e.tag == self.names.input);
@@ -775,12 +917,13 @@ impl Engine {
     }
 
     pub fn set_state_of(&mut self, node: NodeId, bits: u32, on: bool) {
-        let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
-        let next = if on { element.state | bits } else { element.state & !bits };
-        let changed = next ^ element.state;
-        element.state = next;
-        let reached = (0..32).filter(|b| changed & (1 << b) != 0).fold(0, |r, b| r | self.sheet.state_reach[b]);
-        self.invalidate(node, reached);
+        let Some(old) = self.element(node).map(|e| e.state) else { return };
+        let next = if on { old | bits } else { old & !bits };
+        let reached = self.reach_of_states(node, old ^ next);
+        if let Some(element) = self.nodes[node as usize].element.as_mut() {
+            element.state = next;
+        }
+        self.invalidate(node, reached | self.reach_of_states(node, old ^ next));
     }
 
     fn invalidate(&mut self, node: NodeId, reached: u8) {
@@ -789,17 +932,22 @@ impl Engine {
         } else if reached & reach::SELF != 0 {
             self.mark(node, flag::STYLE);
         }
-        if reached & reach::SIBLINGS != 0 {
-            let parent = self.nodes[node as usize].parent;
-            if parent != NONE {
-                for index in 0..self.nodes[parent as usize].children.len() {
-                    let sibling = self.nodes[parent as usize].children[index];
-                    self.mark(sibling, flag::SUBTREE);
+        let parent = self.nodes[node as usize].parent;
+        if reached & (reach::SIBLINGS | reach::NEXT) != 0 && parent != NONE {
+            let list = &self.nodes[parent as usize].children;
+            for index in list.iter().position(|n| *n == node).map_or(0, |at| at + 1)..list.len() {
+                let sibling = self.nodes[parent as usize].children[index];
+                if self.element(sibling).is_none() {
+                    continue;
+                }
+                self.mark(sibling, flag::SUBTREE);
+                if reached & reach::SIBLINGS == 0 {
+                    break;
                 }
             }
         }
         if reached & reach::ANCESTORS != 0 {
-            self.note_change(self.nodes[node as usize].parent);
+            self.note_change(parent);
         }
     }
 
@@ -822,12 +970,19 @@ impl Engine {
         }
         self.mark_subjects();
         // Most of the shared styles belong to a page that is gone.
-        if self.share.len() > 4096.max(2 * (self.nodes.len() - self.free.len())) {
-            self.share.clear();
+        if self.share.len().max(self.places.set_count()) > 4096.max(2 * (self.nodes.len() - self.free.len())) {
+            self.forget_shared();
         }
         self.sweep_calcs();
         let blank = self.blank.clone();
+        self.places.next_update();
         self.restyle_node(self.root, &blank, false, 0);
+    }
+
+    /// The key of a shared style is the address of its rules, so both go together.
+    fn forget_shared(&mut self) {
+        self.share.clear();
+        self.places.forget_rules();
     }
 
     /// Forgets the `calc()` values that no style has. Movements and changing styles make new ones all the time.
@@ -836,7 +991,7 @@ impl Engine {
         if !calcs.borrow().is_full() {
             return;
         }
-        self.share.clear();
+        self.forget_shared();
         let mut seen: HashSet<*const Style> = HashSet::new();
         let mut used = HashSet::new();
         for node in &self.nodes {
@@ -868,10 +1023,11 @@ impl Engine {
             self.nodes[node as usize].style = parent_style.clone();
             return;
         }
-        let deep = flags & flag::SUBTREE != 0;
+        let mut deep = flags & flag::SUBTREE != 0;
         let mut below = deep;
         if force || flags & (flag::STYLE | flag::SUBTREE) != 0 {
             let old = self.nodes[node as usize].style.clone();
+            self.enter_place(node);
             let next = self.compute(node, parent_style, 0).unwrap_or_else(|| self.blank.clone());
             let next = self.move_to_page(node, next);
             let next = if self.nodes[node as usize].flags & flag::TOP != 0 { Self::lifted(next) } else { next };
@@ -879,7 +1035,9 @@ impl Engine {
             let next = self.move_to(node, next);
             if !Rc::ptr_eq(&old, &next) {
                 let blockifies = |s: &Style| matches!(s.layout.display, Display::Flex | Display::Grid);
+                // `direction` is inherited like a text, but it is a part of the layout for Taffy.
                 below |= old.text != next.text
+                    || old.layout.direction != next.layout.direction
                     || old.vars != next.vars
                     || blockifies(&old) != blockifies(&next);
                 self.changed(node, &old, &next);
@@ -893,11 +1051,16 @@ impl Engine {
                 let rem = self.nodes[node as usize].style.text.size;
                 if rem != self.rem {
                     self.rem = rem;
-                    self.share.clear();
-                    below = true;
+                    self.forget_shared();
+                    // Also below an element that has the same style as before.
+                    (deep, below) = (true, true);
                 }
             }
             self.restyle_pseudos(node);
+            if self.nodes[node as usize].style.list_item || !self.marker_styles.is_empty() {
+                self.restyle_marker(node);
+            }
+            self.leave_place();
             // The rules of the parts can change without the style of the control.
             if self.parts_of(node).is_some() {
                 self.redraw(node);
@@ -916,7 +1079,20 @@ impl Engine {
         }
     }
 
-    /// `overflow` and the background of `html`, or else of `body`, belong to the whole page.
+    /// The `body` of the page, if it has one.
+    pub fn body(&self) -> NodeId {
+        let is_body = |n: &&NodeId| self.nodes[**n as usize].element.as_ref().is_some_and(|e| e.tag == self.names.body);
+        let children = self.nodes.get(self.root as usize).map_or(&[][..], |root| &root.children);
+        children.iter().find(is_body).copied().unwrap_or(NONE)
+    }
+
+    /// The background of `html`, or else of `body`, belongs to the whole page. Without one the node is `NONE`.
+    pub fn page_background(&self) -> (NodeId, Rgba) {
+        let shown = |node: NodeId| self.nodes.get(node as usize).map(|n| (node, n.style.background)).filter(|(_, color)| color.a > 0.0);
+        shown(self.root).or_else(|| shown(self.body())).unwrap_or((NONE, Rgba::TRANSPARENT))
+    }
+
+    /// `overflow` of `html`, or else of `body`, belongs to the whole page.
     fn move_to_page(&mut self, node: NodeId, style: Rc<Style>) -> Rc<Style> {
         let is_body = self.nodes[node as usize].parent == self.root
             && self.nodes[node as usize].element.as_ref().is_some_and(|e| e.tag == self.names.body);
@@ -928,9 +1104,6 @@ impl Engine {
         if slot == 0 || self.page_overflow[0] == PAGE_VISIBLE {
             self.page_overflow[slot] = std::mem::replace(&mut own.layout.overflow, PAGE_VISIBLE);
             own.clips = false;
-        }
-        if slot == 0 || self.canvas[0].a == 0.0 {
-            self.canvas[slot] = std::mem::replace(&mut own.background, Rgba::TRANSPARENT);
         }
         Rc::new(own)
     }
@@ -961,6 +1134,12 @@ impl Engine {
                 self.forget_size(child);
             }
         }
+    }
+
+    /// Whether a box out of the flow that was inline-level is next to the blocks of `node`, in no line.
+    fn has_loose_inline(&self, node: NodeId) -> bool {
+        let boxes = self.nodes[node as usize].layout.as_ref().map_or(&[][..], |l| &l.boxes);
+        boxes.iter().any(|&n| self.nodes[n as usize].style.was_inline)
     }
 
     fn anonymous_style(owner: &Style) -> Rc<Style> {
@@ -1022,6 +1201,7 @@ impl Engine {
 
     pub fn changed(&mut self, node: NodeId, old: &Style, next: &Style) {
         let change = if old.outer != next.outer
+            || old.was_inline != next.was_inline
             || old.floats != next.floats
             || old.layout.display != next.layout.display
             || old.layout.position.is_out_of_flow() != next.layout.position.is_out_of_flow()
@@ -1030,10 +1210,13 @@ impl Engine {
             || old.order != next.order
             || old.text.case != next.text.case
             || old.text.preserve != next.text.preserve
+            || (old.list_item || next.list_item) && old.marker() != next.marker()
             // An anonymous box holds the text.
             || (matches!(next.layout.display, Display::Flex | Display::Grid)
                 && (self.nodes[node as usize].kind == Kind::Pseudo || self.shows_alt(node))
                 && !old.same_layout(next))
+            // An empty line begins elsewhere now, and a box that stands in none gets one. See `collect_boxes`.
+            || (next.text.align.moves() && !old.text.align.moves() && self.has_loose_inline(node))
             // The run list of the block holds the margins and paddings of its inline elements.
             || (self.nodes[node as usize].layout.is_none() && old.layout != next.layout)
         {
@@ -1047,6 +1230,9 @@ impl Engine {
         };
         if !matches!(change, Change::None) {
             self.redraw_drawing(node);
+        }
+        if old.text.is_selectable() != next.text.is_selectable() {
+            self.refresh_selection();
         }
         match change {
             Change::None => {}
@@ -1085,9 +1271,10 @@ impl Engine {
             let slot = &self.nodes[up as usize];
             let (parent, wrapper, anonymous) = (slot.parent, slot.box_parent, slot.kind == Kind::Anonymous);
             self.forget_size(up);
-            // `box_parent` can be out of date until the next layout. The document tree is
-            // always right, so climb that one, and take the anonymous boxes along the way.
-            let wrapped = wrapper != NONE && self.nodes[wrapper as usize].kind == Kind::Anonymous;
+            // `box_parent` can be out of date: until the next layout, and in a text without a box for longer. The document tree is
+            // always right, so climb that one, and take the anonymous boxes along the way. The number of one that is gone can
+            // belong to another box by now, and that one has to stay as it is, because nothing would lay it out again.
+            let wrapped = wrapper != NONE && self.nodes[wrapper as usize].kind == Kind::Anonymous && self.is_inside(up, self.nodes[wrapper as usize].box_parent);
             if wrapped {
                 self.forget_size(wrapper);
             }
@@ -1109,14 +1296,17 @@ impl Engine {
     /// Computed style of an element (`pseudo` 0) or one of its pseudo elements.
     pub fn compute(&mut self, node: NodeId, parent: &Rc<Style>, pseudo: u8) -> Option<Rc<Style>> {
         self.stats.styled += 1;
-        let matched = self.match_rules(node, pseudo);
-        if pseudo != 0 && matched.is_empty() {
+        let matched = self.rules_of(node, pseudo);
+        if pseudo != 0 && matched.ids().is_empty() {
+            return None;
+        }
+        // `::before` and `::after` make no box without a `content`, and a reset gives every element rules for them.
+        if matches!(pseudo, 1 | 2) && !matched.ids().iter().any(|r| self.sheet.rules[*r as usize].has_content) {
             return None;
         }
         let inline = if pseudo == 0 { self.nodes[node as usize].inline.clone() } else { None };
         let alt = pseudo == 0 && self.shows_alt(node);
         let replaced = pseudo == 0 && (alt || self.nodes[node as usize].flags & flag::REPLACED != 0);
-        let uses_attr = pseudo != 0;
         let mut hints = if replaced { self.size_hints(node) } else { [None; 3] };
         if alt {
             // `layout_alt` uses the ratio: the text can need more room than it gives.
@@ -1127,13 +1317,12 @@ impl Engine {
             container: container.map(f32::to_bits),
             parent: Rc::as_ptr(parent) as usize,
             rules: matched,
-            extra: u64::from(replaced)
-                | (u64::from(pseudo) << 1)
-                | hints.iter().fold(0u64, |h, v| h.wrapping_mul(1_000_003) ^ u64::from(v.map_or(1, f32::to_bits))) << 4,
+            pseudo,
+            extra: u64::from(replaced) | hints.iter().fold(0u64, |h, v| h.wrapping_mul(1_000_003) ^ u64::from(v.map_or(1, f32::to_bits))) << 1,
         };
         let own_language = pseudo == 0 && self.nodes[node as usize].element.as_ref().is_some_and(|e| e.attrs.iter().any(|(name, _)| *name == self.names.lang));
         // The root is a block without a word in the style sheet, unlike its children with the same style.
-        let sharable = inline.is_none() && !uses_attr && !alt && !own_language && node != self.root;
+        let sharable = inline.is_none() && !alt && !own_language && node != self.root;
         if sharable {
             if let Some((_, style)) = self.share.get(&key) {
                 self.stats.shared += 1;
@@ -1141,8 +1330,9 @@ impl Engine {
             }
         }
         let decls: Vec<(Rc<[Decl]>, bool)> =
-            key.rules.iter().map(|r| &self.sheet.rules[*r as usize]).map(|r| (r.decls.clone(), r.has_important)).collect();
-        let mut style = self.cascade(node, parent, &key.rules, &decls, inline.as_deref(), pseudo, replaced && !alt, hints, container);
+            key.rules.ids().iter().map(|r| &self.sheet.rules[*r as usize]).map(|r| (r.decls.clone(), r.has_important)).collect();
+        self.asked_attr.set(false);
+        let mut style = self.cascade(node, parent, key.rules.ids(), &decls, inline.as_deref(), pseudo, replaced && !alt, hints, container);
         // What does not fit into a picture is cut off, also when it is a text.
         style.clips |= alt;
         if alt && style.outer == Outer::Inline && style.layout.display == Display::Block {
@@ -1150,8 +1340,9 @@ impl Engine {
             style.layout.size = taffy::geometry::Size::auto();
         }
         let style = Rc::new(style);
-        self.uses_counters |= style.counters.is_some();
-        if sharable {
+        self.uses_counters |= style.counters.is_some() || crate::lists::counts(&style);
+        // Every element with this key asks for the same attributes, so none of them finds a style here.
+        if sharable && !self.asked_attr.get() {
             self.share.insert(key, (parent.clone(), style.clone()));
         }
         Some(style)
@@ -1175,41 +1366,6 @@ impl Engine {
             _ => None,
         };
         [width, height, ratio]
-    }
-
-    /// Rule ids in cascade order, lowest priority first.
-    fn match_rules(&self, node: NodeId, pseudo: u8) -> Vec<u32> {
-        let Some(element) = self.element(node) else { return Vec::new() };
-        let buckets = &self.sheet.buckets[pseudo as usize];
-        let mut found: Vec<(u32, u32, u32)> = Vec::with_capacity(32);
-        let mut check = |list: &[crate::table::IndexedSelector]| {
-            for entry in list {
-                let rule = &self.sheet.rules[entry.rule as usize];
-                if self.sheet.media_on[rule.media as usize]
-                    && matches(self, &entry.selector, node, None)
-                    && (rule.container == 0 || self.container_holds(rule.container, node, pseudo))
-                {
-                    found.push((rule.layer, entry.selector.specificity, entry.rule));
-                }
-            }
-        };
-        if element.id != 0 {
-            buckets.ids.get(&element.id).map(|l| check(l));
-        }
-        for class in &element.classes {
-            buckets.classes.get(class).map(|l| check(l));
-        }
-        buckets.types.get(&element.tag).map(|l| check(l));
-        check(&buckets.other);
-        found.sort_unstable();
-        // One rule can match through several of its selectors: the most specific one counts.
-        let mut out: Vec<u32> = Vec::with_capacity(found.len());
-        for (index, (_, _, rule)) in found.iter().enumerate() {
-            if !found[index + 1..].iter().any(|(_, _, later)| later == rule) {
-                out.push(*rule);
-            }
-        }
-        out
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1392,6 +1548,12 @@ impl Engine {
             let side = ["safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left"].iter().position(|n| *n == key)?;
             return Some(Rc::new([Tok::Dim(self.safe_area[side], Unit::Px)]));
         }
+        if function == "attr" {
+            self.asked_attr.set(true);
+            if !self.attrs_asked.borrow().contains(key) {
+                self.attrs_asked.borrow_mut().insert(key.into());
+            }
+        }
         let atom = self.atoms.get(key)?;
         if function == "attr" {
             let (_, value) = self.element(node)?.attrs.iter().find(|(n, _)| *n == atom)?;
@@ -1421,16 +1583,28 @@ impl Engine {
         self.element(node).is_some_and(|e| e.tag == self.names.br)
     }
 
+    /// The only child of a closed `<details>` that shows, its first `<summary>`, or `NONE` when it has none. A rule cannot hide a
+    /// text, and one with `:first-of-type` would look at the siblings of every new node of a document.
+    pub fn only_child(&self, node: NodeId) -> Option<NodeId> {
+        let has_tag = |node: NodeId, tag: Atom| self.element(node).is_some_and(|e| e.tag == tag);
+        if !has_tag(node, self.names.details) || self.has_state(node, state::OPEN) {
+            return None;
+        }
+        Some(self.nodes[node as usize].children.iter().copied().find(|n| has_tag(*n, self.names.summary)).unwrap_or(NONE))
+    }
+
     /// Flat list of the nodes that make boxes or inline content under `node`.
     pub fn flat_children(&self, node: NodeId, out: &mut Vec<NodeId>) {
         let slot = &self.nodes[node as usize];
         if slot.pseudos[0] != NONE {
             out.push(slot.pseudos[0]);
         }
+        let only = self.only_child(node);
         for &child in &slot.children {
             let child_slot = &self.nodes[child as usize];
             match child_slot.kind {
                 Kind::Comment => {}
+                _ if only.is_some_and(|only| only != child) => {}
                 Kind::Text => out.push(child),
                 // The root collects the top layer.
                 _ if child_slot.flags & flag::TOP != 0 => {}
@@ -1457,9 +1631,9 @@ impl Engine {
 
     /// Removes the box of `node` and the boxes below it. The nodes stay.
     pub fn drop_box(&mut self, node: NodeId) {
-        if let Some(mut state) = self.nodes[node as usize].layout.take() {
+        if let Some(state) = self.nodes[node as usize].layout.take() {
             // The parent goes first: Godot looks for a child in the list of its parent, one by one.
-            for item in [std::mem::take(&mut state.item), std::mem::take(&mut state.parts), std::mem::take(&mut state.front)] {
+            for item in [state.sleeve.as_ref().map_or(0, |s| s.item), state.item, state.parts, state.front] {
                 if item != 0 {
                     self.host.free_item(item);
                 }
@@ -1472,7 +1646,15 @@ impl Engine {
             for &anonymous in &state.anonymous {
                 self.drop_box(anonymous);
             }
-            self.release_box(*state);
+            if let Some(ifc) = &state.ifc {
+                self.free_text(ifc);
+            }
+            for &anonymous in &state.anonymous {
+                // Its run list points at nodes that somebody else owns.
+                self.nodes[anonymous as usize].children.clear();
+                self.release(anonymous);
+            }
+            self.old_boxes.push(state);
         }
         self.nodes[node as usize].box_parent = NONE;
     }
@@ -1484,7 +1666,11 @@ impl Engine {
             self.stats.boxes_built += 1;
             self.collect_boxes(node);
         }
-        let count = self.nodes[node as usize].layout.as_ref().map_or(0, |l| l.boxes.len());
+        let count = match self.nodes[node as usize].layout.as_deref() {
+            // A change drops the sizes of every box around it, so nothing changed in a box that still knows its size.
+            Some(state) if state.cache.is_empty() => state.boxes.len(),
+            _ => 0,
+        };
         for index in 0..count {
             let child = self.nodes[node as usize].layout.as_ref().map_or(NONE, |l| l.boxes[index]);
             if child != NONE {
@@ -1521,6 +1707,10 @@ impl Engine {
                 legend = at.map_or(NONE, |at| flat.remove(at));
             }
             let style = self.nodes[node as usize].style.clone();
+            // A marker inside is the start of the first line.
+            if kind == Kind::Element && !self.shows_alt(node) && style.marker().is_some_and(|m| m.inside) {
+                flat.insert(0, node);
+            }
             let items = matches!(style.layout.display, Display::Flex | Display::Grid) && kind != Kind::Anonymous;
             let own_text = kind == Kind::Pseudo || self.shows_alt(node);
             // The text of a flex or grid box is an item, also where the text is no node.
@@ -1542,12 +1732,14 @@ impl Engine {
                 let mixed = items || !top.is_empty() || flat.iter().any(|n| blocky(self, *n));
                 if mixed {
                     let mut run: Vec<NodeId> = Vec::new();
-                    let mut flush = |e: &mut Engine, run: &mut Vec<NodeId>, boxes: &mut Vec<NodeId>| {
-                        let visible = run.iter().any(|n| {
+                    let visible = |e: &Engine, run: &[NodeId]| {
+                        run.iter().any(|n| {
                             let s = &e.nodes[*n as usize];
                             s.kind != Kind::Text || s.style.text.preserve || s.text.as_deref().is_some_and(|t| !t.trim().is_empty())
-                        });
-                        if visible {
+                        })
+                    };
+                    let mut flush = |e: &mut Engine, run: &mut Vec<NodeId>, boxes: &mut Vec<NodeId>| {
+                        if visible(e, run) {
                             let anonymous = spare.pop().unwrap_or_else(|| e.alloc(Kind::Anonymous));
                             used.push(anonymous);
                             e.ensure_box(anonymous, node);
@@ -1567,10 +1759,13 @@ impl Engine {
                     };
                     for child in flat {
                         let slot = &self.nodes[child as usize];
-                        let own_box = slot.kind != Kind::Text
-                            && child != node
-                            && (items || slot.style.outer == Outer::Block || slot.style.layout.position.is_out_of_flow());
-                        if own_box {
+                        let is_box = slot.kind != Kind::Text && child != node;
+                        let outside = is_box && slot.style.layout.position.is_out_of_flow();
+                        let own_box = is_box && (items || slot.style.outer == Outer::Block || outside);
+                        // It ends no line, and its place is next to the content before it. An empty line can have its start elsewhere.
+                        if outside && !items && (visible(self, &run) || slot.style.was_inline && style.text.align.moves()) {
+                            run.push(child);
+                        } else if own_box {
                             flush(self, &mut run, &mut boxes);
                             self.ensure_box(child, node);
                             boxes.push(child);

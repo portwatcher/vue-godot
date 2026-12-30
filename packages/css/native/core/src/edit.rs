@@ -10,6 +10,7 @@ use crate::host::{wrap, Run, Seg, TextInput};
 use crate::input::{quoted, Act};
 use crate::keys::Key;
 use crate::style::{Align, Style};
+use crate::units::{from_utf16, join_words, utf16};
 use crate::value::Rgba;
 use std::rc::Rc;
 
@@ -56,8 +57,12 @@ pub struct Control {
     lines: Vec<Line>,
     line_height: f32,
     baseline: f32,
+    /// Top and height of the letters in a line, which are the size of the caret too.
+    letters: [f32; 2],
     text_size: [f32; 2],
     placeholder: bool,
+    /// The ellipsis after a chosen option that does not fit: its part and position in the line.
+    dots: Option<(u32, f32)>,
     color: Rgba,
     shown_for: Option<(Rc<Style>, [f32; 2])>,
     fresh: bool,
@@ -104,24 +109,9 @@ impl Control {
     }
 }
 
-fn utf16(text: &str, byte: usize) -> u32 {
-    text[..byte].encode_utf16().count() as u32
-}
-
-fn from_utf16(text: &str, units: u32) -> usize {
-    let mut seen = 0;
-    for (index, c) in text.char_indices() {
-        if seen >= units {
-            return index;
-        }
-        seen += c.len_utf16() as u32;
-    }
-    text.len()
-}
-
 pub fn run_of<'a>(text: &'a str, font: u32, style: &Style) -> Run<'a> {
     let t = &style.text;
-    Run { text, font, size: t.size, letter_spacing: t.letter_spacing, width: 0.0, features: t.features }
+    Run { text, font, size: t.size, letter_spacing: t.letter_spacing, width: 0.0, features: t.features | t.line_break }
 }
 
 impl Engine {
@@ -130,12 +120,12 @@ impl Engine {
         self.shows_value(node) && !self.is_select(node)
     }
 
-    fn is_select(&self, node: NodeId) -> bool {
+    pub fn is_select(&self, node: NodeId) -> bool {
         self.element(node).is_some_and(|e| e.tag == self.names.select)
     }
 
     /// A control that draws its value: text controls, and `<select>` with the chosen option.
-    fn shows_value(&self, node: NodeId) -> bool {
+    pub fn shows_value(&self, node: NodeId) -> bool {
         self.nodes[node as usize].control.is_some()
             && !self.attribute(node, "type").is_some_and(|t| &*self.tag(node) == "input" && NOT_TEXT.contains(&&*t.to_ascii_lowercase()))
     }
@@ -148,7 +138,7 @@ impl Engine {
         self.nodes.get_mut(node as usize)?.control.as_deref_mut()
     }
 
-    fn is_multiline(&self, node: NodeId) -> bool {
+    pub fn is_multiline(&self, node: NodeId) -> bool {
         &*self.tag(node) == "textarea"
     }
 
@@ -157,7 +147,6 @@ impl Engine {
             for paragraph in control.paragraphs {
                 self.host.free_paragraph(paragraph);
             }
-            self.controls.retain(|n| *n != node);
         }
     }
 
@@ -214,7 +203,7 @@ impl Engine {
         if shown.is_empty() {
             shown.push(select);
         }
-        let labels: Vec<String> = shown.into_iter().map(|n| self.option_label(n)).filter(|l| !l.is_empty()).collect();
+        let labels: Vec<String> = shown.into_iter().map(|n| style.text.case.apply(self.option_label(n), true)).filter(|l| !l.is_empty()).collect();
         let font = self.font_of(style);
         labels.iter().fold(0.0, |widest, label| {
             let (paragraph, width) = self.host.shape(&[run_of(label, font, style)]);
@@ -278,7 +267,7 @@ impl Engine {
         self.mark_empty(node);
         self.redraw_control(node);
         if self.input.focused == node {
-            self.reveal_caret(node);
+            self.reveal_caret(node, false);
             self.sync_text_input(node);
         }
     }
@@ -363,8 +352,24 @@ impl Engine {
         self.report_text_input(node, true);
     }
 
+    /// Whether the user types into the control now.
+    fn takes_typing(&self, node: NodeId) -> bool {
+        node != NONE && self.input.focused == node && self.is_text_control(node) && !self.has_state(node, state::READ_ONLY)
+    }
+
+    /// Where the user types, in the viewport. It moves with the page and not only with the text, so nobody tells it.
+    pub fn typing_caret(&mut self) -> Option<[f32; 4]> {
+        let node = self.input.focused;
+        if !self.takes_typing(node) {
+            return None;
+        }
+        self.update();
+        self.layout_controls();
+        self.caret_rect(node).map(|r| self.map_rect(node, r))
+    }
+
     fn report_text_input(&mut self, node: NodeId, restart: bool) {
-        if node == NONE || self.input.focused != node || !self.is_text_control(node) || self.has_state(node, state::READ_ONLY) {
+        if !self.takes_typing(node) {
             return;
         }
         self.layout_controls();
@@ -398,12 +403,11 @@ impl Engine {
         let apple = cfg!(target_vendor = "apple");
         let m = key.modifiers;
         let (word, line) = if apple { (m.alt, m.meta) } else { (m.ctrl, false) };
-        let primary = if apple { m.meta && !m.ctrl } else { m.ctrl && !m.alt };
         let multiline = self.is_multiline(node);
         let Some(control) = self.control(node) else { return false };
         let (start, end) = control.range();
         let (head, length) = (control.head, control.value.len());
-        if primary && key.key.chars().count() == 1 {
+        if key.is_command() {
             match &*key.key.to_ascii_lowercase() {
                 "a" => self.set_selection(node, 0, length),
                 "c" | "x" => {
@@ -498,13 +502,18 @@ impl Engine {
             }
         };
         let anchor = if m.shift { self.control(node).map_or(target, |c| c.anchor) } else { target };
-        self.set_selection(node, anchor, target);
+        self.select(node, anchor, target, true);
         if key.key == "End" || (line && key.key == "ArrowRight") {
             if let Some(control) = self.control_mut(node) {
                 control.before_break = true;
             }
         }
         true
+    }
+
+    /// The words of a text: pairs of a start and an end, in letters.
+    pub fn words(&mut self, text: &str) -> Vec<u32> {
+        join_words(text, &self.host.breaks(text, true))
     }
 
     /// Next caret position by character or by word.
@@ -517,7 +526,7 @@ impl Engine {
         let offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).chain([text.len()]).collect();
         let at = offsets.partition_point(|o| *o < from) as u32;
         // Word breaks come as pairs of start and end.
-        let breaks = self.host.breaks(&text, word);
+        let breaks = if word { self.words(&text) } else { self.host.breaks(&text, false) };
         let found = if word {
             let mut edges = breaks.chunks_exact(2);
             if forward { edges.find(|w| w[1] > at).map(|w| w[1]) } else { edges.rev().find(|w| w[0] < at).map(|w| w[0]) }
@@ -568,6 +577,23 @@ impl Engine {
         let fields = Self::input_fields(input_type, &text);
         let id = self.public(node);
         self.push_event("beforeinput", id, &fields, Act::Edit { node: id, edit: Edit { input_type, range, text } });
+    }
+
+    /// An edit that a menu of the page makes for the user: over the selection, with the events and the limits of typing, and one
+    /// step to undo. False for a type that is no such edit.
+    pub fn edit_text(&mut self, node: NodeId, input_type: &str, text: &str) -> bool {
+        let Some(kind) = ["deleteByCut", "insertFromPaste"].into_iter().find(|kind| *kind == input_type) else { return false };
+        if node == NONE || !self.is_text_control(node) || self.is_disabled(node) {
+            return true;
+        }
+        self.follow_document(node);
+        let Some((start, end)) = self.control(node).map(|c| c.range()) else { return true };
+        if kind == "insertFromPaste" {
+            self.request_edit(node, kind, (start, end), text.to_string());
+        } else if start < end {
+            self.request_edit(node, kind, (start, end), String::new());
+        }
+        true
     }
 
     fn input_fields(input_type: &str, text: &str) -> String {
@@ -632,7 +658,7 @@ impl Engine {
         control.goal = None;
         self.mark_empty(node);
         self.redraw_control(node);
-        self.reveal_caret(node);
+        self.reveal_caret(node, false);
         self.report_text_input(node, false);
         let id = self.public(node);
         self.push_event("input", id, &Self::input_fields(edit.input_type, &data), Act::None);
@@ -669,13 +695,18 @@ impl Engine {
         }
         self.mark_empty(node);
         self.redraw_control(node);
-        self.reveal_caret(node);
+        self.reveal_caret(node, false);
         self.report_text_input(node, false);
     }
 
     // ---------------------------------------------------------- selection
 
     pub fn set_selection(&mut self, node: NodeId, anchor: usize, head: usize) {
+        self.select(node, anchor, head, false);
+    }
+
+    /// `jumps` is for the keys that move the caret: see `reveal_caret`.
+    fn select(&mut self, node: NodeId, anchor: usize, head: usize, jumps: bool) {
         let Some(control) = self.control_mut(node) else { return };
         let changed = (control.anchor, control.head) != (anchor, head);
         control.anchor = anchor;
@@ -683,7 +714,7 @@ impl Engine {
         control.before_break = false;
         control.last_edit = "";
         self.redraw_control(node);
-        self.reveal_caret(node);
+        self.reveal_caret(node, jumps);
         if changed {
             let id = self.public(node);
             self.push_event("selectionchange", id, "\"data\":null,\"inputType\":\"\"", Act::None);
@@ -717,6 +748,15 @@ impl Engine {
         self.sync_text_input(node);
     }
 
+    /// The place belongs to the selection, or is at its edge.
+    pub fn is_selected(&mut self, node: NodeId, at: [f32; 2]) -> bool {
+        let to = self.offset_at(node, at);
+        self.control(node).is_some_and(|control| {
+            let (start, end) = control.range();
+            start < end && (start..=end).contains(&to)
+        })
+    }
+
     fn next_boundary(&self, node: NodeId, at: usize) -> usize {
         self.control(node).and_then(|c| c.value[at..].chars().next()).map_or(at, |c| at + c.len_utf8())
     }
@@ -742,13 +782,11 @@ impl Engine {
 
     fn offset_at(&mut self, node: NodeId, at: [f32; 2]) -> usize {
         self.layout_controls();
-        let m = self.to_viewport(node);
-        let det = m[0] * m[3] - m[1] * m[2];
-        let (dx, dy) = (at[0] - m[4], at[1] - m[5]);
+        let [x, y] = crate::paint::unmapped(&self.to_viewport(node), at).unwrap_or_default();
         let content = self.content_box(node);
         let scroll = self.scroll_of(node);
-        let x = (m[3] * dx - m[2] * dy) / det - content[0] + scroll[0];
-        let y = (m[0] * dy - m[1] * dx) / det - self.text_top(node) + scroll[1];
+        let x = x - content[0] + scroll[0];
+        let y = y - self.text_top(node) + scroll[1];
         let Some(control) = self.control(node) else { return 0 };
         let line = (y / control.line_height).floor().max(0.0) as usize;
         self.offset_in_line(node, line.min(control.lines.len().saturating_sub(1)), x)
@@ -832,7 +870,9 @@ impl Engine {
             self.host.free_paragraph(paragraph);
         }
         let style_now = if placeholder { &look } else { style };
-        let (above, below, ..) = self.text_extent(style_now);
+        // The value stays as it is typed.
+        let text = style_now.text.case.apply(text, !placeholder);
+        let (above, below, ascent, descent) = self.text_extent(style_now);
         let font = self.font_of(style_now);
         let t = &style_now.text;
         let flags = wrap::COMMIT | wrap::KEEP_SPACES | wrap::ANYWHERE;
@@ -856,6 +896,18 @@ impl Engine {
             }
             from += length + 1;
         }
+        // The chosen option of a `<select>` has one line. Where it is too long, it ends with an ellipsis or is cut off.
+        let mut dots = None;
+        if self.is_select(node) && style.ellipsis && widest > room[0] + 0.5 {
+            if let Some((line, width)) = lines.first_mut().filter(|(line, _)| line.seg != 0) {
+                let paragraph = self.shape_dots(style);
+                paragraphs.push(paragraph);
+                let sign = self.place_dots(paragraph);
+                let kept = self.host.cut(line.seg, (room[0] - sign.width).max(0.0), true);
+                *width = kept + sign.width;
+                dots = Some((sign.handle, kept));
+            }
+        }
         for (line, width) in &mut lines {
             let free = (room[0] - *width).max(0.0);
             line.x = match t.align {
@@ -873,7 +925,9 @@ impl Engine {
         control.paragraphs = paragraphs;
         control.line_height = height;
         control.baseline = above;
+        control.letters = [above - ascent, ascent + descent];
         control.placeholder = placeholder;
+        control.dots = dots;
         control.color = color;
         control.shown_for = Some((style.clone(), room));
         control.fresh = true;
@@ -902,9 +956,9 @@ impl Engine {
         let caret = if control.placeholder { 0 } else { control.caret() };
         let number = control.line_of(caret);
         let line = control.lines.get(number)?;
-        let (start, seg, from, height) = (line.start, line.seg, line.x, control.line_height);
+        let (start, seg, from, height, [above, tall]) = (line.start, line.seg, line.x, control.line_height, control.letters);
         let inside = if seg == 0 || caret <= start { 0.0 } else { self.host.caret_x(seg, (caret - start) as u32) };
-        Some([from + inside, number as f32 * height, 1.0, height])
+        Some([from + inside, number as f32 * height + above, 1.0, tall])
     }
 
     fn map_rect(&self, node: NodeId, r: [f32; 4]) -> [f32; 4] {
@@ -913,13 +967,23 @@ impl Engine {
         crate::paint::bounds(&m, [x, y, x + r[2], y + r[3]])
     }
 
-    fn reveal_caret(&mut self, node: NodeId) {
+    /// Scrolls the caret into the control: as little as it takes, or with `jumps` to the middle when nothing of it shows.
+    fn reveal_caret(&mut self, node: NodeId, jumps: bool) {
         self.update();
         let Some(rect) = self.caret_rect(node) else { return };
         let c = self.content_box(node);
+        // Several lines show in the padding too, one line only between the paddings.
+        let (before, room) = if self.is_multiline(node) {
+            let ([top, _, _, left], port) = (crate::paint::borders(&self.nodes[node as usize].style), self.port(node));
+            ([c[0] - left, c[1] - top], port)
+        } else {
+            ([0.0; 2], [c[2], c[3]])
+        };
         let mut to = self.scroll_of(node);
         for i in 0..2 {
-            to[i] = to[i].min(rect[i]).max(rect[i] + rect[i + 2] - c[i + 2]);
+            let (start, size) = (rect[i] + before[i], rect[i + 2]);
+            let hidden = start + size <= to[i] || start >= to[i] + room[i];
+            to[i] = if jumps && hidden && i == 1 { start + (size - room[i]) / 2.0 } else { to[i].min(start).max(start + size - room[i]) };
         }
         self.scroll_to(node, to);
     }
@@ -969,6 +1033,10 @@ impl Engine {
                 let baseline = self.level(node, top + number as f32 * control.line_height + control.baseline);
                 self.host.draw_text(item, line.seg, left + line.x, baseline, control.color.clamped());
             }
+        }
+        if let (Some((seg, x)), Some(line)) = (control.dots, control.lines.first()) {
+            let baseline = self.level(node, top + control.baseline);
+            self.host.draw_text(item, seg, left + line.x + x, baseline, control.color.clamped());
         }
         if let Some(r) = caret.filter(|_| control.caret_on && from == to) {
             self.host.draw_rect(item, [left + r[0], top + r[1], 1.0, r[3]], tint.clamped());

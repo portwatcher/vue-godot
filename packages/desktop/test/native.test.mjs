@@ -14,7 +14,8 @@ test('without the add-on, native features report missing-plugin where it has the
   assert.throws(() => desktop.registerGlobalHotkey('Ctrl+Alt+Space', {}), (error) => error.code === 'missing-plugin')
   assert.equal(desktop.getDesktopFeatureStatus('secure-storage').state, 'unsupported-platform')
   state().features = new Set(['linux', 'pc'])
-  assert.throws(() => desktop.registerGlobalHotkey('Ctrl+Alt+Space', {}), (error) => error.code === 'unsupported-platform')
+  assert.throws(() => desktop.registerGlobalHotkey('Ctrl+Alt+Space', {}), (error) => error.code === 'missing-plugin')
+  assert.equal(desktop.getDesktopFeatureStatus('all-spaces').state, 'unsupported-platform')
   // Godot features keep working without the add-on.
   assert.equal(desktop.getDesktopFeatureStatus('tray').state, 'supported')
   assert.equal(desktop.activateApp().method, 'display-server')

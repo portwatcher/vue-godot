@@ -73,6 +73,7 @@ public:
 	bool microphone_capture_stop();
 	Dictionary microphone_capture_drain(int64_t session);
 	Dictionary microphone_capture_state() const;
+	Array microphone_devices() const;
 	Dictionary get_screen_state() const;
 	Dictionary screen_capture_status() const;
 	Dictionary screen_capture_request();

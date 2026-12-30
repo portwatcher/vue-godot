@@ -168,3 +168,21 @@ export class GodotEventTarget {
     return !event.defaultPrevented
   }
 }
+
+/**
+ * Sends an event as the browser does: first to the `on…` property of the
+ * target, then to its listeners.
+ */
+export function fireEvent(target: GodotEventTarget, event: GodotEvent): void {
+  event.target = target
+  event.currentTarget = target
+  const handler = Reflect.get(target, `on${event.type}`) as unknown
+  if (typeof handler === 'function') {
+    try {
+      handler.call(target, event)
+    } catch (error) {
+      reportListenerError(error)
+    }
+  }
+  if (!event._stopImmediate) target.dispatchEvent(event)
+}

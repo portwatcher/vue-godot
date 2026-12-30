@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "commonjs",
   "scripts": {
-    "dev": "npm run build:deps && vite build --watch -c vue/vite.config.ts",
+    "dev": "npm run build:deps && vue-godot dev",
     "build": "npm run build:deps && vite build -c vue/vite.config.ts",
     "build:deps": "node ../../scripts/build-app-deps.mjs",
     "gen:types": "vue-godot gen-types"
@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@vue-godot/browser": "*",
+    "@vue-godot/desktop": "*",
     "@vue-godot/device": "*",
     "@vue-godot/html": "*",
     "@vue-godot/intl": "*",

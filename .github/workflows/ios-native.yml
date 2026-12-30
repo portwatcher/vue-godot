@@ -1,0 +1,64 @@
+name: iOS Native Add-on
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ios-native.yml'
+      - 'package*.json'
+      - 'packages/ios/**'
+      - 'packages/device/**'
+      - 'scripts/utils/native-addon.mjs'
+      - 'packages/godot-js-runtime/native/deps.lock.json'
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - '.github/workflows/ios-native.yml'
+      - 'package*.json'
+      - 'packages/ios/**'
+      - 'packages/device/**'
+      - 'scripts/utils/native-addon.mjs'
+      - 'packages/godot-js-runtime/native/deps.lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Unit tests
+        run: |
+          npm run build --workspace=packages/device
+          npm test --workspace=packages/ios
+
+      - name: Build (device and both simulators, debug + release)
+        run: npm run build:native --workspace=packages/ios -- --simulator arm64,x86_64
+
+      - name: Hand out the add-on
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-ios
+          path: packages/ios/addon
+          if-no-files-found: error

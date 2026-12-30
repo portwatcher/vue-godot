@@ -1,9 +1,13 @@
 {
   "name": "@vue-godot/dom",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.3",
   "description": "DOM subset for Vue Godot: runs Vue's runtime-dom on the native CSS engine",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/portwatcher/vue-godot.git",
+    "directory": "packages/dom"
+  },
   "license": "MIT",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -27,7 +31,24 @@
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js",
       "default": "./dist/testing.js"
+    },
+    "./vue": {
+      "types": "./dist/vue.d.ts",
+      "import": "./dist/vue.js",
+      "default": "./dist/vue.js"
+    },
+    "./vapor": {
+      "types": "./dist/vapor.d.ts",
+      "import": "./dist/vapor.js",
+      "default": "./dist/vapor.js"
     }
+  },
+  "files": [
+    "dist",
+    "!**/*.uid"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "sideEffects": [
     "./bench/browser.ts",
@@ -38,13 +59,28 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "test:vue": "node scripts/vue-tests.mjs",
     "bench": "node scripts/bench.mjs",
+    "bench:vapor": "node scripts/vapor.mjs",
     "test:slice": "node scripts/slice.mjs",
     "test:nuxt": "node scripts/nuxt-test.mjs",
-    "test:phone": "node scripts/phone.mjs"
+    "test:phone": "node scripts/phone.mjs",
+    "test:windows": "node scripts/windows.mjs",
+    "test:screens": "node scripts/screens.mjs",
+    "test:desktop": "node scripts/desktop.mjs",
+    "test:gestures": "node scripts/gestures.mjs",
+    "test:cookies": "node scripts/cookies.mjs",
+    "by-hand": "node scripts/by-hand.mjs"
   },
   "dependencies": {
-    "@vue-godot/browser": "*",
-    "@vue-godot/css": "*"
+    "@vue-godot/browser": "^0.0.6",
+    "@vue-godot/css": "^0.0.4"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "peerDependenciesMeta": {
+    "vue": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^22.13.10",
@@ -52,6 +88,7 @@
     "playwright-core": "^1.60.0",
     "typescript": "^5.8.2",
     "vue": "^3.5.29",
-    "vue-router": "^4.5.1"
+    "vue-router": "^4.5.1",
+    "vue-vapor": "npm:vue@3.6.0-rc.20"
   }
 }

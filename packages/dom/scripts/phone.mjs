@@ -8,14 +8,14 @@
 //
 // `--run` writes the options into a file of the app, so another run needs no other package.
 // It installs only with `--install` and leaves the app on the device.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { build } from 'esbuild'
 import { fixtureHtml } from '../../css/scripts/lib.mjs'
-import { artifacts, createProject, project, root, runProject, surfaceJob, VIEWPORT } from './lib.mjs'
+import { artifacts, createProject, exportAndroid, root, runProject, surfaceJob } from './lib.mjs'
 
 const APP = 'org.vuegodot.domproof'
 const { values } = parseArgs({
@@ -36,46 +36,8 @@ const apk = path.join(artifacts, `dom-proof.${values.arch}.apk`)
 const compile = () => surfaceJob([fixtureHtml('list'), ...['phone', 'page'].map((name) => fs.readFileSync(path.join(root, `bench/${name}.vue`), 'utf8'))].join('\n'))
 
 async function exportApk() {
-  const { GODOT_BIN: godot } = process.env
-  await createProject('phone.ts', { platform: 'android', arch: values.arch, settings: `[display]\nwindow/handheld/orientation=1\nwindow/size/viewport_width=${VIEWPORT[0]}\nwindow/size/viewport_height=${VIEWPORT[1]}\n[audio]\ndriver/driver.android="Dummy"\n` })
   const { job } = await compile()
-  fs.mkdirSync(path.join(project, 'bench'))
-  // Godot would import a font and leave the original out, so every file gets a neutral name.
-  const inside = (file) => {
-    fs.copyFileSync(file, path.join(project, 'bench', `${path.basename(file)}.bin`))
-    return `res://bench/${path.basename(file)}.bin`
-  }
-  const inApk = { ...job, font: { ...job.font, file: inside(job.font.file) }, ua: inside(job.ua), table: inside(job.table) }
-  fs.writeFileSync(path.join(project, 'bench/job.json'), JSON.stringify({ ...inApk, ...options }))
-  fs.writeFileSync(path.join(project, 'export_presets.cfg'), `[preset.0]
-name="Android"
-platform="Android"
-runnable=true
-export_filter="all_resources"
-include_filter="bench/*,dist/*.js"
-exclude_filter=""
-export_path=""
-script_export_mode=2
-[preset.0.options]
-gradle_build/use_gradle_build=false
-architectures/armeabi-v7a=false
-architectures/arm64-v8a=${values.arch === 'arm64'}
-architectures/x86=false
-architectures/x86_64=${values.arch === 'x86_64'}
-package/unique_name="${APP}"
-package/name="dom proof"
-package/signed=true
-permissions/internet=true
-`)
-  // The editor stops the adb server when it ends: it gets one of its own.
-  const env = { ...process.env, ANDROID_ADB_SERVER_PORT: '5147' }
-  const run = (...args) => spawnSync(godot, ['--headless', '--audio-driver', 'Dummy', '--path', project, ...args], { encoding: 'utf8', timeout: 300_000, env })
-  fs.rmSync(apk, { force: true })
-  run('--import')
-  // A debug export, because only that one lets `run-as` write the options. The libraries are the release ones.
-  const { stdout, stderr } = run('--export-debug', 'Android', apk)
-  if (!fs.existsSync(apk)) throw new Error(`Godot wrote no APK\n${stdout}\n${stderr}`)
-  console.log(`${path.relative(process.cwd(), apk)}: ${(fs.statSync(apk).size / 1e6).toFixed(1)} MB`)
+  await exportAndroid('phone.ts', { apk, app: APP, name: 'dom proof', arch: values.arch, job, options })
 }
 
 async function runOnDevice() {

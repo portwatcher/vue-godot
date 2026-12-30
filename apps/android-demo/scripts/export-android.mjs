@@ -12,10 +12,9 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { requireGodotExecutable } from '../../../packages/desktop/scripts/lib/godot.mjs'
+import { projectDir, writeUpdateConfig } from './update-config.mjs'
 
-const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const { executable } = requireGodotExecutable()
 const chosen = process.argv.slice(2)
 const builds = chosen.length > 0 ? chosen : ['debug', 'release']
@@ -32,6 +31,7 @@ function godot(...args) {
 
 const settingsFile = path.join(projectDir, 'project.godot')
 fs.mkdirSync(path.join(projectDir, 'build'), { recursive: true })
+writeUpdateConfig(Number(process.env.DEMO_VERSION ?? 1))
 // Generated: always the template of the Godot that exports.
 fs.rmSync(path.join(projectDir, 'android'), { recursive: true, force: true })
 godot('--import')

@@ -1,4 +1,5 @@
 // Shared steps of the fixture build, the benchmark and the parity tool.
+import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -6,6 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
 import { compile } from '@tailwindcss/node'
+import { windowless } from './windowless.mjs'
 import { compileCss } from '../dist/compiler/index.js'
 import { ChangeBatch } from '../dist/index.js'
 
@@ -23,14 +25,23 @@ const EXTRA_FONTS = {
   'text-looks': [{ family: 'Inter Optical', file: require.resolve('@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2') }],
 }
 
+/** Rules for `<html>`, which a fixture cannot give a class. */
+const EXTRA_CSS = {
+  'moved-page': 'html { background: #cde; translate: 0 -300px; rotate: 8deg }',
+}
+
+/** Pixels that a notch of a mouse wheel scrolls, as in Chrome on the same system. */
+export const NOTCH = process.platform === 'darwin' ? 40 : 100
+
 /** The public pages, which every tool uses by default. */
-export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas']
+export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options', 'z-index-clip', 'inline-boxes', 'lists', 'input-case', 'underlines', 'bold-faces', 'text-areas', 'markers', 'nowrap', 'punctuation', 'same-texts', 'scrolled', 'origins', 'moved-page']
 /** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
 export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500', 'transition-none']
 
 export function fixtureHtml(name) {
   if (name === 'list') return listHtml()
   if (name === 'pictures') return picturesHtml()
+  if (name === 'blurs') return blursHtml()
   return fs.readFileSync(path.join(packageRoot, 'fixtures', `${name}.html`), 'utf8')
 }
 
@@ -89,6 +100,19 @@ function picturesHtml() {
 </main>`
 }
 
+/** Blurred pictures alone, in clips with round corners, enlarged, with a border and a background, and of several strengths. */
+function blursHtml() {
+  const image = (classes) => `<img class="${classes}" src="${PNG_URL}${testPicture().toString('base64')}">`
+  const card = (outer, classes) => `<div class="overflow-hidden ${outer}">${image(`size-full object-cover ${classes}`)}</div>`
+  return `<main class="flex flex-col gap-8 p-6">
+  <div class="flex gap-6">${card('h-40 w-32 rounded-box', 'scale-110 blur-xl')}${card('h-40 w-32 rounded-box border border-base-300', 'scale-110 blur-md')}${card('size-20 rounded-full', 'blur-sm')}</div>
+  <div class="flex gap-10 px-4">${image('h-20 w-28 blur-xs')}${image('h-20 w-28 rounded-2xl blur-sm')}</div>
+  <div class="flex gap-10 px-4">${image('h-28 w-28 object-contain bg-warning blur-sm')}${image('h-28 w-28 rounded-box border-8 border-primary object-cover blur-[6px]')}</div>
+  <div class="rounded-box overflow-hidden p-3 bg-base-300"><div class="overflow-hidden rounded-xl h-24">${image('w-full h-full object-cover blur-2xl opacity-70')}</div></div>
+  <div class="flex gap-10 px-4">${image('h-20 w-28 object-cover shadow-xl blur-[1px]')}${image('h-20 w-28 blur-none')}</div>
+</main>`
+}
+
 /** Runs Tailwind over the class names of `html`. */
 export async function tailwind(html, extraClasses = []) {
   const cssFile = path.join(packageRoot, 'fixtures/app.css')
@@ -101,17 +125,23 @@ export async function tailwind(html, extraClasses = []) {
 }
 
 export function pageDocument(html, css, fonts = [FONT]) {
+  // Without the minimum, Chrome makes a page that is wider than the window smaller, as phones do.
   const face = ({ family, file }) =>
     `@font-face{font-family:'${family}';font-weight:100 900;src:url(data:font/woff2;base64,${fs.readFileSync(file).toString('base64')}) format('woff2-variations')}`
-  return `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+  return `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, minimum-scale=1">
 <style>${fonts.map(face).join('')}</style>
 <style>${css}</style></head><body>${html}</body></html>`
 }
 
-/** Opens the page in headless Chrome and returns its source tree and its boxes. */
-export async function readInChrome(documentHtml, { width = 412, height = 915, ratio = 1 } = {}) {
+/** Headless Chrome: the one of `CHROME_BIN`, or the installed one. Playwright hides its scroll bars unless told not to. */
+export async function launchChrome(args = [], { scrollbars = false } = {}) {
   const { chromium } = await import('playwright-core')
-  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: [`--force-device-scale-factor=${ratio}`] })
+  return chromium.launch({ ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }), headless: true, args, ignoreDefaultArgs: scrollbars ? ['--hide-scrollbars'] : [] })
+}
+
+/** Opens the page in headless Chrome and returns its source tree and its boxes. `play` gets the page of Playwright after that, and what it returns is `played`. */
+export async function readInChrome(documentHtml, { width = 412, height = 915, ratio = 1, play } = {}) {
+  const browser = await launchChrome([`--force-device-scale-factor=${ratio}`])
   try {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: ratio, isMobile: true, hasTouch: true })
     const page = await context.newPage()
@@ -120,18 +150,28 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
     await devtools.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: true })
     await page.setContent(documentHtml)
     await page.evaluate(() => document.fonts.ready)
+    // A fixture says with this attribute how far a box is scrolled when the picture is taken.
+    await page.evaluate(() => document.querySelectorAll('[data-scroll-top]').forEach((box) => (box.scrollTop = Number(box.dataset.scrollTop))))
     const nodes = await page.evaluate(() => {
       const out = []
       const isSeen = (node) => node.checkVisibility({ visibilityProperty: true, opacityProperty: true })
       const isShape = (node) => node instanceof SVGElement && node.ownerSVGElement !== null
+      const union = (rects) => {
+        const [x, y] = [Math.min(...rects.map((r) => r.left)), Math.min(...rects.map((r) => r.top))]
+        return new DOMRect(x, y, Math.max(...rects.map((r) => r.right)) - x, Math.max(...rects.map((r) => r.bottom)) - y)
+      }
       const visit = (node, parent) => {
         const id = out.length + 1
         if (node.nodeType === Node.TEXT_NODE) {
           const range = document.createRange()
           range.selectNodeContents(node)
-          const r = range.getBoundingClientRect()
+          const all = [...range.getClientRects()]
+          // A line that ends with an ellipsis comes twice: the whole text, and then the part that shows.
+          const isWhole = (line, next) => next && next.x === line.x && next.y === line.y && next.height === line.height && next.width < line.width
+          const lines = all.filter((line, index) => !isWhole(line, all[index + 1]))
+          const r = lines.length === all.length ? range.getBoundingClientRect() : union(lines)
           const host = node.parentElement
-          out.push({ id, parent, seen: isSeen(host), shape: isShape(host) || host instanceof SVGElement, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: range.getClientRects().length })
+          out.push({ id, parent, seen: isSeen(host), shape: isShape(host) || host instanceof SVGElement, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: lines.map((line) => [line.x + scrollX, line.y + scrollY, line.width, line.height]) })
           return
         }
         if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'HEAD') return
@@ -145,6 +185,7 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
           seen: isSeen(node),
           shape: isShape(node),
           hidden: getComputedStyle(node).display === 'none',
+          cursor: getComputedStyle(node).cursor,
         })
         node.childNodes.forEach((child) => visit(child, id))
       }
@@ -154,7 +195,7 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
     // macOS makes text bolder; phones do not.
     await page.addStyleTag({ content: '* { -webkit-font-smoothing: antialiased }' })
     const { data } = await devtools.send('Page.captureScreenshot', { format: 'png' })
-    return { nodes, screenshot: Buffer.from(data, 'base64'), version: browser.version() }
+    return { nodes, screenshot: Buffer.from(data, 'base64'), version: browser.version(), played: await play?.(page, nodes) }
   } finally {
     await browser.close()
   }
@@ -182,52 +223,99 @@ export function mountBatch(nodes) {
   return packBatch(batch.take())
 }
 
-/** A Godot project that loads the built add-on. */
-export function godotProject() {
-  const project = path.join(artifacts, 'project')
-  const library = path.join(packageRoot, 'addon/vuegodot_css/bin/libvuegodot_css.macos.template_release.dylib')
+const ADDON = path.join(packageRoot, 'addon/vuegodot_css')
+const LIBRARIES = {
+  darwin: ['macos', 'libvuegodot_css.macos.template_release.dylib'],
+  win32: ['windows', 'libvuegodot_css.windows.template_release.x86_64.dll'],
+  linux: ['linux', 'libvuegodot_css.linux.template_release.x86_64.so'],
+}
+
+/**
+ * A Godot project that loads the built release library. With `shipped` it has the add-on as an app installs it, whose
+ * `.gdextension` gives an editor the debug library.
+ */
+export function godotProject({ shipped = false } = {}) {
+  const project = path.join(artifacts, shipped ? 'project-shipped' : 'project')
+  const [platform, name] = LIBRARIES[process.platform] ?? assert.fail(`There is no library for ${process.platform}`)
+  // Godot reads a backslash in a string as an escape.
+  const library = path.join(ADDON, 'bin', name).replaceAll('\\', '/')
   if (!fs.existsSync(library)) throw new Error('Run `npm run build:native --workspace=packages/css` first')
   fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
   fs.writeFileSync(path.join(project, 'project.godot'), 'config_version=5\n[application]\nconfig/name="css harness"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
-  fs.writeFileSync(
-    path.join(project, 'css.gdextension'),
-    `[configuration]\nentry_symbol = "vuegodot_css_library_init"\ncompatibility_minimum = "4.8"\n[libraries]\nmacos = "${library}"\n`,
-  )
-  fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://css.gdextension\n')
+  if (shipped) {
+    fs.cpSync(ADDON, path.join(project, 'addons/vuegodot_css'), { recursive: true })
+  } else {
+    fs.writeFileSync(
+      path.join(project, 'css.gdextension'),
+      `[configuration]\nentry_symbol = "vuegodot_css_library_init"\ncompatibility_minimum = "4.8"\n[libraries]\n${platform} = "${library}"\n`,
+    )
+  }
+  fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), `res://${shipped ? 'addons/vuegodot_css/vuegodot_css' : 'css'}.gdextension\n`)
   fs.copyFileSync(path.join(packageRoot, 'scripts/harness.gd'), path.join(project, 'harness.gd'))
   return project
 }
 
-/** Runs the harness and returns its JSON answer. `window` opens a real window to draw. */
-export function runGodot(job, { window = false } = {}) {
+/**
+ * Runs the harness and returns its JSON answer. `draw` renders pictures, without a window on a Mac. `count` adds the
+ * `instructions` of the whole process, on a Mac only: they are nearly the same in each run, also on a busy computer.
+ */
+export function runGodot(job, { draw = false, shipped = false, count = false, timeout = 90_000 } = {}) {
   const godot = process.env.GODOT_BIN
   if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.8 or later binary')
-  const project = godotProject()
+  const project = godotProject({ shipped })
   const base = path.join(artifacts, `${job.name}.${job.mode}`)
   const jobFile = `${base}.job.json`
   const outFile = `${base}.out.json`
   fs.rmSync(outFile, { force: true })
   fs.writeFileSync(jobFile, JSON.stringify({ ...job, out: outFile }))
-  const args = ['--path', project, '--audio-driver', 'Dummy', ...(window ? ['--resolution', job.viewport.join('x'), '--disable-vsync'] : ['--headless']), '--script', 'res://harness.gd', '--', jobFile]
-  const result = spawnSync(godot, args, { encoding: 'utf8', timeout: 90_000 })
+  // ANGLE draws with Direct3D, also on a computer without an OpenGL driver.
+  const drawing = ['--disable-vsync', ...(process.platform === 'win32' ? ['--rendering-driver', 'opengl3_angle'] : [])]
+  const args = ['--path', project, '--audio-driver', 'Dummy', ...(draw ? drawing : ['--headless']), '--script', 'res://harness.gd', '--', jobFile]
+  const command = draw ? windowless(godot, args, job.viewport) : count ? ['/usr/bin/time', ['-l', godot, ...args]] : [godot, args]
+  const result = spawnSync(...command, { encoding: 'utf8', timeout })
   if (!fs.existsSync(outFile)) {
     throw new Error(`Godot gave no answer (${result.status ?? result.signal})\n${result.stdout}\n${result.stderr}`)
   }
-  const noise = `${result.stdout}\n${result.stderr}`.split('\n').filter((l) => /ERROR|WARNING|SCRIPT/.test(l))
+  // A virtual display (Xvfb) has no V-Sync to turn off.
+  const noise = `${result.stdout}\n${result.stderr}`.split(/\r?\n/).filter((l) => /ERROR|WARNING|SCRIPT/.test(l) && !l.includes('Could not set V-Sync mode'))
   const answer = JSON.parse(fs.readFileSync(outFile, 'utf8'))
   if (!Object.keys(answer).length) throw new Error(`The harness failed\n${noise.slice(0, 10).join('\n')}`)
-  return { ...answer, log: noise }
+  const instructions = Number(/(\d+)\s+instructions retired/.exec(result.stderr)?.[1])
+  return { ...answer, ...(count && { instructions }), log: noise }
+}
+
+/** Copies files into a folder of a project that is exported, and gives their names there. */
+export function fileCopier(folder) {
+  fs.mkdirSync(folder, { recursive: true })
+  return (file) => {
+    // Godot would import a font file and leave the original out, so every file gets a neutral name.
+    const target = `${path.basename(file)}.bin`
+    fs.copyFileSync(file, path.join(folder, target))
+    return target
+  }
+}
+
+/** The job of an exported app, with its files copied by `inside`. */
+export function installedJob({ fonts, ua, table, batch, pictures, ...job }, inside) {
+  return {
+    ...job,
+    fonts: fonts.map((font) => ({ ...font, file: inside(font.file) })),
+    ua: inside(ua),
+    table: inside(table),
+    batch: inside(batch),
+    pictures: pictures.map((picture) => ({ ...picture, file: inside(picture.file) })),
+  }
 }
 
 /** Compiles one page and writes everything the harness needs. */
-export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915], ratio = 1, fonts = [] } = {}) {
+export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915], ratio = 1, fonts = [], play } = {}) {
   fs.mkdirSync(artifacts, { recursive: true })
   const source = html ?? fixtureHtml(name)
   const loaded = [FONT, ...(EXTRA_FONTS[name] ?? []), ...fonts]
-  const sheet = css ?? (await tailwind(source, extraClasses))
+  const sheet = css ?? (await tailwind(source, extraClasses)) + (EXTRA_CSS[name] ?? '')
   const compiled = compileCss(sheet)
   const ua = compileCss(fs.readFileSync(path.join(packageRoot, 'src/ua.css'), 'utf8'))
-  const chrome = await readInChrome(pageDocument(source, sheet, loaded), { width: viewport[0], height: viewport[1], ratio })
+  const chrome = await readInChrome(pageDocument(source, sheet, loaded), { width: viewport[0], height: viewport[1], ratio, play })
   const file = (suffix, data) => {
     const target = path.join(artifacts, `${name}.${suffix}`)
     fs.writeFileSync(target, data)
@@ -252,6 +340,36 @@ export async function preparePage(name, { css, html, extraClasses, viewport = [4
       batch: file('mount.bin', mountBatch(chrome.nodes)),
       pictures,
       ids: chrome.nodes.length,
+      scrolls: chrome.nodes.flatMap(({ id, attributes }) => (attributes?.['data-scroll-top'] ? [[id, Number(attributes['data-scroll-top'])]] : [])),
     },
+  }
+}
+
+/** A list of cards whose pictures are hidden by a blur, and steps that change them. The harness makes the pictures. */
+export async function blurPage(cards = 12, texture = [960, 1280]) {
+  const [hidden, shown] = ['size-full object-cover scale-110 blur-xl', 'size-full object-cover']
+  const html = `<main class="grid grid-cols-2 gap-4 p-4">${`<div class="overflow-hidden rounded-box border border-base-300 h-60"><img class="${hidden}"></div>`.repeat(cards)}</main>`
+  const page = await preparePage('blur-cards', { html, extraClasses: ['grid-cols-3', 'blur-md'] })
+  const { nodes } = page.chrome
+  const pictures = nodes.filter((node) => node.tag === 'img').map((node) => node.id)
+  const grid = nodes.find((node) => node.tag === 'main')
+  const step = (name, write) => {
+    const batch = new ChangeBatch()
+    write(batch)
+    return { name, data: packBatch(batch.take()).toString('base64') }
+  }
+  const classes = (value) => (batch) => pictures.forEach((id) => batch.setAttribute(id, 'class', value))
+  return {
+    ...page.job,
+    mode: 'blur',
+    cards: pictures,
+    texture,
+    steps: [
+      { name: 'mount' },
+      step('other size', (batch) => batch.setAttribute(grid.id, 'class', 'grid grid-cols-3 gap-4 p-4')),
+      step('show', classes(shown)),
+      step('hide', classes(hidden)),
+      step('other blur', classes(`${shown} blur-md`)),
+    ],
   }
 }

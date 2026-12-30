@@ -1,5 +1,6 @@
 native/third_party/
 native/.sconsign.dblite
+native/build/
 native/**/*.o
 native/**/*.os
 native/**/*.obj

@@ -106,6 +106,18 @@ export function sampleFromGodotEvent(event: unknown): WheelSample | null {
   return null
 }
 
+/** Godot 4.8 delivers every gesture of a trackpad twice, as the same object (`Input::_parse_input_event_impl`). */
+function createRepeatFilter(): (event: unknown) => boolean {
+  let last: unknown = null
+  return (event) => {
+    if (!InputEventPanGesture.is_instance(event) && !InputEventMagnifyGesture.is_instance(event)) return false
+    const id = event.get_instance_id()
+    const repeated = id === last
+    last = repeated ? null : id
+    return repeated
+  }
+}
+
 /**
  * The add-on's window_wheel Dictionary as a sample. The add-on reports the
  * position in points; Godot's macOS events use points × its largest screen
@@ -191,8 +203,10 @@ export function onWindowWheel(
       }),
     )
   }
+  const isRepeated = createRepeatFilter()
   cleanups.push(
     connectSignal(win.node.window_input, (event: unknown) => {
+      if (isRepeated(event)) return
       // The add-on reports this window's events itself.
       if (nativeHandle !== 0 && nativeHandle === win.handle) return
       const sample = sampleFromGodotEvent(event)

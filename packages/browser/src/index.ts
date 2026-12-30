@@ -14,6 +14,7 @@
 //   • Response        → fetch-compatible, with a streaming body
 //   • Streams         → web-streams-polyfill plus the text streams
 //   • structuredClone → Pure JS
+//   • MessageChannel / BroadcastChannel → Pure JS, inside the app
 //   • Blob            → ArrayBuffer-backed
 //   • atob / btoa     → Pure JS base64 (plus base64url helpers)
 //   • crypto          → getRandomValues/randomUUID on Godot Crypto,
@@ -70,9 +71,9 @@ export {
   clipboard,
   isClipboardSupported,
 } from './clipboard.js'
-export { GodotDOMException } from './dom-exception.js'
+export { createDOMException, GodotDOMException } from './dom-exception.js'
 export { GodotTextDecoder, GodotTextEncoder } from './encoding.js'
-export { GodotEvent, GodotEventTarget } from './event-target.js'
+export { fireEvent, GodotEvent, GodotEventTarget } from './event-target.js'
 export type {
   GodotAddEventListenerOptions,
   GodotEventListener,
@@ -98,7 +99,11 @@ export type {
   GodotGeolocationPositionOptions,
 } from './geolocation.js'
 export { GodotFormData } from './form-data.js'
-export type { GodotFormDataEntryValue } from './form-data.js'
+export type {
+  GodotFormControlLike,
+  GodotFormDataEntryValue,
+  GodotFormLike,
+} from './form-data.js'
 export { GodotHeaders } from './headers.js'
 export { GodotRequest } from './request.js'
 export type {
@@ -107,11 +112,8 @@ export type {
   GodotRequestInput,
   GodotRequestRedirect,
 } from './request.js'
-export {
-  GodotCloseEvent,
-  GodotMessageEvent,
-  GodotWebSocket,
-} from './websocket.js'
+export { GodotMessageEvent } from './message-event.js'
+export { GodotCloseEvent, GodotWebSocket } from './websocket.js'
 export type {
   GodotWebSocketBinaryType,
   GodotWebSocketCloseEventHandler,
@@ -128,14 +130,18 @@ export {
   getGlobalEventTarget,
 } from './history.js'
 export {
+  GodotMediaDeviceInfo,
   GodotMediaDevices,
   GodotMediaDevicesError,
   GodotMediaStream,
   GodotMediaStreamTrack,
+  GodotMediaStreamTrackEvent,
+  GodotOverconstrainedError,
   getRegisteredMediaDevicesAdapter,
   mediaDevices,
 } from './media-devices.js'
 export type {
+  GodotMediaDeviceKind,
   GodotMediaDevicesErrorName,
   GodotMediaStreamConstraints,
   GodotMediaStreamTrackKind,
@@ -195,6 +201,12 @@ export {
   TransformStream,
   WritableStream,
 } from './streams.js'
+export {
+  GodotBroadcastChannel,
+  GodotMessageChannel,
+  GodotMessagePort,
+} from './messaging.js'
+export type { GodotMessageHandler } from './messaging.js'
 export { structuredClone } from './structured-clone.js'
 export type { GodotStructuredSerializeOptions } from './structured-clone.js'
 export {

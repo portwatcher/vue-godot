@@ -41,6 +41,9 @@ export interface Environment {
   safeArea: readonly [number, number, number, number]
 }
 
+/** `overlay`: over the content, while it scrolls and below the mouse. `none`: the user scrolls without them. */
+export type Scrollbars = 'overlay' | 'none'
+
 export interface ScrollTarget {
   left?: number
   top?: number
@@ -113,10 +116,30 @@ export interface InputHostEvent {
   inputType: string
 }
 
+/**
+ * The user begins to select text of the page, or copies it. Prevented, nothing is selected or copied. The target of `selectstart` can be
+ * a text, that of `copy` is an element. A `selectionchange` of the page is an `InputHostEvent` whose target is the root: at most one in
+ * a frame, in the frame after the change.
+ */
+export interface SelectionHostEvent {
+  type: 'selectstart' | 'copy'
+  target: NodeId
+}
+
 export interface NodeHostEvent {
   /** The engine does not send `load` and `error`: the caller loads the pictures. */
-  type: 'scroll' | 'scrollend' | 'load' | 'error'
+  type: 'scrollend' | 'load' | 'error'
   target: NodeId
+}
+
+export interface ScrollHostEvent {
+  type: 'scroll'
+  target: NodeId
+  /**
+   * The longest way in pixels that anything on the screen went since the last `scroll`. Missing when something else moved
+   * too, such as a transition.
+   */
+  distance?: number
 }
 
 export interface TransitionHostEvent {
@@ -151,7 +174,9 @@ export type HostEvent =
   | KeyHostEvent
   | FocusHostEvent
   | InputHostEvent
+  | SelectionHostEvent
   | NodeHostEvent
+  | ScrollHostEvent
   | TransitionHostEvent
   | ResizeHostEvent
   | DismissHostEvent
@@ -171,10 +196,25 @@ export interface EventAnswer {
  */
 export type TopLayerKind = 'modal' | 'auto' | 'manual'
 
+/** What a menu of the page can do to a text control. The names are those of `InputEvent.inputType`. */
+export type MenuEdit = 'deleteByCut' | 'insertFromPaste'
+
 export interface TextControlState {
   value: string
   selectionStart: number
   selectionEnd: number
+}
+
+/** A place in the document as the DOM counts it: UTF-16 units in a text node, or child nodes in an element. */
+export interface TextPlace {
+  node: NodeId
+  offset: number
+}
+
+/** Text of the page that is selected. The user began at `anchor`, so `focus` can be before it. */
+export interface PageSelection {
+  anchor: TextPlace
+  focus: TextPlace
 }
 
 /**
@@ -182,6 +222,9 @@ export interface TextControlState {
  * All calls run on the JavaScript thread, which is Godot's main thread.
  */
 export interface ElementHost {
+  /** The surface is freed, for example with its scene. A page that leaves it then tells it nothing. */
+  readonly isGone?: boolean
+
   // ------------------------------------------------------------- resources
   /**
    * Loads a table from `compileCss`. An app has one author table, because the
@@ -200,6 +243,8 @@ export interface ElementHost {
    */
   warmFonts(languages: readonly string[]): void
   setEnvironment(environment: Environment): void
+  /** `overlay` by default. Devices without a mouse (`Environment.hover`) have none. */
+  setScrollbars(kind: Scrollbars): void
 
   // ------------------------------------------------------------------ tree
   /** All writes to the tree go in here. */
@@ -210,6 +255,8 @@ export interface ElementHost {
   // --------------------------------------------------------------- measure
   /** `getBoundingClientRect()`; `null` when the node has no box. */
   getRect(id: NodeId): Rect | null
+  /** `getRect` of many elements in one call: x, y, width, height of each. A width below 0 stands for no box. */
+  getRects(ids: readonly NodeId[]): Float32Array
   /** `getClientRects()`: one entry for each line of inline content. */
   getLineRects(id: NodeId): Rect[]
   getMetrics(id: NodeId): BoxMetrics
@@ -227,6 +274,12 @@ export interface ElementHost {
   listen(id: NodeId, type: HostEventType, on: boolean): void
   /** The one place where all events arrive. */
   onEvent: ((event: HostEvent) => EventAnswer) | null
+  /**
+   * Runs `callback` once, in this frame: after the event that a listener handles now and the promises of its listeners, before the
+   * timers of the frame and before its picture. It makes no timer and no promise, so it can run in each frame. It also runs when the
+   * host is disposed before that. An error is reported, and the callbacks behind it still run.
+   */
+  queueTask(callback: () => void): void
   /** Sends every pointer event of this pointer to `id` until it goes up. */
   setPointerCapture(id: NodeId, pointerId: number): void
   releasePointerCapture(id: NodeId, pointerId: number): void
@@ -236,6 +289,17 @@ export interface ElementHost {
   focus(id: NodeId, options?: { preventScroll?: boolean; focusVisible?: boolean }): boolean
   blur(): void
   readonly focused: NodeId
+  /** Whether the user works with the keys on the page now. A window that takes the keyboard only on demand asks for it. */
+  setKeyboardInput(on: boolean): void
+  /**
+   * The window of the surface lost the keyboard, for example to another app, and did not get it back in the same frame. The focus in
+   * the document stays where it is.
+   */
+  onWindowBlur: (() => void) | null
+  /** The window has the keyboard again, or for the first time. Not after a loss that ended in the same frame. */
+  onWindowFocus: (() => void) | null
+  /** Whether the window has the keyboard, as the calls of `onWindowBlur` and `onWindowFocus` say. True without a window. */
+  readonly isWindowFocused: boolean
 
   // ------------------------------------------------------------- top layer
   /** Paints the element and its `::backdrop` above the whole document, in the order of the calls. */
@@ -250,6 +314,22 @@ export interface ElementHost {
   /** Text and selection of `<input>` and `<textarea>`. */
   getTextState(id: NodeId): TextControlState
   setTextState(id: NodeId, state: Partial<TextControlState>): void
+  /**
+   * Replaces the selection as an edit of the user: `beforeinput`, `input`, `maxlength`, `readonly` and `disabled` count, and it can be
+   * undone. For the menu of a page. `text` has no meaning for `deleteByCut`. The caller reads and writes the clipboard, and gives the
+   * focus back to the control before the call: `change` comes when the focus leaves it.
+   */
+  editText(id: NodeId, inputType: MenuEdit, text: string): void
+
+  // ------------------------------------------------------------- selection
+  /** The text of the page that is selected. After a click both ends are the same. `null` without one, also while a text control has it. */
+  getSelection(): PageSelection | null
+  /** Places outside of the document take the selection away, as `null` does. */
+  setSelection(selection: PageSelection | null): void
+  /** The selected text as it goes to the clipboard, with line breaks between the blocks. */
+  getSelectedText(): string
+  /** `Range.getClientRects()` of the text between two places: one box for each line of each text. */
+  getTextRects(start: TextPlace, end: TextPlace): Rect[]
 
   dispose(): void
 }

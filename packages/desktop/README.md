@@ -6,10 +6,10 @@ passthrough outside irregular content, tray menus, browser sign-in through a
 loopback redirect, and the first-party native add-on `vuegodot_desktop`
 (macOS: all Spaces, accessory mode, non-activating windows, keyboard focus
 hand-back, launch at login, global hotkeys, Keychain, microphone permission;
-Windows x64: see [Windows](#windows)).
+Windows x64: see [Windows](#windows); Linux x86_64: see [Linux](#linux)).
 
 macOS is complete. Windows has the add-on's services that a companion app needs.
-Linux uses what stock Godot provides. Each platform reports the rest as a typed `unsupported-platform` status (see the
+Linux has hotkeys, the microphone, the state of the screen and a real hide. Each platform reports the rest as a typed `unsupported-platform` status (see the
 [platform table](../../docs/platforms/desktop.md#capabilities-per-platform)).
 
 ## Installation
@@ -20,8 +20,8 @@ npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
 The native features need the add-on in `addons/vuegodot_desktop/`.
-Download `vuegodot-desktop-v0.0.7.zip` from the
-[`vuegodot_desktop-v0.0.7`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.7)
+Download `vuegodot-desktop-v0.0.8.zip` from the
+[`vuegodot_desktop-v0.0.8`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.8)
 GitHub release (check it against the release's `SHA256SUMS`) and unpack it
 into `addons/`, or build it with `npm run build:native --workspace=packages/desktop`
 in this repository. Without it these features report `missing-plugin`;
@@ -29,20 +29,12 @@ everything else works.
 
 | `@vue-godot/desktop` | Native add-on |
 | --- | --- |
-| 0.0.1, 0.0.2 | `desktop-native-v0.0.1` |
-| 0.0.3 | `desktop-native-v0.0.2` (built from `@vue-godot/desktop` 0.0.3: `get_version()` and the framework's `Info.plist` say 0.0.3) |
-| 0.0.4 | `desktop-native-v0.0.3` (built from `@vue-godot/desktop` 0.0.4) |
-| 0.0.5 | `desktop-native-v0.0.4` (built from `@vue-godot/desktop` 0.0.5) |
-| 0.0.6 | `desktop-native-v0.0.5` (built from `@vue-godot/desktop` 0.0.6) |
-| 0.0.7 | `vuegodot_desktop-v0.0.6` (built from `@vue-godot/desktop` 0.0.7; the first with Windows x64) |
-| 0.0.8 | `vuegodot_desktop-v0.0.7` (built from `@vue-godot/desktop` 0.0.8; needs Godot 4.8) |
-
-The release tag has the add-on's name since 0.0.6; it was `desktop-native-v*` before.
+| 0.0.8 | `vuegodot_desktop-v0.0.7` (its `get_version()` says 0.0.8, the version of the package that it was built from) |
+| 0.0.9 to 0.0.12 | `vuegodot_desktop-v0.0.8` (its `get_version()` says 0.0.9; the first with the list of microphones, and on macOS with input before the next frame and file dialogs that end with a hidden main window) |
 
 With an older add-on `@vue-godot/desktop` reports the features that add-on
-lacks (for example `keychain-interaction-control`, `microphone-capture`,
-`wheel-phases`, `anchored-resize`, `screen-capture`, `screen-state`, the
-hotkey check) as not available and keeps working without them.
+lacks (for example `microphone-list` and `input-before-frame`) as not available
+and keeps working without them.
 
 The npm package carries **no** `.gdextension` file: in a stand-alone app
 `node_modules/` sits inside the Godot project, and a second descriptor there
@@ -52,7 +44,8 @@ exists only in `addons/vuegodot_desktop/`. Keep `node_modules/.gdignore`
 (`vue-godot integrate` writes it, `vue-godot doctor` warns when it is missing)
 so that Godot does not scan JavaScript packages at all.
 
-Project settings (`integrate --desktop` writes the first two):
+Project settings (`integrate --desktop` writes the first four, and keeps a value
+that the project has for the third and the fourth):
 
 | Setting | Value | Why |
 | --- | --- | --- |
@@ -62,6 +55,8 @@ Project settings (`integrate --desktop` writes the first two):
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no non-public AppKit call; required for Mac App Store builds (see below) |
 | `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space (see below) |
+| `vue_godot_desktop/macos/input_before_frame` | `true` | `false`: Godot looks for input in its own way, and a key can wait one frame longer (see "Input before the frame") |
+| `vue_godot_desktop/macos/input_ends_pause` | `true` | `false`: input waits for the end of Godot's pause between two frames (see "Input ends the pause between two frames") |
 
 `vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
 renderer for transparency and the macOS export keys.
@@ -116,26 +111,33 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 
 | API | Kind | Notes |
 | --- | --- | --- |
-| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain (or, with `secureStorageBackend: 'file'`, a file: `secureStorageFile`) as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`, `secureStorageAllowPrompt`) and the microphone permission adapter; ends a background launch. Idempotent. |
-| `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
+| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain (or, with `secureStorageBackend: 'file'`, a file: `secureStorageFile`) as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`, `secureStorageAllowPrompt`), the microphone permission adapter, the microphone for `@vue-godot/device` and `getUserMedia({ audio })`, and the [file dialogs](#files) (`files`); ends a background launch. `secureStorage`, `microphonePermission`, `microphoneCapture` and `files` set to `false` leave that part out. Returns `{ nativeVersion, statuses(), uninstall() }`. Idempotent. |
+| `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. `DESKTOP_FEATURES` lists the names. |
+| `currentDesktopPlatform()` / `isExportedApp()` | function | `macos`, `windows`, `linux` or `other`; `true` in an exported app, `false` in a run from the editor. |
 | `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `resize(size, { anchor, keepOnScreen })` (see "Wheel and resize around an anchor"), `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `onNativeWindow()` (each new OS window, with its handle), `handle`, `dispose()`. |
+| `useDesktopWindow()` | composable | The controller of the `<DesktopWindow>` around the component, as a ref; `null` before it is ready. `useDesktopWindowContext()` gives the whole context. |
+| `listScreens()` | function | The screens with their usable area and scale, for `clampFrame()` and `resolveFrame()`. |
+| `setDefaultWindowStateStore(store)` / `createFileWindowStateStore(path?)` / `createMemoryWindowStateStore()` | function | Where `remember` keeps the frames (`WindowStateStore`: `load`, `save`, `remove`). Default: a file at `DEFAULT_WINDOW_STATE_PATH`. |
+| `readDesktopSettings()` / `desktopSettingIssues(settings, needs)` | function | The project settings that transparent and separate windows need, and what is wrong with them. |
 | `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `wheel` (`DesktopWheelEvent`, inside the hit region), `keyboard-change`, `ready`. |
 | `onWindowWheel(window, handler, { contains, endAfterMs, ignoreMomentum })` | function | Mouse wheel, two-finger scrolling and pinch as one `DesktopWheelEvent` (`steps`, `source`, `phase`, `momentum`, `position`, `delta`, `inverted`, `modifiers`); with the add-on (feature `wheel-phases`) with the system's phases. |
 | `anchorFraction(anchor)` / `anchoredFrame(frame, size, anchor)` | function | The geometry of `resize()`: an anchor (`bottom`, `top-left`… or `{ x, y }` fractions) and the frame that keeps it in place. |
-| `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. The drag starts past `thresholdPt` (3 pt); the distance moved until then is applied too, so the pressed point stays under the mouse, also when one motion event carries the whole move. |
+| `clampFrame(frame, screen, insets?)` / `resolveFrame(screens, size, position?, margin?, insets?)` / `restoreFrame(saved, screens, insets?)` / `windowInsets(content, decorated, scale, displayServerName)` | function | The geometry of a window that has to be on a screen. `insets` (`DesktopWindowInsets`, in points) is the room for its title bar and borders, see [Windows in points](#windows-in-points). Without it a window has none (`NO_WINDOW_INSETS`). |
+| `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. The drag starts past `thresholdPt` (3 pt); the distance moved until then is applied too, so the pressed point stays under the mouse, also when one motion event carries the whole move. A Control with the meta `NO_DRAG_META` set to `true` never starts a drag. |
 | `createHitRegion(window, options)` / `useHitRegion()` / `v-hit-area` | function, composable, directive | Click passthrough outside the union of hit shapes. |
-| `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. Supports `template?: boolean` / `:template` / `setTemplate()` for macOS template images (feature `tray-template-icon`). |
+| `createTrayIcon(options)` / `isTraySupported()` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. Supports `template?: boolean` / `:template` / `setTemplate()` for macOS template images (feature `tray-template-icon`). |
 | `createPowerPolicy(options)` / `usePowerPolicy()` | function, composable | Frame cap while visible (supports per-window `addWindow(win, { activeFps })` where `0` = display refresh rate and the highest visible rate wins; minimized OS windows count as not visible on macOS, Windows, and X11 — Linux Wayland `xdg-shell` does not report OS minimization), idle frame rate and no rendering while every window is hidden or minimized, App Nap opt-out while active (macOS). Event-driven on macOS via `window-minimize-events`; polling fallback elsewhere. Goes idle `idleDelayMs` (default 1000) after the last window hides or minimizes; leaves idle at once. |
 | `holdAwake()` | function | Keeps every power policy out of idle until the returned release function is called (the tray uses it while its menu is open and while a menu change is pending). |
-| `startLoopbackRedirectReceiver(options)` | function | RFC 8252 loopback receiver on `127.0.0.1` with a system-chosen port. |
+| `startLoopbackRedirectReceiver(options)` | function | RFC 8252 loopback receiver on `127.0.0.1` with a system-chosen port. `wait()` rejects with a `LoopbackRedirectError` (`code`: `timeout`, `aborted`, `closed`; `listen-failed` comes from the start). |
 | `runLoopbackAuthorization(options)` | function | PKCE + state + receiver + system browser + state check + app to the front. |
 | `createPkcePair()`, `createPkceChallenge()`, `createOAuthState()` | function | RFC 7636 S256 helpers on `@vue-godot/browser` crypto. |
-| `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
+| `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `isAppActive()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows the user's Run key (exported app; options `appId`, `executable`). |
-| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; macOS needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
+| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; macOS needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). `unregisterAllGlobalHotkeys()` takes all of them away. |
 | `isDesktopInputReady()` / `whenDesktopInputReady()` | function | Mouse and wheel input reaches the app's windows (no background launch, or it has ended); wait for it before showing a window that takes input (see "Launch without taking the focus"). |
-| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones; the device opens off the main thread, the promise settles with the add-on's answer or `timeout` (`startTimeoutMs`, 10 000), a newer start supersedes one still opening (see "Microphone capture"). macOS with add-on 0.0.4+, Windows (feature `microphone-capture`). |
-| `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-granted`, `no-device`, `device-lost`, `start-failed`, `unsupported`. |
+| `finishBackgroundLaunch()` / `getLaunchInfo()` | function | Ends a background launch by hand (`installDesktop()` does it after the first frames); what happened during the launch. `null` without the add-on. |
+| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones; the device opens off the main thread, the promise settles with the add-on's answer or `timeout` (`startTimeoutMs`, 10 000), a newer start supersedes one still opening (see "Microphone capture"). macOS, Windows and Linux with the add-on (feature `microphone-capture`). |
+| `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-determined`, `not-granted`, `no-device`, `device-lost`, `unsupported-format`, `start-failed`, `superseded`, `timeout`, `unsupported`. |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
 | `pickScreenCaptureSource(window)` | function | Windows: opens the system's picker over `window` and resolves with the permission state when the user has selected or cancelled. macOS: the same as `requestScreenCapturePermission()`. |
 | `isPointerPressedOutsideApp()` | function | Windows: a mouse button is down over another program (to close an own popup); `false` elsewhere. |
@@ -144,14 +146,15 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `getScreenState()` / `onScreenStateChange(handler)` | function | `locked`, `screensaver`, `displaysAsleep`, `sessionActive`, `systemSleeping`, `visible`; kept by system notifications, never polled on macOS (add-on, feature `screen-state`; Windows: see below). |
 | `checkGlobalHotkey(accelerator)` | function | `{ available: true }` or `{ available: false, reason, message }` without registering: the Cmd-or-Ctrl rule and the enabled macOS keyboard shortcuts. |
 | `GlobalHotkeyError` / `isGlobalHotkeyError()` | class, guard | A refused hotkey: a `DeviceCapabilityError` (`unsupported-platform`, `global-hotkey`) with `reason` (`needs-cmd-or-ctrl`, `unknown-key`, `system-shortcut`, `in-use`, `failed`), `accelerator` and `status` (OSStatus). |
-| `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
+| `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. `createMicrophonePermissionAdapter(previous)` is the `PermissionAdapter` that `installDesktop()` registers. |
 | `createKeychainSecureStorageAdapter(service, { timeoutMs, allowPrompt })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app; `allowPrompt: false` fails a request that would prompt with `interaction-required` (see [Secure storage](#secure-storage-keychain)). |
 | `createFileSecureStorageAdapter(service, { directory, widePermissions, fileSystem })` | function | A `SecureStorageAdapter` on a file in the user data directory (modes 0700/0600, checked at every request; atomic replace; never calls the Keychain); not encrypted, readable by the user's other programs (see [Secure storage in a file](#secure-storage-in-a-file)). |
+| `createDesktopFilesAdapter({ openTitle, saveTitle })` | function | The `FilesAdapter` that `installDesktop()` registers: the file dialogs of the system for `pickFiles()` and `saveFile()` of `@vue-godot/device/files` (see [Files](#files)). No add-on. |
 | `createGodotSecureFileSystem()`, `secureStorageFileName(service)`, `parseSecureStorageFile(text)`, `SECURE_DIRECTORY_MODE`, `SECURE_FILE_MODE`, `DEFAULT_SECURE_STORAGE_DIRECTORY_NAME` | function / constant | The parts of the file backend: Godot's file operations, the file name of a service, the parser (a damaged file is `{}`), the modes and the directory name. |
-| `readKeychainWithoutPrompt(service, key)` | function | One read that never shows the Keychain prompt: `found` (with the value), `not-found` or `interaction-required`. macOS with add-on 0.0.4+ (feature `keychain-interaction-control`). |
-| `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed Keychain request: `reason` (`denied`, `cancelled`, `interaction-not-allowed`, `timeout`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
+| `readKeychainWithoutPrompt(service, key)` | function | One read that never shows the Keychain prompt: `found` (with the value), `not-found` or `interaction-required`. macOS with the add-on (feature `keychain-interaction-control`). |
+| `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed request of the secure storage: `reason` (`denied`, `cancelled`, `interaction-required`, `interaction-not-allowed`, `timeout`, `insecure-permissions`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
 | `getDeviceName()` / `getDeviceNameInfo()` | function | Human-readable name of this computer (for example to label a sign-in session): macOS computer name (add-on), Windows `COMPUTERNAME`, Linux `/etc/hostname` or `HOSTNAME`; otherwise `DeviceCapabilityError` (`missing-plugin` / `unsupported-platform`). `getDesktopFeatureStatus('device-name')` reports it. |
-| `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that godot-js-runtime 0.1.0+ exports from `godot`; with GodotJS 0.0.1 (the runtime's earlier name) the add-on counts as missing and one warning names the required version. |
+| `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that godot-js-runtime exports from `godot`. |
 | `DESKTOP_COMPONENT_TAGS` (`@vue-godot/desktop/tags`) | constant | Lower-case component tags for Vite configs, loadable in Node. |
 
 ## Windows
@@ -167,12 +170,33 @@ as macOS for these features. It needs Windows 10 version 2004 or newer.
 | `launch-at-login` | A value of the user's Run key. `appId` is its name (default: the project name) and `executable` the program to start (default: this program), for an app that a launcher starts. If the name has another command, the status is `unsupported` and the add-on does not change it. |
 | `microphone-permission` | Windows has no prompt for desktop programs. The status is `denied` when the system's switch is off, else `granted`. An app that wants the user's consent must ask for it. |
 | `microphone-capture` | Wave input, 16 kHz mono. `voiceProcessing` has no effect. |
+| `microphone-list` | The active capture endpoints of the Core Audio API, for `navigator.mediaDevices.enumerateDevices()`. |
 | `screen-state` | The display power and the suspend are events. The lock screen and the screensaver are compared once per second after the first read. |
 | `screen-capture` | Windows.Graphics.Capture. `pickScreenCaptureSource(window)` opens the system's picker; the selection is the permission until `releaseScreenCapture()` or `ScreenWatch.stop()`. The app's own windows are left out. A minimized window gives `capture-failed`. |
 
 `npm run smoke:windows --workspace=packages/desktop -- --window` checks the
 add-on on Windows (CI: `windows-2022`). It moves the mouse. The picker, a real
 capture and a real microphone need a person and are not in this check.
+
+## Linux
+
+The Linux x86_64 build of the add-on (`native/src/linux/`) is in releases after 0.0.8. It needs glibc 2.35 or later, as Ubuntu 22.04
+has. It opens the libraries of the system at run time: where one is missing, only its features are not there.
+
+| Feature | Needs | Behavior |
+| --- | --- | --- |
+| `real-hide` | X server | `hide()` of the main window takes it from the screen and the task bar; `show()` brings it back to its place. |
+| `global-hotkey` | X server | `XGrabKey`, with press and release, whatever Caps Lock and Num Lock are. A hotkey does not need Ctrl. `in-use` when another program has it. Ctrl+Alt+F1 to F12 are `system-shortcut`: the X server takes them. |
+| `microphone-capture`, `microphone-list` | `libpulse` with PulseAudio or PipeWire | 16 kHz mono. `voiceProcessing` has no effect. The standard source, unless it is the sound of the loudspeakers: then `no-device`. |
+| `microphone-permission` | `libpulse` | Linux has no permission for it, so the status is `granted`. An app that wants the user's consent must ask for it. |
+| `screen-state` | `libdbus-1` with logind or a screensaver service, or an X server with DPMS | Compared once per second after the first read. |
+
+Launch at login, the device name, file dialogs and click passthrough need no add-on. On Wayland there are no global hotkeys, and `hide()`
+minimizes the main window. Screen capture, a tray icon and a keyring are not there on Linux: use `secureStorageBackend: 'file'`.
+
+`dbus-run-session -- xvfb-run -a npm run smoke:linux --workspace=packages/desktop -- --window --sound` checks the add-on with real
+keys and a virtual microphone (see `.github/workflows/desktop-native.yml`). To build it, install `libx11-dev`, `libxext-dev`,
+`libpulse-dev`, `libdbus-1-dev` and `pkg-config`.
 
 ## Windows in points
 
@@ -182,14 +206,33 @@ coordinates: on macOS every coordinate is points × the largest screen scale;
 on Windows and X11 each screen has its own factor (DPI / 96), on Wayland the
 screen scale. With `contentScale: 'points'` (default) the window's
 `content_scale_factor` follows the screen, so Controls are laid out in points
-too. `remember` stores the screen and frame in
+too.
+
+A size and a position are those of the content, without title bar and borders.
+`size`, `position`, `remember`, `setFrame()` and `resize()` keep the whole
+window in the usable area: a window that is too tall gets shorter, and its
+title bar stays on the screen. Godot says how high the title bar is only while
+there is an OS window, so `show()` corrects a window that was hidden or
+minimized until then. A window that fits stays where it is. On Windows only
+the title bar counts: the strips beside and below a window that Windows adds to
+its rectangle are invisible, and lie outside the screen when it touches the edge.
+
+`remember` stores the screen and frame in
 `user://vue-godot-desktop/windows.json` and restores them on the same screen,
 on the same monitor at another index, or clamped on the primary screen.
+Together with `size`:
+
+- A window that the user can resize gets the size that it had last. `size` is
+  its first size. While it is maximized or full screen nothing is stored, so
+  the next start uses the frame from before.
+- A `borderless` window, or one with `resizable: false`, always gets `size`. The
+  app decides it, as for a desktop pet, and only the place is remembered.
 
 ## Hiding, Spaces and full-screen apps (macOS)
 
 - `hide()` really hides: the main window with `orderOut:` through the add-on
   (Godot cannot hide a borderless main window), other windows with `Window.hide()`.
+  A [file dialog](#files) of the window counts as cancelled then.
 - `allSpaces` sets `CanJoinAllSpaces | FullScreenAuxiliary | Stationary |
   IgnoresCycle` and applies it again after Godot changes the window.
 - Over another app's full-screen Space, the read-only proof (macOS 26, Godot
@@ -219,7 +262,8 @@ on the same monitor at another index, or clamped on the primary screen.
   it was attached, or one shown with `Window.show()` directly) gets the
   placement steps below.
 - The add-on also places every shown all-Spaces window that is not on
-  the active Space (windows already there are left alone), when a window joins
+  the active Space (windows already there, and windows with an open dialog,
+  which would be lost, are left alone), when a window joins
   all Spaces (at every show), after an activation-policy change (also at the
   end of a background launch and when `activateApp()` ends it) and after every
   Space change:
@@ -307,6 +351,20 @@ normal end path, releases focus from the new field, and starts nothing (the user
 next click on a field starts a new session by the normal begin path). Hidden or minimized `on-demand` windows refuse both panel and fallback keyboard input and
 release focus from the field.
 `win.keyboard.begin()` / `end({ restoreFocus })` do the same by hand.
+
+A page of `@vue-godot/dom` is one control for Godot. It takes the keyboard (the fallback path) while a text field in it has the
+focus or the list of a `<select>` is open, and gives it back after a click elsewhere, after a click in the list, or with Escape when
+there is nothing to close. When the window loses the keyboard to another window, the page closes its list, and the app that had the
+keyboard before does not come back: the window that the user chose keeps it. Buttons, links, check boxes and sliders of the page never take it. For the page itself, `document.hasFocus()` is also true after a
+press in a window without the keyboard, see [the focus of the window](../../docs/dom.md#the-focus-of-the-window). A custom control can do the same: set the
+meta `KEYBOARD_INPUT_META` and emit the signal `KEYBOARD_INPUT_SIGNAL` (made with `add_user_signal()`) at each change. Escape then
+goes to the control, which ends the input itself.
+
+The fallback path gives the keyboard back only when no mouse button is down: another app that comes to the front during a press can take
+the press away, and then the click is lost. So a press on a button beside the field is a click, and the other app has its keyboard back
+one frame after the release. This also holds for a click beside a `TextEdit`. A release that the app never hears of does not keep the
+keyboard: the controller asks the system whether a button is down. Escape, `end()`, a window that hides and an app that the user leaves do
+not wait.
 
 Known limit: focus release after a cross-kind move or a refused begin is deferred to the
 next `process_frame` so Godot finishes focus-enter before releasing the field. A second
@@ -412,7 +470,7 @@ not key and an app that is not active:
 | Device | Godot event | With the add-on (`wheel-phases`) |
 | --- | --- | --- |
 | Mouse wheel | `InputEventMouseButton` `WHEEL_UP`/`WHEEL_DOWN` (and left/right), `factor` in lines (accelerated: a fast turn gives several lines per event), a release after each | `scroll`, `precise: false`, `dy` in lines, phase `none` |
-| Trackpad, Magic Mouse | `InputEventPanGesture`, `delta` = minus the scrolling delta in points; the momentum after the fingers lift comes the same way, without a flag | `scroll`, `precise: true`, `dy` in points, `phase` began/changed/ended, then `momentum` began/changed/ended; `inverted` = natural scrolling |
+| Trackpad, Magic Mouse | `InputEventPanGesture`, `delta` = minus the scrolling delta in points, delivered twice as the same object (the package counts it once; so with a pinch); the momentum after the fingers lift comes the same way, without a flag | `scroll`, `precise: true`, `dy` in points, `phase` began/changed/ended, then `momentum` began/changed/ended; `inverted` = natural scrolling |
 | Pinch | `InputEventMagnifyGesture`, `factor` = 1 + magnification | `magnify`, `magnification`, `phase` |
 
 macOS sends a scroll event to the window under the pointer whether or not the
@@ -441,7 +499,8 @@ fractions of the window from its top-left) and moves the result into the
 screen's usable area unless `keepOnScreen: false`. With the add-on (feature
 `anchored-resize`, macOS) size and position change in one `NSWindow` frame
 change and Godot's window delegate updates the Window node at once; elsewhere
-the size changes first, then the position. A screen proof (`proof-wheel.mjs`)
+the size changes first, then the position. The add-on counts only the content
+of the window there, and not its title bar. A screen proof (`proof-wheel.mjs`)
 showed one call keeping the bottom and the centre in place, and Godot's node
 with the new size one frame later; whether the transparent content shows one
 stretched frame in between cannot be seen without a picture.
@@ -546,7 +605,7 @@ try {
 }
 ```
 
-**When the prompt may show is the app's choice** (add-on 0.0.4+, feature
+**When the prompt may show is the app's choice** (feature
 `keychain-interaction-control`). Every request runs first without
 interaction. When macOS answers that it would have to ask the user
 (`errSecInteractionNotAllowed`), the add-on runs the request again with the
@@ -639,6 +698,50 @@ must stay out of reach of the user's other programs.
 - One process at a time: two instances of the app writing at once can lose
   one's write.
 - `fileSystem` replaces Godot's FileAccess/DirAccess (tests, other runtimes).
+
+## Files
+
+`installDesktop()` registers the file dialogs of the system for
+`@vue-godot/device/files`. They come from Godot, so they need no add-on. An
+adapter that the app registered before stays; `files: false` leaves them out.
+
+```ts
+import { pickFiles, readFileBytes, saveFile } from '@vue-godot/device/files'
+
+const [picture] = await pickFiles({ accept: 'image/*,.pdf', maxBytes: 20_000_000 }) // [] when the user cancels
+if (picture) upload(picture.name, picture.type, readFileBytes(picture.path))
+
+await saveFile({ name: 'card.png', data: bytes })            // into the downloads folder
+await saveFile({ name: 'card.png', data: bytes, ask: true }) // where the user chooses; `saved` is false on cancel
+```
+
+For `<input type="file">` of a page see
+[`createFilePicker`](../dom/README.md#pictures-sounds-files-and-back).
+
+- **`path` is the file of the user**, not a copy as on Android. Copy it when the
+  app wants to keep it, and never move or change it.
+- `accept` takes endings, MIME types and `image/*` as in HTML. The dialog shows
+  the files that match. With a type that the package does not know it shows all
+  files. A file that does not match fails with `wrong-type`.
+- `saveFile()` without `ask` never replaces a file: the next one is
+  `card (1).png`. The first time, macOS asks the user whether the app may use
+  the downloads folder.
+- The dialog belongs to the window with the focus, on macOS as a sheet. When no
+  window of the app has it, for example after a click on a window with
+  `focus: 'never'`, the dialog stands alone. With the add-on, the app then comes
+  to the front for it and gives the focus back afterwards (macOS).
+- When the window of the dialog closes or hides first, macOS gives no answer and
+  does not show the dialog again. It then counts as cancelled, so the next dialog
+  can open. For the main window the add-on cancels it, and the window stays
+  hidden. This is also so for a dialog that the app opened with
+  `DisplayServer.file_dialog_show()` itself. On Windows and Linux the dialog
+  stays open without its window, and its answer still counts.
+- Dialogs open one after the other. The next one starts in the folder of the
+  last one.
+- On Windows and Linux the titles are `Open` and `Save as`. Change them with
+  `files: { openTitle, saveTitle }`.
+- Linux needs a desktop portal; without one `isSupported('files')` is false. So
+  it is in the game view of the editor.
 
 ## macOS add-on and signing notes
 
@@ -773,7 +876,7 @@ Measured on an M3 Pro, macOS 26, 1728 x 1117 display, 2026-12-17
   Its attribution is the app that is responsible for the process.
 
 Not checked on a screen yet: whether macOS 26 applies a newly granted
-permission without a restart. Windows: see [Windows](#windows). Linux: `unsupported`.
+permission without a restart. Windows: see [Windows](#windows). Linux: see [Linux](#linux).
 
 ### Screen state
 
@@ -870,8 +973,20 @@ capture.stop() // the device is released and the microphone indicator goes off
   right after. A stop during a start ends with the device closed.
   `microphone_capture_state()` reports `starting` meanwhile, and a stopped
   capture at once (no device values).
-- One capture at a time: a new start stops the running one; a start still
-  waiting for its answer rejects with `superseded` and its device is closed.
+- One capture at a time: a new start stops the running one, whose `onError`
+  gets `superseded`; a start still waiting for its answer rejects with
+  `superseded` and its device is closed. The microphone of
+  `navigator.mediaDevices.getUserMedia({ audio: true })` is the same capture:
+  its track ends when the app calls `startMicrophoneCapture()`, and the other
+  way around.
+- **The list of the microphones** is `navigator.mediaDevices.enumerateDevices()`
+  (add-on 0.0.8 or newer, feature `microphone-list`). It opens no device,
+  asks for no permission, and has names only after the permission. The first
+  entry is the default input device, which is the only one that the capture
+  opens. `deviceId` is a hash of the system's own id, the same after a restart.
+  On a Mac the first call in a process that has not used CoreAudio took 45 to
+  73 ms, later ones less than 1 ms. There is no `devicechange`: see
+  [the limits](../browser/README.md#listing-the-devices).
 
 **Start delay.** From the start to the first block took 1.09 s the first
 time in a process and 0.35–0.46 s after that on a MacBook Pro (see below).
@@ -936,7 +1051,7 @@ with `noErr`, also with `kEventHotKeyExclusive`, while Control+Space
 ("Select the previous input source", on by default once two input sources
 are enabled) and Control+Option+Space were enabled system shortcuts.
 
-So the add-on (0.0.3+) reads the system shortcuts first (`CopySymbolicHotKeys`:
+So the add-on reads the system shortcuts first (`CopySymbolicHotKeys`:
 the shortcuts of System Settings › Keyboard › Keyboard Shortcuts and their
 defaults, with their enabled state) and refuses a combination that an enabled
 one uses:
@@ -971,8 +1086,50 @@ What the add-on cannot see: another app that registered the same combination
 with Carbon (both registrations succeed), and a key that an input method or
 another app takes through an event tap. A shortcut the user turns on later
 takes the key from then on; `checkGlobalHotkey()` tells at the time it is
-called. With add-on 0.0.2 `checkGlobalHotkey()` only applies the
-Cmd-or-Ctrl rule.
+called.
+
+## Input before the frame (macOS)
+
+Godot sleeps between two frames. A key that arrives in this time waits for the
+next frame. On macOS it sometimes waits for one more: the run loop of the app
+serves its own wake-up first, and the frame starts before anything has looked
+at the queue of the window server.
+
+With the add-on, all waiting events come before the frame (feature
+`input-before-frame`). Nothing to call, on by default.
+
+- The order of the events stays the same, and each comes once.
+- No event comes early while a frame runs or while the app starts, so
+  JavaScript is not called in the middle of a call. This is also true for code
+  that runs the run loop itself, and while a menu is open.
+- Open menus, dialogs of the system and the drag of a window edge take their
+  own events, as before.
+- At rest it does almost nothing: it looks for events only in the ten frames
+  after macOS counted new input. An event that is not in this count, such as
+  one that another program sends to this app alone, takes the usual way.
+- `vue_godot_desktop/macos/input_before_frame=false` turns it off, and the part
+  below with it.
+
+### Input ends the pause between two frames
+
+After a frame Godot pauses: 6.9 ms in the low processor mode, or as long as
+`max_fps` says (16.7 ms for 60). A key that comes right after a frame waits for
+all of it. With the add-on it starts the next frame at once (feature
+`input-ends-pause`). Nothing to call, on by default.
+
+- Keys, mouse buttons and the first turn of a wheel or a trackpad do this.
+  Moves of the mouse and the rest of a scroll wait for the next frame, or they
+  would start one all the time.
+- The number of frames each second stays that of Godot, also with more keys
+  than frames: a frame that starts early is not one more.
+- It runs until 10 seconds after the last event of the app. An app at rest does
+  what it did without the add-on, and the first key after a longer rest waits
+  for the end of the pause.
+- Open menus, dialogs of the system and the drag of a window edge have the
+  pause of Godot, and so does a film (`--write-movie`, `--fixed-fps`).
+- `Engine.max_fps` and the settings of the low processor mode are only read,
+  never changed.
+- `vue_godot_desktop/macos/input_ends_pause=false` turns it off.
 
 ## Launch without taking the focus (macOS)
 
@@ -991,11 +1148,8 @@ await whenDesktopInputReady() // at once without a background launch
 showPet()
 ```
 
-`isDesktopInputReady()` answers synchronously. With add-on 0.0.4+ the wait
-ends on the add-on's `launch_finished` signal; with an older one by a check
-every 250 ms (at most 6 s, on the SceneTree or, without one, `setTimeout`).
-With an older add-on and no timer at all it resolves at once instead of
-never.
+`isDesktopInputReady()` answers synchronously. The wait ends on the add-on's
+`launch_finished` signal.
 
 An app that activates moves the user to the Space of its ordinary windows:
 from another app's full-screen Space, to a desktop Space. With
@@ -1107,6 +1261,7 @@ What stays with the app:
 npm test --workspace=packages/desktop          # unit tests with a fake engine
 npm run build:native --workspace=packages/desktop
 npm run smoke:native --workspace=packages/desktop   # stock Godot, headless
+npm run smoke:title-bar --workspace=packages/desktop   # window frames in godot-js-runtime, headless; -- --window with real windows
 npm run smoke --workspace=desktop-companion-demo     # godot-js-runtime + add-on + Vue app, headless
 npm run proof:macos --workspace=desktop-companion-demo   # real windows (moves the mouse)
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   # read-only, another app in full screen
@@ -1136,6 +1291,14 @@ the file backend calling no Keychain method. The demo's headless smoke runs
 it on Godot's own FileAccess (`file-secure-storage`: modes 700/600, a file
 widened to 644 narrowed to 600 at the next read, no temporary file left).
 
+`GODOT_BIN=... node packages/desktop/scripts/check-early-input-godot.mjs`
+checks the input before the frame in the official Godot, with both settings
+on, with one and with none: keys, also in the pause between two frames, the
+number of frames, windows that close or go away in their own callback, a new
+size, the loops of a drag and of a dialog, composed text, code that runs the
+run loop, and the start and the end of the app. It needs a screen and shows
+two pixels in its corner. It takes no focus.
+
 `measure-screen-capture.mjs` takes pictures of the real screen through the
 add-on (5 s and 15 s periods, then the unchanged path with format `none`) in
 a headless Godot, keeps them in memory only and prints numbers: capture and
@@ -1144,10 +1307,11 @@ against an idle baseline. It never asks for the permission and runs only with
 `VGD_CAPTURE_MEASURE=1`.
 
 CI: `desktop-native.yml` builds the add-on and runs `smoke:native` (stock
-Godot, no JavaScript runtime); `desktop-demo-smoke.yml` builds the JavaScript
-runtime and the add-on from the tree and runs the demo's headless smoke, so a
-runtime change that breaks the desktop layer fails there. The demo smoke fails
-on any JavaScript error in the Godot log, also one thrown inside a Godot
+Godot, no JavaScript runtime), and `smoke:title-bar` with real windows on macOS
+and Windows in the newest released runtime; `desktop-demo-smoke.yml` builds the
+JavaScript runtime and the add-on from the tree and runs the demo's headless
+smoke, so a runtime change that breaks the desktop layer fails there. The demo
+smoke fails on any JavaScript error in the Godot log, also one thrown inside a Godot
 callback or an interrupted Promise job. `VGD_SMOKE_SKIP_KEYCHAIN=1` skips the
 Keychain round trip on runners without an unlocked login keychain.
 
@@ -1156,7 +1320,9 @@ AppKit program (`scripts/check-godot-appkit.mjs`), with windows that are never
 ordered in: a non-activating borderless window still has
 `styleMask == NSWindowStyleMaskBorderless`, no shadow and background alpha 0,
 and the launch guard skips a stand-in for Godot's unbundled-start activation
-only while the launch runs. It also compiles `native/src/macos/space_placement.mm`
+only while the launch runs. A window that hides cancels its file dialog (a
+stand-in), and stays hidden when Godot answers and wants to bring it to the
+front; other windows and activations of the app still come through. It also compiles `native/src/macos/space_placement.mm`
 with a check program (`scripts/check-space-placement.mjs`) that runs the
 placement steps on fake windows with a virtual clock, for a window server that
 decides at each order-in and for one that keeps a window where it was made:
@@ -1169,6 +1335,20 @@ app setting its own policy or activating meanwhile (also an activation that
 macOS refuses: no second switch), the main window (no switch, failed at once,
 the 10 s limit left for the others), the status of a window hidden during a
 placement or placed after a "recreate", and a timer from before an uninstall.
+It also compiles `native/src/macos/early_input.mm`
+(`scripts/check-early-input.mjs`) with a stand-in for Godot's loop on the real
+run loop and event queue: an event right before a frame comes before it
+(without the add-on's part, all 60 wait for one more), a frame at rest costs
+no more than without it, 600 events of another thread come once and in order,
+a frame that runs the run loop gets none, also while a menu or a dialog is
+open, and neither does the start of the app, menus and dialogs keep theirs and
+frames go on meanwhile, a window that closes with an event for it on its way,
+an event that fails, and switching it off inside an event. All of this again
+with a pause that input ends, and for the pause: which input ends it, the
+number of frames and the longest time without one (at rest, with moves of the
+mouse, a wheel, more keys than frames, a picture that moves), keys that come
+in the middle of a frame, an app that gets no events, and other work of the
+main thread.
 It also compiles
 `native/src/macos/audio_blocks.mm` (`scripts/check-audio-blocks.mjs`) with a
 fake microphone: stereo buffers of uneven lengths become continuous mono

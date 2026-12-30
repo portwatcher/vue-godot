@@ -1,10 +1,12 @@
 #include "godot_js_runtime/scripting/javascript_project_runtime.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -32,6 +34,9 @@
 namespace godot_js_runtime {
 
 namespace {
+
+constexpr char OTHER_THREAD_ERROR[] =
+		"JavaScript runs only on the thread that started the runtime";
 
 std::string evaluation_error(const EvaluationResult &result) {
 	if (result.exception.has_value()) {
@@ -303,8 +308,120 @@ struct JavaScriptProjectRuntime::Impl {
 	bool stopping = false;
 	bool jobs_scheduled = false;
 
+	// Godot frees scripts and nodes on any thread. The tables above and QuickJS
+	// belong to the owner thread, so another thread only leaves a note here.
+	// The pointers are keys of the tables: their objects are gone.
+	struct ReleasedScript {
+		const JavaScriptScript *script = nullptr;
+		std::string path;
+	};
+	std::mutex released_mutex;
+	std::vector<ReleasedScript> released_scripts;
+	std::vector<const JavaScriptScriptInstance *> released_instances;
+	std::atomic_bool has_released = false;
+
 	bool on_owner_thread() const {
 		return std::this_thread::get_id() == owner_thread;
+	}
+
+	void drop_instance(const JavaScriptScriptInstance *instance) {
+		const auto found = instances.find(const_cast<JavaScriptScriptInstance *>(instance));
+		if (found != instances.end()) {
+			JSValue value = found->second.value;
+			instances.erase(found);
+			free_value(value);
+		}
+	}
+
+	// An instance keeps its script alive, so none is left here.
+	void drop_script(const JavaScriptScript *script, const std::string &path) {
+		const auto found = scripts.find(const_cast<JavaScriptScript *>(script));
+		if (found != scripts.end()) {
+			JSValue constructor = found->second.constructor;
+			scripts.erase(found);
+			resources.clear_text_override(path);
+			free_value(constructor);
+		}
+	}
+
+	// A new object can get the address of a released one, so this comes before
+	// every use of the tables that adds to them or walks them.
+	void collect_released() {
+		if (!has_released.load(std::memory_order_acquire)) {
+			return;
+		}
+		std::vector<ReleasedScript> gone_scripts;
+		std::vector<const JavaScriptScriptInstance *> gone_instances;
+		{
+			std::lock_guard<std::mutex> lock(released_mutex);
+			gone_scripts.swap(released_scripts);
+			gone_instances.swap(released_instances);
+			has_released.store(false, std::memory_order_release);
+		}
+		for (const JavaScriptScriptInstance *instance : gone_instances) {
+			drop_instance(instance);
+		}
+		for (const ReleasedScript &released : gone_scripts) {
+			drop_script(released.script, released.path);
+		}
+	}
+
+	// The loaded scripts, kept alive for the caller: another thread can drop its
+	// last reference meanwhile. A script that is being freed waits in
+	// forget_script() for the lock and gives no reference any more.
+	std::vector<godot::Ref<JavaScriptScript>> hold_scripts() {
+		collect_released();
+		std::vector<godot::Ref<JavaScriptScript>> held;
+		held.reserve(scripts.size());
+		std::lock_guard<std::mutex> lock(released_mutex);
+		for (const auto &entry : scripts) {
+			const bool gone = std::any_of(
+					released_scripts.begin(),
+					released_scripts.end(),
+					[&entry](const ReleasedScript &released) {
+						return released.script == entry.first;
+					});
+			if (gone) {
+				continue;
+			}
+			const godot::Ref<JavaScriptScript> script(entry.first);
+			if (script.is_valid()) {
+				held.push_back(script);
+			}
+		}
+		return held;
+	}
+
+	// JavaScript that runs during a walk can add and free instances, so a walk
+	// takes this copy and asks has_active_instance() before each step.
+	std::vector<JavaScriptScriptInstance *> listed_instances() {
+		collect_released();
+		std::vector<JavaScriptScriptInstance *> listed;
+		listed.reserve(instances.size());
+		for (const auto &entry : instances) {
+			listed.push_back(entry.first);
+		}
+		return listed;
+	}
+
+	bool has_active_instance(JavaScriptScriptInstance *instance) {
+		collect_released();
+		return instances.count(instance) > 0 && instance->is_active();
+	}
+
+	// Godot asks a script instance for each property first, also for those of
+	// the engine class, so only a property of the script is an error.
+	bool may_access_property(
+			const JavaScriptScriptInstance &instance,
+			const godot::StringName &name,
+			const char *operation) const {
+		if (on_owner_thread()) {
+			return true;
+		}
+		if (instance.script()->find_property(name) != nullptr) {
+			report(instance.script()->source_path(), operation, OTHER_THREAD_ERROR);
+		}
+		return false;
 	}
 
 	void report(const godot::String &path, const std::string &operation, const std::string &detail) const {
@@ -1036,9 +1153,8 @@ struct JavaScriptProjectRuntime::Impl {
 		pending_reload_keep_state.reset();
 		std::unordered_map<JavaScriptScriptInstance *, PropertyState> saved_states;
 		if (keep_state) {
-			for (auto &entry : instances) {
-				JavaScriptScriptInstance *instance = entry.first;
-				if (!instance->is_active()) {
+			for (JavaScriptScriptInstance *instance : listed_instances()) {
+				if (!has_active_instance(instance)) {
 					continue;
 				}
 				PropertyState state;
@@ -1057,23 +1173,19 @@ struct JavaScriptProjectRuntime::Impl {
 		if (!start()) {
 			return;
 		}
-		std::vector<JavaScriptScript *> ordered_scripts;
-		ordered_scripts.reserve(scripts.size());
-		for (const auto &entry : scripts) {
-			ordered_scripts.push_back(entry.first);
-		}
+		std::vector<godot::Ref<JavaScriptScript>> ordered_scripts = hold_scripts();
 		std::sort(
 				ordered_scripts.begin(),
 				ordered_scripts.end(),
-				[](const JavaScriptScript *left, const JavaScriptScript *right) {
+				[](const godot::Ref<JavaScriptScript> &left,
+						const godot::Ref<JavaScriptScript> &right) {
 					return left->source_path() < right->source_path();
 				});
-		for (JavaScriptScript *script : ordered_scripts) {
-			load_record(*script, scripts[script]);
+		for (const godot::Ref<JavaScriptScript> &script : ordered_scripts) {
+			load_record(**script, scripts[*script]);
 		}
-		for (auto &entry : instances) {
-			JavaScriptScriptInstance *instance = entry.first;
-			if (instance->is_active() &&
+		for (JavaScriptScriptInstance *instance : listed_instances()) {
+			if (has_active_instance(instance) &&
 					godot::gdextension_interface::object_get_instance_from_id(
 							instance->owner_id()) != nullptr) {
 				construct_instance(*instance);
@@ -1082,7 +1194,7 @@ struct JavaScriptProjectRuntime::Impl {
 		if (keep_state) {
 			for (auto &entry : saved_states) {
 				JavaScriptScriptInstance *instance = entry.first;
-				if (!instance->is_active()) {
+				if (!has_active_instance(instance)) {
 					continue;
 				}
 				for (const auto &property : entry.second) {
@@ -1130,19 +1242,19 @@ struct JavaScriptProjectRuntime::Impl {
 				changed_paths.push_back(path);
 			}
 		};
-		for (auto &entry : scripts) {
-			JavaScriptScript *script = entry.first;
-			if (script == nullptr || script->has_source_changes()) {
+		for (const godot::Ref<JavaScriptScript> &script : hold_scripts()) {
+			if (script->has_source_changes()) {
 				continue;
 			}
+			std::string &observed_source = scripts[*script].observed_source;
 			const std::string path = standard_string(script->source_path());
 			std::string source;
 			std::string error;
 			if (!resources.read_text(path, source, error) ||
-					source == entry.second.observed_source) {
+					source == observed_source) {
 				continue;
 			}
-			entry.second.observed_source = std::move(source);
+			observed_source = std::move(source);
 			record_changed_path(path);
 		}
 		if (host != nullptr) {
@@ -1179,6 +1291,7 @@ godot::Error JavaScriptProjectRuntime::load_script(
 		script.mark_invalid("scripts may only load on the owning Godot thread");
 		return godot::ERR_BUSY;
 	}
+	impl->collect_released();
 	const auto existing = impl->scripts.find(&script);
 	if (existing != impl->scripts.end()) {
 		impl->reload_all(keep_state);
@@ -1196,26 +1309,22 @@ void JavaScriptProjectRuntime::forget_script(JavaScriptScript &script) noexcept 
 	if (impl == nullptr) {
 		return;
 	}
-	for (auto iterator = impl->instances.begin(); iterator != impl->instances.end();) {
-		if (iterator->first->script() == &script) {
-			impl->free_value(iterator->second.value);
-			iterator->first->deactivate();
-			iterator = impl->instances.erase(iterator);
-		} else {
-			++iterator;
-		}
+	std::string path = standard_string(script.source_path());
+	if (impl->on_owner_thread()) {
+		impl->drop_script(&script, path);
+		return;
 	}
-	const auto record = impl->scripts.find(&script);
-	if (record != impl->scripts.end()) {
-		impl->free_value(record->second.constructor);
-		impl->scripts.erase(record);
-	}
-	impl->resources.clear_text_override(standard_string(script.source_path()));
+	std::lock_guard<std::mutex> lock(impl->released_mutex);
+	impl->released_scripts.push_back({ &script, std::move(path) });
+	impl->has_released.store(true, std::memory_order_release);
 }
 
 bool JavaScriptProjectRuntime::register_instance(JavaScriptScriptInstance &instance) {
-	if (impl == nullptr || !impl->on_owner_thread() || impl->stopping ||
-			impl->instances.count(&instance) > 0) {
+	if (impl == nullptr || !impl->on_owner_thread() || impl->stopping) {
+		return false;
+	}
+	impl->collect_released();
+	if (impl->instances.count(&instance) > 0) {
 		return false;
 	}
 	impl->instances.emplace(&instance, Impl::InstanceRecord{});
@@ -1230,19 +1339,22 @@ void JavaScriptProjectRuntime::forget_instance(JavaScriptScriptInstance &instanc
 	if (impl == nullptr) {
 		return;
 	}
-	const auto found = impl->instances.find(&instance);
-	if (found != impl->instances.end()) {
-		impl->free_value(found->second.value);
-		impl->instances.erase(found);
+	if (impl->on_owner_thread()) {
+		impl->drop_instance(&instance);
+		return;
 	}
+	std::lock_guard<std::mutex> lock(impl->released_mutex);
+	impl->released_instances.push_back(&instance);
+	impl->has_released.store(true, std::memory_order_release);
 }
 
 bool JavaScriptProjectRuntime::has_instance(
 		const JavaScriptScript &script,
 		std::uint64_t owner_id) const {
-	if (impl == nullptr) {
+	if (impl == nullptr || !impl->on_owner_thread()) {
 		return false;
 	}
+	impl->collect_released();
 	return std::any_of(
 			impl->instances.begin(),
 			impl->instances.end(),
@@ -1256,14 +1368,16 @@ bool JavaScriptProjectRuntime::set_property(
 		JavaScriptScriptInstance &instance,
 		const godot::StringName &name,
 		const godot::Variant &value) {
-	return impl != nullptr && impl->set_property(instance, name, value);
+	return impl != nullptr && impl->may_access_property(instance, name, "property set") &&
+			impl->set_property(instance, name, value);
 }
 
 bool JavaScriptProjectRuntime::get_property(
 		JavaScriptScriptInstance &instance,
 		const godot::StringName &name,
 		godot::Variant &result) {
-	return impl != nullptr && impl->get_property(instance, name, result);
+	return impl != nullptr && impl->may_access_property(instance, name, "property get") &&
+			impl->get_property(instance, name, result);
 }
 
 bool JavaScriptProjectRuntime::call_method(
@@ -1276,6 +1390,17 @@ bool JavaScriptProjectRuntime::call_method(
 	if (impl == nullptr) {
 		error = {};
 		error.error = GDEXTENSION_CALL_ERROR_INSTANCE_IS_NULL;
+		return false;
+	}
+	if (!impl->on_owner_thread()) {
+		error = {};
+		error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
+		if (instance.script()->find_method(method) != nullptr) {
+			impl->report(
+					instance.script()->source_path(),
+					"method '" + standard_string(method) + "'",
+					OTHER_THREAD_ERROR);
+		}
 		return false;
 	}
 	return impl->call_method(
@@ -1300,7 +1425,7 @@ void JavaScriptProjectRuntime::notification(
 		const godot::Variant *arguments[] = { &argument };
 		godot::Variant result;
 		GDExtensionCallError error{};
-		impl->call_method(
+		call_method(
 				instance,
 				"_notification",
 				arguments,
@@ -1315,7 +1440,7 @@ void JavaScriptProjectRuntime::notification(
 
 void JavaScriptProjectRuntime::invalidate_instance(
 		JavaScriptScriptInstance &instance) noexcept {
-	if (impl != nullptr) {
+	if (impl != nullptr && impl->on_owner_thread()) {
 		impl->invalidate(instance);
 	}
 	instance.deactivate();
@@ -1361,6 +1486,7 @@ void JavaScriptProjectRuntime::pump_jobs() {
 	if (impl == nullptr || impl->stopping) {
 		return;
 	}
+	impl->collect_released();
 	impl->apply_pending_reload();
 	if (impl->host == nullptr) {
 		return;

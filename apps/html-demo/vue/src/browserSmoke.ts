@@ -12,12 +12,15 @@ import {
   getRegisteredNotificationAdapter,
   isClipboardSupported,
   isVibrationSupported,
+  mediaDevices,
   readDeviceMotion,
   readDeviceOrientation,
   setNavigatorOnline,
   startDeviceSensorEvents,
   stopDeviceSensorEvents,
 } from '@vue-godot/browser'
+import { GodotMediaStreamPlayer } from '@vue-godot/browser/media-player'
+import { Screen3D } from '@vue-godot/browser/screen-3d'
 import {
   DeviceCapabilityError,
   DeviceCapabilityRegistry,
@@ -55,6 +58,10 @@ export const requiredBrowserSmokeNames = [
   'URLSearchParams',
   'streams',
   'structuredClone',
+  'MessageChannel',
+  'BroadcastChannel',
+  'MediaStream',
+  'Screen3D',
   'AbortSignal',
   'navigator.languages',
   'window',
@@ -88,6 +95,7 @@ export const requiredBrowserSmokeNames = [
   'device adapter guards',
   'device geolocation adapter',
   'device media devices adapter',
+  'navigator.mediaDevices.enumerateDevices',
   'localStorage',
   'sessionStorage',
   'queueMicrotask',
@@ -196,6 +204,79 @@ export async function runBrowserSmokeTests(
     )
   } catch (error) {
     results.push(failFromError('structuredClone', error))
+  }
+
+  try {
+    const stream = new MediaStream()
+    const event = new MediaStreamTrackEvent('addtrack', {
+      track: new MediaStreamTrack({ id: 'a', kind: 'audio', stop() {} }),
+    })
+    stream.addTrack(event.track)
+    const copy = new MediaStream(stream)
+    stream.removeTrack(event.track)
+    // Not in browsers. This track has nothing to play, so the player stays empty.
+    const player = new GodotMediaStreamPlayer(copy)
+    const isEmpty = player.texture === null && player.frames === 0
+    player.close()
+    results.push(
+      stream.getTracks().length === 0 &&
+        copy.getAudioTracks().length === 1 &&
+        isEmpty
+        ? pass('MediaStream', 'ok')
+        : fail('MediaStream', 'wrong tracks'),
+    )
+  } catch (error) {
+    results.push(failFromError('MediaStream', error))
+  }
+
+  try {
+    const screen = new Screen3D({ resolution: [640, 360], width: 1.6 })
+    const size = screen.texture.get_size()
+    const height = screen.node.get_aabb().size.y
+    screen.dispose()
+    results.push(
+      size.x === 640 && size.y === 360 && Math.abs(height - 0.9) < 0.001
+        ? pass('Screen3D', 'ok')
+        : fail('Screen3D', `${size.x} x ${size.y}, ${height} m`),
+    )
+  } catch (error) {
+    results.push(failFromError('Screen3D', error))
+  }
+
+  try {
+    const { port1, port2 } = new MessageChannel()
+    const answer = new Promise<unknown>((resolve) => {
+      port1.onmessage = (event) => resolve(event.data)
+    })
+    port2.postMessage('hello')
+    const data = await answer
+    port1.close()
+    results.push(
+      data === 'hello'
+        ? pass('MessageChannel', 'ok')
+        : fail('MessageChannel', String(data)),
+    )
+  } catch (error) {
+    results.push(failFromError('MessageChannel', error))
+  }
+
+  try {
+    const sender = new BroadcastChannel('smoke')
+    const receiver = new BroadcastChannel('smoke')
+    const answer = new Promise<unknown>((resolve) => {
+      receiver.onmessage = (event) => resolve(event.data)
+    })
+    sender.postMessage('hello')
+    const data = await answer
+    sender.close()
+    receiver.close()
+    results.push(
+      data === 'hello'
+        ? pass('BroadcastChannel', 'ok')
+        : fail('BroadcastChannel', String(data)),
+    )
+  } catch (error) {
+    results.push(failFromError('BroadcastChannel', error))
   }
 
   try {
@@ -859,6 +940,41 @@ export async function runBrowserSmokeTests(
     )
   } catch (error) {
     results.push(failFromError('device media devices adapter', error))
+  }
+
+  try {
+    // The adapter of a platform package stays. Without one, two made-up devices show what the app sees.
+    const own = getRegisteredMediaDevicesAdapter()
+      ? null
+      : createMediaDevicesAdapter({
+          pluginName: 'html-demo-list',
+          getUserMedia() {
+            throw new Error('The list must not open a device')
+          },
+          enumerateDevices: () => [
+            { deviceId: 'demo-1', kind: 'audioinput', label: 'Demo one' },
+            { deviceId: 'demo-2', kind: 'audioinput', label: 'Demo two' },
+          ],
+        })
+    const unregister = own ? registerDeviceCapability(own) : null
+    try {
+      const devices = await mediaDevices.enumerateDevices()
+      // Nobody has allowed the made-up ones, so the app sees one entry without a name.
+      const isHidden = devices.length === 1 && devices[0]?.label === ''
+      results.push(
+        devices.every((device) => device instanceof MediaDeviceInfo) &&
+          (!own || isHidden)
+          ? pass('navigator.mediaDevices.enumerateDevices', 'ok')
+          : fail(
+              'navigator.mediaDevices.enumerateDevices',
+              JSON.stringify(devices),
+            ),
+      )
+    } finally {
+      unregister?.()
+    }
+  } catch (error) {
+    results.push(failFromError('navigator.mediaDevices.enumerateDevices', error))
   }
 
   try {

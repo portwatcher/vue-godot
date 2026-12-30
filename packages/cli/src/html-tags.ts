@@ -27,6 +27,7 @@ export const HTML_COMPONENT_TAGS = [
   'progress',
   'safeareaview',
   'screen',
+  'screen3d',
   'screenstack',
   'scrollview',
   'switch',

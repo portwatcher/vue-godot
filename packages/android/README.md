@@ -2,8 +2,8 @@
 
 Android services for Vue Godot apps: sign-in and payment pages in a Custom Tab,
 links that open the app, secrets under an Android Keystore key, window insets
-with the moving keyboard, the back gesture, files and sharing, the microphone and the
-audio focus, notifications, network state, motion sensors and haptics.
+with the moving keyboard, the back gesture, files and sharing, the camera, the microphone and
+the audio focus, notifications, network state, motion sensors and haptics.
 
 The package is the Android side only. Apps use the interfaces of
 [`@vue-godot/device`](../device/README.md), so screens hold no Android code.
@@ -18,9 +18,9 @@ npm install
 This adds the package, calls `installAndroid()` in `vue/src/main.ts`, enables the
 add-on in `project.godot` and writes the export options. Then:
 
-1. Copy the native add-on to `addons/vuegodot_android/`: unpack `vuegodot-android-v<version>.zip`
-   of the GitHub release `vuegodot_android-v<version>` into `addons/` and check it against
-   `SHA256SUMS`. There is no such release yet. In this repository
+1. Copy the native add-on to `addons/vuegodot_android/`: unpack `vuegodot-android-v0.0.5.zip`
+   of the GitHub release [`vuegodot_android-v0.0.5`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_android-v0.0.5)
+   into `addons/` and check it against `SHA256SUMS`. In this repository
    `npm run build:native --workspace=packages/android` builds it into
    `packages/android/addon/vuegodot_android/` (JDK 17, Android SDK platform 36).
 2. In the Godot editor choose **Project > Install Android Build Template**. Android
@@ -63,14 +63,17 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | `readInitialOpenUrl()`, `onOpenUrl()` | `@vue-godot/device/system` | Start intent and new intents |
 | `getSecureItem()`, `setSecureItem()`, `removeSecureItem()` | `@vue-godot/device/secure-storage` | AES-256-GCM files, key in the Android Keystore |
 | `readInsets()`, `onInsetsChange()`, `setSystemBars()` | `@vue-godot/device/insets` | `WindowInsets`, `WindowInsetsController` |
-| `onBack()`, `leaveApp()` | `@vue-godot/device/back` | `OnBackPressedCallback` with progress |
+| `onBack()`, `leaveApp()` | `@vue-godot/device/back` | `OnBackPressedCallback` with progress; before Android 13 the back key that Godot gets |
 | `pickFiles()`, `saveFile()`, `readFileBytes()` | `@vue-godot/device/files` | Photo picker, document picker, `MediaStore` Downloads, create-document dialog |
 | `share()` | `@vue-godot/device/system` | Share sheet, files through a `FileProvider` |
-| `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | Runtime permissions `microphone` and `notifications` |
+| `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | Runtime permissions `camera`, `microphone` and `notifications` |
+| `openCamera()` | `@vue-godot/device/camera` | Camera2, as a Godot texture; no CameraX and no Play Services |
 | `startMicrophoneCapture()` | `@vue-godot/device/microphone-capture` | `AudioRecord` with echo cancellation and noise suppression |
 | `navigator.mediaDevices.getUserMedia({ audio })` | `@vue-godot/browser` | The same capture as a `MediaStream` |
+| `navigator.mediaDevices.enumerateDevices()` | `@vue-godot/browser` | `AudioManager.getDevices()`: the microphones, with names after the user has allowed them |
 | `requestAudioFocus()`, `getAudioRoute()`, `onAudioRouteChange()` | `@vue-godot/device/audio-session` | `AudioManager` |
 | `getPreferredLocales()`, `onAppStateChange()` | `@vue-godot/device/system` | Languages of the app or the phone, activity states |
+| `getSystemTimeZone()` | `@vue-godot/device/system` | `TimeZone` (add-on 0.0.5 or newer) |
 | `getNetworkState()`, `onNetworkChange()` | `@vue-godot/device/network` | `ConnectivityManager` |
 | `hapticFeedback()` | `@vue-godot/device/haptics` | `performHapticFeedback()`; no `VIBRATE` permission |
 | `startSensor()` | `@vue-godot/device/sensors` | Gyroscope and game rotation vector |
@@ -84,16 +87,17 @@ Without the add-on in the APK each service reports `missing-plugin`.
 | --- | --- |
 | `vue_godot_android/deep_links/schemes` | Custom schemes that open the app, e.g. `myapp` |
 | `vue_godot_android/deep_links/hosts` | Hosts of https App Links with an optional path prefix, e.g. `example.com/auth` |
+| `vue_godot_android/services/camera` | Adds `CAMERA`. Default off |
 | `vue_godot_android/services/microphone` | Adds `RECORD_AUDIO`. Default off |
 | `vue_godot_android/services/notifications` | Adds `POST_NOTIFICATIONS`. Default off |
 | `vue_godot_android/services/network_state` | Adds `ACCESS_NETWORK_STATE`. Default off |
 | `vue_godot_android/notifications/icon` | A white PNG with transparency for the status bar. Default: a bell |
 
 The export plugin writes one intent filter for each entry and stops the export with
-an error when an entry is not valid. With the three services off the add-on adds **no
+an error when an entry is not valid. With all services off the add-on adds **no
 Android permission**. A service that is off reports `export-misconfiguration` and names
 its setting. Permissions are asked for only when the app calls
-`requestDevicePermission()`.
+`requestDevicePermission()`, `openCamera()` or `getUserMedia()`.
 
 ## Browser Sessions And Links
 
@@ -108,6 +112,26 @@ its setting. Permissions are asked for only when the app calls
   `state`) before the page opens, and handle the return address from
   `openBrowserSession()`, `readInitialOpenUrl()` and `onOpenUrl()` in one function.
   `apps/android-demo/vue/src/sign-in.ts` shows it.
+- **Android 11 and older** do not know the launch mode `singleInstancePerTask`, which
+  Godot's export writes for the activity of the game. A link from the browser can then open
+  a second activity instead of returning to the running one. An app that supports these
+  versions should set `singleTask`. Put this file into the Gradle build template as
+  `android/build/src/standardRelease/AndroidManifest.xml`, and again below
+  `src/standardDebug/` for debug builds. Add both again after a new installation of the
+  template.
+
+  ```xml
+  <?xml version="1.0" encoding="utf-8"?>
+  <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+      xmlns:tools="http://schemas.android.com/tools">
+      <application>
+          <activity
+              android:name="com.godot.game.GodotApp"
+              android:launchMode="singleTask"
+              tools:replace="android:launchMode" />
+      </application>
+  </manifest>
+  ```
 - Any app can register the same custom scheme. Use an https App Link first, a custom
   scheme as its fallback, and always PKCE and `state`. An App Link needs
   `https://<host>/.well-known/assetlinks.json` with the package name and the
@@ -136,13 +160,17 @@ its setting. Permissions are asked for only when the app calls
 
 - Values are in Control units, so they fit any stretch mode. `keyboard.height` follows
   the keyboard in every frame; `keyboard.targetHeight` is where it will stop.
+- Read the keyboard here and not from `DisplayServer.virtual_keyboard_get_height()`. When the
+  app starts while the keyboard of another app is open, Godot can keep that height for good.
 - `<SafeAreaView>` and `<KeyboardAvoidingView>` of `@vue-godot/html` follow the
   insets when `installAndroid()` ran before they are created.
 - The export preset needs `screen/edge_to_edge=true` and `screen/immersive_mode=false`.
   In immersive mode a system message takes the focus and the back action.
 - `onBack()` asks the handler registered last first. When none returns `true`, the app
-  goes to the background. While no handler is registered Godot gets the back action;
-  set `application/config/quit_on_go_back=false`.
+  goes to the background. While no handler is registered Godot gets the back action.
+- Set `application/config/quit_on_go_back=false`. Before Android 13, and on Android 13 to 15
+  without the manifest option below, Godot gets every back key, also while a handler is
+  registered. With the default `true` it then quits the app at the first press.
 - On Android 14 and 15, gesture progress also needs
   `android:enableOnBackInvokedCallback="true"` in the manifest of the build template;
   Android 16 has it on.
@@ -182,6 +210,8 @@ its setting. Permissions are asked for only when the app calls
   background 2 to 3 seconds after the user left, and it records until then.
 - `echoCancellation` and `noiseSuppression` of the handle say what the device turned on.
 - The microphone is one device: a new capture ends the running one with `replaced`.
+- The question for the permission does not start Godot's own microphone
+  (`AudioServer.set_input_device_active()`), which Godot does after its own questions.
 - Take the audio focus before the app plays speech, and stop at `paused` and `lost`.
 
 ### Where The Sound Goes
@@ -201,7 +231,7 @@ import type { Callable } from 'godot'
 const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000 } })
 const [track] = stream.getAudioTracks()
 const sound = track.connectAudio({
-  // The method as a Godot Callable. `new Callable(object, 'method')` needs a runtime after 0.3.0.
+  // The method as a Godot Callable. `new Callable(object, 'method')` needs godot-js-runtime 0.4.0.
   target: recognizer.get('push_audio') as Callable,
   onLevel: ({ rms }) => (level.value = rms),
 })
@@ -221,7 +251,82 @@ track.stop() // gives the microphone back
 - A track ends when the user leaves the app or a call takes the microphone. Call
   `getUserMedia()` again after the return; use `startMicrophoneCapture()` for the reason
   of the end or for `keepWhileInactive`.
+- `navigator.mediaDevices.enumerateDevices()` lists the microphones without a question to the user. The
+  built-in ones are one entry. The first entry is the one that Android normally takes: a headset with a
+  cable or USB before the built-in one, Bluetooth last. Needs the add-on 0.0.4 or newer. With
+  an older one it rejects with `NotSupportedError`; `getUserMedia()` works, and `track.getSettings()` has no `deviceId`.
+  There is no `devicechange`, see [the limits](../browser/README.md#listing-the-devices).
 - There is no `AudioContext` and no `MediaRecorder`.
+
+## Camera
+
+```vue
+<script setup lang="ts">
+import { isCameraError, openCamera, type CameraHandle } from '@vue-godot/device/camera'
+import { openAppSettings } from '@vue-godot/device/permissions'
+import { onBeforeUnmount, shallowRef } from 'vue'
+
+const camera = shallowRef<CameraHandle | null>(null)
+
+async function start() {
+  try {
+    camera.value = await openCamera({ facing: 'user', onEnd: () => (camera.value = null) })
+  } catch (error) {
+    if (!isCameraError(error)) throw error
+    if (error.reason === 'refused' && !error.canAskAgain) openAppSettings()
+  }
+}
+onBeforeUnmount(() => camera.value?.stop())
+</script>
+
+<template>
+  <!-- flip_h: people know their own face from a mirror. -->
+  <TextureRect v-if="camera" :texture="camera.texture" :flip_h="camera.facing === 'user'"></TextureRect>
+</template>
+```
+
+- The picture is upright in every direction of the screen and **not mirrored**. When the
+  phone is turned, `width` and `height` change places, and `onResize` says so.
+- `width` and `height` are a wish without a direction, 640 x 360 by default. You get the
+  smallest size of the camera that covers it, often 640 x 480: read them from the handle.
+- `openCamera()` asks for the permission, so call it after a tap. It resolves with the
+  first picture, or rejects with a `CameraError`:
+
+| `reason` | Meaning |
+| --- | --- |
+| `refused` | The user did not allow it. `canAskAgain: false`: only `openAppSettings()` helps |
+| `in-use` | Another app has the camera |
+| `no-camera` | The device has none |
+| `background` | The app is not in front |
+| `replaced` | `openCamera()` was called again |
+| `failed` | Anything else, with a `message` |
+
+- The camera closes when the app is not in front any more, and does not open again on
+  its own. `onEnd({ reason })` arrives when the script runs again.
+- One camera at a time: call `openCamera()` with the other `facing` to change it. A
+  device without the wanted direction opens the other one; `facing` says which.
+- `takeJpeg({ maxWidth, maxHeight, quality })` encodes the current picture away from
+  Godot's thread and gives `{ bytes, width, height }`. The limit turns with the picture.
+- `signal` takes an `AbortSignal` to give up while the camera opens, for example when the
+  user leaves the page behind the question for the permission.
+- `readGrey(32, 18)` gives a small grey picture to notice movement. The large picture
+  never comes to JavaScript as bytes.
+- Nothing is stored. When the camera ends on its own, the texture shows its last picture
+  until `stop()`. `stop()` empties the texture and gives its memory back, also after the end.
+- When the user switches all cameras off in Android's quick settings (Android 12 and
+  newer), Android asks to switch them on and gives black pictures until then.
+- Measured with the virtual cameras of the Android 16 emulator, 640 x 480 and 640 x 360:
+
+| | Value |
+| --- | --- |
+| First picture after `openCamera()` | 0.1 to 0.2 s |
+| App while the camera runs, in the demo | 53 to 57 frames a second |
+| `takeJpeg()` in 640 x 360 | 13 to 42 ms |
+| `readGrey(32, 18)` | 0.6 to 1.6 ms |
+| Memory of the app before the first camera, and after 60 cameras and `stop()` | 203 MB, 202 MB |
+
+- Godot's own `CameraServer` is not used. By its source, in Godot 4.8 it turns the front camera by 180°
+  too much in landscape, and it does not say why a camera did not open or ended.
 
 ## Notifications, Network And App State
 
@@ -261,7 +366,7 @@ request are never dropped.
 | Command | Checks |
 | --- | --- |
 | `npm test --workspace=packages/android` | TypeScript, against a fake add-on |
-| `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files, accept lists, audio blocks, permission states), then both AARs |
+| `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files, accept lists, audio blocks, camera pictures, permission states), then both AARs |
 | `npm run proof:android --workspace=android-demo -- <apk>` | Every service in an exported APK on an emulator |
 
 ## Requirements

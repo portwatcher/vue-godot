@@ -1,10 +1,9 @@
 # Android Platform Guide
 
-Use this guide with the shared [production](../production.md),
-[permissions](../permissions.md), [plugin adapter](../plugins.md),
-[compatibility](../compatibility.md), and
-[real device release checklist](../real-device-release.md) docs when preparing
-an Android export.
+Use this guide with the [production guide](../../packages/cli/templates/docs/production.md)
+that the CLI puts into a new project, and the shared [permissions](../permissions.md),
+[plugin adapter](../plugins.md) and [compatibility](../compatibility.md) docs when
+preparing an Android export.
 
 ## Build Checklist
 
@@ -33,9 +32,10 @@ background lifecycle events need exported-device validation.
 | Links that open the app | `supported` | Start, running app, links during the start. The check of `assetlinks.json` by Android was not run: the test approves the link by hand |
 | Secure storage (Android Keystore) | `supported` | Restart, removed, key lost, Android backup and restore |
 | Window insets and keyboard | `supported` | Bars, keyboard in every frame, bar style and visibility |
-| Back button and gesture | `supported` | Dialog, screen, leaving the app, gesture progress, cancelled gesture |
+| Back button and gesture | `supported` | Dialog, screen, leaving the app, gesture progress, cancelled gesture. **Needs a phone:** Android 15 and older, where the back button is a key that Godot takes |
 | Files and share sheet | `supported` | Pick, size limit, closed picker, picture, Downloads, save as, share a text and a file |
-| Microphone | `supported` | Permission dialogs, 20 ms blocks, end when the user leaves the app. **Needs a phone:** echo cancellation, noise suppression, sound quality |
+| Microphone | `supported` | Permission dialogs, 20 ms blocks, end when the user leaves the app. On a phone with Android 11: echo cancellation of the sound of the phone itself. **Needs a phone:** how a voice sounds with it, noise suppression |
+| Camera | `supported` | Permission dialogs, both directions, JPEG, end when the user leaves the app, memory over 60 cameras. **Needs a phone:** picture quality, speed of a real camera, a camera that another app holds |
 | Audio focus and output | `supported` | Phone call takes and returns the focus. **Needs a phone:** headphones and Bluetooth |
 | Languages, dark mode, screen stays on, app state | `supported` | All |
 | Network state | `supported` | Off and on again |
@@ -57,7 +57,7 @@ Set a project up with `vue-godot integrate --android`, then check it with
    does it.
 5. List your links in `vue_godot_android/deep_links/schemes` and
    `vue_godot_android/deep_links/hosts`.
-6. Turn on the services you use: `vue_godot_android/services/microphone`,
+6. Turn on the services you use: `vue_godot_android/services/camera`, `…/microphone`,
    `…/notifications`, `…/network_state`. Each adds one permission to the app.
 7. Set `display/window/frame_pacing/android/swappy_mode=0`. The default (automatic)
    lowers the frame rate after slow frames, for example while a scene loads, and can
@@ -74,6 +74,9 @@ npm run export:android --workspace=android-demo -- debug plain
 npm run proof:android --workspace=android-demo -- build/android-demo-debug.apk
 ```
 
+`npm run export:updates` and `npm run proof:update` do the same for
+[in-app updates](../in-app-updates.md).
+
 On a real phone install the APK and open **Test on a phone**. It goes through every
 service step by step and says on the screen what to do. The
 results hold numbers and states, no file names, texts or sound. They are shown at the
@@ -86,14 +89,14 @@ log.
 | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `fetch()`, `WebSocket`, reachability probes                                         | `android.permission.INTERNET` where required by the export profile                                       |
 | Geolocation adapters / `navigator.geolocation`                                      | `android.permission.ACCESS_FINE_LOCATION` and/or `android.permission.ACCESS_COARSE_LOCATION`             |
-| Camera adapters / `getUserMedia({ video: true })` / `<CameraView>` fallback plugins | `android.permission.CAMERA`                                                                              |
+| `openCamera()`, camera adapters / `getUserMedia({ video: true })` / `<CameraView>` fallback plugins | `android.permission.CAMERA`                                                                              |
 | Microphone adapters, `startMicrophoneCapture()`                                     | `android.permission.RECORD_AUDIO`                                                                        |
 | Handheld vibration / `navigator.vibrate()`                                          | `android.permission.VIBRATE`                                                                             |
 | Native notifications                                                                | `android.permission.POST_NOTIFICATIONS` on Android versions that require runtime notification permission |
 
-The browser package opens a permission prompt only in `Notification.requestPermission()`,
-and only when a `PermissionAdapter` such as the one of `@vue-godot/android` can ask.
-`navigator.permissions.query()` is query-only. Request runtime permissions from
+With `@vue-godot/android` the prompts come from `requestDevicePermission()`, `openCamera()`,
+`Notification.requestPermission()` and `navigator.mediaDevices.getUserMedia({ audio })`.
+`navigator.permissions.query()` is query-only. For other permissions ask from
 your app or native plugin, then report the result through a
 `PermissionAdapter` or the capability-specific adapter.
 
@@ -130,9 +133,9 @@ Adapters should map platform failures to capability states:
 
 ## Adapter-Backed APIs
 
-Register Android-backed adapters before `installBrowserAPIs()` when you want
-browser-shaped globals such as `navigator.geolocation`,
-`navigator.mediaDevices`, or `Notification` to exist during startup.
+Register Android-backed adapters before `installBrowserAPIs()`: it makes the global
+`Notification` only when its adapter is there. `navigator.geolocation` and
+`navigator.mediaDevices` exist from the time their adapter is registered.
 
 ```ts
 import { installBrowserAPIs } from '@vue-godot/browser'
@@ -158,8 +161,8 @@ registerDeviceCapability({
 installBrowserAPIs()
 ```
 
-Camera fallback capture and geolocation are plugin-backed responsibilities; share
-sheets, microphone streaming and notifications are part of the
+`getUserMedia({ video })` and geolocation are plugin-backed responsibilities; the camera
+(`openCamera()`), share sheets, microphone streaming and notifications are part of the
 [Android layer](#android-layer). The first-party
 packages define the adapter contracts and browser-shaped wrappers; your Android
 plugin owns manifest entries, Gradle setup, activity/intent handling, and

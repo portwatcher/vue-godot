@@ -8,7 +8,7 @@ import { packedStringArrayToStrings } from './utils/packedStringArray.js'
 export type { DevicePermissionState } from './adapters.js'
 
 /** Permissions that a platform package can query and ask for. */
-export type DevicePermissionName = 'microphone' | 'notifications' | (string & {})
+export type DevicePermissionName = 'camera' | 'microphone' | 'notifications' | (string & {})
 
 export const AndroidPermissions = {
   Camera: 'android.permission.CAMERA',

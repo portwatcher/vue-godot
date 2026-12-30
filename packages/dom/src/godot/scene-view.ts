@@ -1,4 +1,5 @@
 import { Control, type Node, SubViewport, TextureRect, Vector2i, Viewport } from 'godot'
+import type { Document } from '../document.js'
 import type { Event } from '../events.js'
 import { IntersectionObserver, ResizeObserver } from '../observers.js'
 import type { GodotViewElement } from '../view.js'
@@ -20,6 +21,7 @@ export class SceneView {
   readonly viewport = new SubViewport()
   readonly control = new TextureRect()
   private element: GodotViewElement | null = null
+  private page: Document | null = null
   private onScreen = false
   private readonly sizes = new ResizeObserver((entries) => {
     const { width, height } = entries[entries.length - 1].contentRect
@@ -30,7 +32,14 @@ export class SceneView {
     this.update()
   })
   private readonly update = (_event?: Event): void => {
-    const on = this.onScreen && this.element?.ownerDocument.visibilityState === 'visible'
+    const page = this.element?.ownerDocument ?? null
+    if (page !== this.page) {
+      // Also when the element moved to another window.
+      this.page?.removeEventListener('visibilitychange', this.update)
+      page?.addEventListener('visibilitychange', this.update)
+      this.page = page
+    }
+    const on = this.onScreen && page?.visibilityState === 'visible'
     this.viewport.render_target_update_mode = on ? SubViewport.UpdateMode.UPDATE_ALWAYS : SubViewport.UpdateMode.UPDATE_DISABLED
     if (this.options.pause !== false) this.viewport.process_mode = on ? 0 : 4 // PROCESS_MODE_INHERIT, PROCESS_MODE_DISABLED
   }
@@ -59,14 +68,13 @@ export class SceneView {
     element.control = this.control
     this.sizes.observe(element)
     this.visible.observe(element)
-    element.ownerDocument.addEventListener('visibilitychange', this.update)
+    this.update()
   }
   private release(): void {
     const { element } = this
     if (!element) return
     this.sizes.disconnect()
     this.visible.disconnect()
-    element.ownerDocument.removeEventListener('visibilitychange', this.update)
     if (element.control === this.control) element.control = null
     this.element = null
     this.onScreen = false

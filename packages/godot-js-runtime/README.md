@@ -27,6 +27,7 @@ addons/godot_js_runtime/
 ├── manifest.json
 ├── bin/
 ├── licenses/
+├── typings/
 ├── LICENSE
 ├── README.md
 └── THIRD_PARTY_NOTICES.md
@@ -36,6 +37,19 @@ The universal ZIP contains debug and release payloads for macOS universal,
 Windows x86_64, Linux x86_64, Android arm64/x86_64, iOS device/simulator, and
 threaded Web wasm32. A consumer must copy the complete directory; there is no
 npm installer, postinstall hook, target downloader, or partial-platform state.
+
+The extension is not `reloadable`: restart the editor after an update of the
+add-on or a build of the native library. Godot tracks the objects of a
+reloadable extension in a list that all import threads change without a lock,
+which corrupts the memory of the editor. Changed scripts still reload in the
+running editor.
+
+JavaScript runs only on the thread that started the runtime, the main thread.
+On another thread, a method call and a property access of a script instance, a
+call of a JavaScript `Callable`, and the load of a script fail with an error.
+Other threads may free nodes, scripts and Callables: the main thread releases
+their JavaScript values later. Use `call_deferred()` to get back to the main
+thread.
 
 How godot-js-runtime relates to GodotJS, and how we keep track of it:
 [UPSTREAM.md](./UPSTREAM.md).
@@ -71,7 +85,7 @@ To migrate a project:
 godot-js-runtime refuses to start while `addons/godotjs` is still in the
 project, because Godot would load both and register the JavaScript language
 twice. Until the settings are renamed it reads the old `godotjs/runtime/*`
-keys and warns (0.1.x only).
+keys and warns.
 
 ## Development
 
@@ -82,6 +96,10 @@ npm install
 npm run test --workspace=packages/godot-js-runtime
 npm run build:native --workspace=packages/godot-js-runtime -- --run-tests
 ```
+
+`--sanitizers address,undefined` or `--sanitizers thread` instruments the native
+build. macOS loads the ThreadSanitizer library only into a copy of Godot that is
+signed ad hoc with the entitlement `com.apple.security.get-task-allow`.
 
 Native dependencies are immutable, checksummed pins in `native/deps.lock.json`.
 The build uses public GDExtension/godot-cpp APIs and embeds QuickJS-ng.
@@ -124,7 +142,8 @@ checksums, and the complete debug/release platform matrix.
 
 ## Runtime modules
 
-godot-js-runtime provides `godot` and `godot-js` to project scripts. TypeScript
+godot-js-runtime provides `godot`, `godot-js` and a compatibility subset of
+`godot-jsb` to project scripts. TypeScript
 declarations are maintained in `packages/cli/templates/typings` so Vue Godot's
 npm CLI can generate project types without treating the native extension as an
 npm dependency. The standalone demo in `apps/godot-js-runtime-demo` exercises the
@@ -330,21 +349,21 @@ The `godot` module is built from the pinned Godot 4.8 API
 (`native/src/generated`). Everything else that the running engine registers
 in `ClassDB` is reflected at run time and behaves like a generated class:
 
-- classes of other GDExtensions in the project (for example the Npcify SDK's
-  `NpcifyCharacter`, or a desktop integration singleton);
+- classes of other GDExtensions in the project (for example the Acme SDK's
+  `AcmeCharacter`, or a desktop integration singleton);
 - engine classes, methods, properties, signals, constants and enum values
   that are newer than 4.8 when godot-js-runtime runs on a newer Godot.
 
 ```ts
-import { NpcifyCharacter, Node3D } from 'godot'
+import { AcmeCharacter, Node3D } from 'godot'
 
-const character = new NpcifyCharacter()
+const character = new AcmeCharacter()
 character.configure('https://api.example', 'character-id') // default api_key
 character.stream_replies = false // property accessor
 character.conversation_created.connect((id: string) => {}) // Signal object
 character instanceof Node3D // true
 
-export default class Pet extends NpcifyCharacter {
+export default class Pet extends AcmeCharacter {
   // script base class
   configure(baseUrl: string, characterId: string, apiKey = '') {
     super.configure(baseUrl, characterId, apiKey) // native method
@@ -424,7 +443,7 @@ property against the nearest common ancestor of the listed classes
 
 ```ts
 mesh.material_override = new StandardMaterial3D() // ok
-mesh.material_override = new NpcifyToonMaterial() // ok: a Material of another extension
+mesh.material_override = new AcmeToonMaterial() // ok: a Material of another extension
 mesh.material_override = null // ok
 mesh.material_override = new Node() // TypeError: ... expected Material
 font.fallbacks = otherFont.fallbacks // typed arrays take Godot arrays and JS arrays

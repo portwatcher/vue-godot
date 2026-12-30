@@ -4,12 +4,13 @@ import { pathToFileURL } from 'node:url'
 import { minimumGodotVersion } from '../packages/godot-js-runtime/scripts/godot-version.mjs'
 import {
   compareVersions,
-  expectedRange,
+  dependencyRangeErrors,
   formatCommandFailure,
   isTrustedPublishingEnvironment,
   npmCommand,
   parseNpmJson as parseNpmJsonStrict,
   readJson,
+  readRegistryVersion,
   releasePackageConfigs as packageConfigs,
   repoRoot,
   run,
@@ -137,51 +138,12 @@ function checkPackageMetadata(packagesByName) {
 
   const browser = packagesByName.get('@vue-godot/browser')
   const device = packagesByName.get('@vue-godot/device')
-  const android = packagesByName.get('@vue-godot/android')
   const desktop = packagesByName.get('@vue-godot/desktop')
   const html = packagesByName.get('@vue-godot/html')
   const runtime = packagesByName.get('@vue-godot/runtime-tscn')
   const cli = packagesByName.get('@vue-godot/cli')
-  const cliAlias = packagesByName.get('vue-godot')
 
-  if (html && browser) {
-    assertEqual(
-      '@vue-godot/html dependency @vue-godot/browser',
-      html.dependencies?.['@vue-godot/browser'],
-      expectedRange(browser.version),
-    )
-  }
-  for (const [name, pkg] of [
-    ['@vue-godot/html', html],
-    ['@vue-godot/android', android],
-  ]) {
-    if (pkg && device) {
-      assertEqual(
-        `${name} dependency @vue-godot/device`,
-        pkg.dependencies?.['@vue-godot/device'],
-        expectedRange(device.version),
-      )
-    }
-  }
-  if (browser && device) {
-    assertEqual(
-      '@vue-godot/browser dependency @vue-godot/device',
-      browser.dependencies?.['@vue-godot/device'],
-      expectedRange(device.version),
-    )
-  }
-  if (desktop && browser && device) {
-    assertEqual(
-      '@vue-godot/desktop dependency @vue-godot/browser',
-      desktop.dependencies?.['@vue-godot/browser'],
-      expectedRange(browser.version),
-    )
-    assertEqual(
-      '@vue-godot/desktop dependency @vue-godot/device',
-      desktop.dependencies?.['@vue-godot/device'],
-      expectedRange(device.version),
-    )
-  }
+  failures.push(...dependencyRangeErrors([...packagesByName.values()]))
   if (desktop && runtime) {
     assertEqual(
       '@vue-godot/desktop peer dependency @vue-godot/runtime-tscn',
@@ -200,13 +162,6 @@ function checkPackageMetadata(packagesByName) {
   if (cli && runtime && browser && device && html) {
     console.log(
       `[release-preflight] local versions: cli ${cli.version}, runtime ${runtime.version}, browser ${browser.version}, device ${device.version}, html ${html.version}`,
-    )
-  }
-  if (cliAlias && cli) {
-    assertEqual(
-      'vue-godot dependency @vue-godot/cli',
-      cliAlias.dependencies?.['@vue-godot/cli'],
-      expectedRange(cli.version),
     )
   }
 }
@@ -277,36 +232,31 @@ async function checkGeneratedPackageSpecs(packagesByName) {
   }
 
   const integrate = await import(pathToFileURL(integratePath).href)
-  const generated = integrate.newPackageJson('release-preflight', true)
-  const deps = generated.dependencies ?? {}
-  const devDeps = generated.devDependencies ?? {}
+  const generated = integrate.newPackageJson('release-preflight', {
+    html: true,
+    desktop: true,
+    android: true,
+    webrtc: true,
+  })
+  const dependencies = { ...generated.dependencies, ...generated.devDependencies }
 
   for (const packageName of [
     '@vue-godot/browser',
+    '@vue-godot/cli',
     '@vue-godot/device',
     '@vue-godot/html',
     '@vue-godot/runtime-tscn',
   ]) {
-    const pkg = packagesByName.get(packageName)
-    if (pkg) {
-      assertEqual(
-        `generated dependency ${packageName}`,
-        deps[packageName],
-        expectedRange(pkg.version),
-      )
-    }
+    if (!dependencies[packageName]) failures.push(`generated dependency ${packageName} is missing`)
   }
-  if (deps['godot-js-runtime'] || devDeps['godot-js-runtime']) {
+  failures.push(
+    ...dependencyRangeErrors([
+      ...packagesByName.values(),
+      { name: 'generated project', dependencies },
+    ]),
+  )
+  if (dependencies['godot-js-runtime']) {
     failures.push('generated projects must not depend on godot-js-runtime')
-  }
-
-  const cli = packagesByName.get('@vue-godot/cli')
-  if (cli) {
-    assertEqual(
-      'generated devDependency @vue-godot/cli',
-      devDeps['@vue-godot/cli'],
-      expectedRange(cli.version),
-    )
   }
 }
 
@@ -391,32 +341,6 @@ function checkPackDryRun() {
   }
 }
 
-function readRegistryVersion(packageName) {
-  const result = run(npmCommand, ['view', packageName, 'version', '--json'])
-  if (result.status === 0) {
-    const parsed = parseNpmJson(result.stdout, `${packageName} npm view`)
-    return typeof parsed === 'string' ? parsed : null
-  }
-
-  if (
-    result.stderr.includes('E404') ||
-    result.stdout.includes('"code": "E404"')
-  ) {
-    return null
-  }
-
-  failures.push(
-    [
-      `Unable to read registry version for ${packageName}`,
-      result.stdout,
-      result.stderr,
-    ]
-      .filter(Boolean)
-      .join('\n'),
-  )
-  return null
-}
-
 function checkRegistry(packagesByName) {
   logStep('checking npm registry state')
 
@@ -426,7 +350,13 @@ function checkRegistry(packagesByName) {
     const pkg = packagesByName.get(config.name)
     if (!pkg) continue
 
-    const registryVersion = readRegistryVersion(config.name)
+    let registryVersion
+    try {
+      registryVersion = readRegistryVersion(config.name)
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error))
+      continue
+    }
     if (!registryVersion) {
       publishNeeded = true
       console.log(

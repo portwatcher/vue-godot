@@ -1,5 +1,7 @@
 #include "shapes.h"
 
+#include "raster.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -12,79 +14,119 @@ constexpr int PAGE_TEXELS = 512;
 constexpr size_t PAGE_LIMIT = 16;
 constexpr size_t TEXTURE_LIMIT = 256;
 constexpr float STEP = 8.0f;
-/// A blurred mask has little detail, so it is made small: this is its blur in texels.
-constexpr float BLUR_TEXELS = 4.0f;
-/// A Gaussian ends here for the eye.
-constexpr float BLUR_REACH = 3.0f;
 
 int32_t quantized(float value) {
 	return int32_t(std::lround(value * STEP));
 }
 
-/// An axis-aligned rectangle with elliptic corners.
-struct Rounded {
-	float left, top, right, bottom;
-	/// x and y radius of each corner.
-	std::array<std::array<float, 2>, 4> radius;
+/// The triangles of a nine-patch around a hole.
+struct Around {
+	PackedVector2Array points, uvs;
+	PackedColorArray colors;
+	PackedInt32Array indices;
 
-	/// Which part of the pixel with this centre is inside.
-	float coverage(float x, float y) const {
-		if (right <= left || bottom <= top) {
-			return 0.0f;
-		}
-		// Straight edges cover exactly the part of the pixel that they cut off.
-		const auto covered = [](float at, float from, float to) { return std::clamp(std::min(at + 0.5f, to) - std::max(at - 0.5f, from), 0.0f, 1.0f); };
-		const float box = covered(x, left, right) * covered(y, top, bottom);
-		for (int i = 0; i < 4; i++) {
-			const float rx = radius[i][0], ry = radius[i][1];
-			if (rx <= 0.0f || ry <= 0.0f) {
-				continue;
+	Rect2 target, region;
+	Vector2 begin, end;
+	float page;
+	Color color;
+
+	Around(const Rect2 &p_target, const Rect2 &p_region, const Vector2 &p_begin, const Vector2 &p_end, float p_page, const Color &p_color) :
+			target(p_target), region(p_region), begin(p_begin), end(p_end), page(p_page), color(p_color) {}
+
+	/// Where the stretched part begins and ends.
+	std::array<float, 2> cuts(int axis) const { return { target.position[axis] + begin[axis], target.get_end()[axis] - end[axis] }; }
+
+	void add(const Vector2 &point, float alpha) {
+		Vector2 place;
+		for (int axis = 0; axis < 2; axis++) {
+			const float from = point[axis] - target.position[axis], to = target.get_end()[axis] - point[axis];
+			const float stretched = target.size[axis] - begin[axis] - end[axis];
+			if (from <= begin[axis] || stretched <= 0.0f) {
+				place[axis] = region.position[axis] + from;
+			} else if (to <= end[axis]) {
+				place[axis] = region.get_end()[axis] - to;
+			} else {
+				place[axis] = region.position[axis] + begin[axis] + (from - begin[axis]) / stretched * (region.size[axis] - begin[axis] - end[axis]);
 			}
-			const bool at_right = i == 1 || i == 2;
-			const bool at_bottom = i >= 2;
-			const float dx = at_right ? x - (right - rx) : (left + rx) - x;
-			const float dy = at_bottom ? y - (bottom - ry) : (top + ry) - y;
-			if (dx <= 0.0f || dy <= 0.0f) {
-				continue;
-			}
-			// Distance to the ellipse, exact for a circle.
-			const float length = std::hypot(dx / rx, dy / ry);
-			const float slope = std::hypot(dx / (rx * rx), dy / (ry * ry)) / length;
-			return std::min(box, std::clamp(0.5f - (length - 1.0f) / slope, 0.0f, 1.0f));
 		}
-		return box;
+		points.push_back(point);
+		uvs.push_back(place / page);
+		colors.push_back(Color(color.r, color.g, color.b, color.a * alpha));
+	}
+	void quad(const Vector2 &a, const Vector2 &b, const Vector2 &c, const Vector2 &d, float far = 1.0f) {
+		const int first = int(points.size());
+		add(a, 1.0f);
+		add(b, 1.0f);
+		add(c, far);
+		add(d, far);
+		for (const int index : { 0, 1, 2, 0, 2, 3 }) {
+			indices.push_back(first + index);
+		}
+	}
+	/// What is between the line `a` to `b` and the edge of the target at `edge`, above or below.
+	void column(Vector2 a, Vector2 b, float edge) {
+		if (b.x - a.x <= 1e-4f) {
+			return;
+		}
+		for (const float cut : cuts(0)) {
+			if (cut > a.x + 1e-3f && cut < b.x - 1e-3f) {
+				const Vector2 middle(cut, Math::lerp(a.y, b.y, (cut - a.x) / (b.x - a.x)));
+				column(a, middle, edge);
+				a = middle;
+			}
+		}
+		const bool above = edge < MIN(a.y, b.y);
+		std::array<float, 2> rows = cuts(1);
+		if (!above) {
+			std::swap(rows[0], rows[1]);
+		}
+		for (const float row : rows) {
+			const bool between = above ? row > edge && row < MIN(a.y, b.y) : row < edge && row > MAX(a.y, b.y);
+			if (between) {
+				quad(Vector2(a.x, edge), Vector2(b.x, edge), Vector2(b.x, row), Vector2(a.x, row));
+				edge = row;
+			}
+		}
+		quad(Vector2(a.x, edge), Vector2(b.x, edge), b, a);
+	}
+	/// `pixel` is the size of a pixel of the screen, over which a round edge fades out.
+	void cut(const Shapes::Hole &hole, float pixel) {
+		const Vector2 low = target.position, high = target.get_end();
+		// A shadow far away does not reach the box.
+		const Rect2 box = hole.rect.intersection(target);
+		if (!box.has_area()) {
+			column(Vector2(low.x, high.y), high, low.y);
+			return;
+		}
+		column(Vector2(low.x, high.y), Vector2(box.position.x, high.y), low.y);
+		column(Vector2(box.get_end().x, high.y), high, low.y);
+		for (const bool top : { true, false }) {
+			// From left to right along the upper or the lower side: the line itself, and half a pixel outside and inside of it.
+			std::vector<std::array<Vector2, 2>> line;
+			for (const bool left : { true, false }) {
+				const size_t corner = top ? (left ? 0 : 1) : (left ? 3 : 2);
+				const Vector2 r(hole.radius[corner][0], hole.radius[corner][1]);
+				const Vector2 at(left ? hole.rect.position.x + r.x : hole.rect.get_end().x - r.x, top ? hole.rect.position.y + r.y : hole.rect.get_end().y - r.y);
+				const int steps = r.x > 0.0f && r.y > 0.0f ? std::clamp(int(std::ceil(std::max(r.x, r.y) / pixel * 0.5f)), 2, 48) : 0;
+				for (int step = 0; step <= steps; step++) {
+					const float angle = steps == 0 ? 0.0f : float(Math::PI) * 0.5f * (left ? 1.0f - float(step) / float(steps) : float(step) / float(steps));
+					const Vector2 out((left ? -1.0f : 1.0f) * std::sin(angle), (top ? -1.0f : 1.0f) * std::cos(angle));
+					// The straight sides lie on whole pixels.
+					const float half = step == 0 || step == steps ? 0.0f : 0.5f * pixel;
+					const auto inside = [&](const Vector2 &p) { return p.clamp(box.position, box.get_end()); };
+					line.push_back({ inside(at + out * r + out * half), inside(at + out * r - out * half) });
+				}
+			}
+			for (size_t i = 0; i + 1 < line.size(); i++) {
+				const auto &a = line[i], &b = line[i + 1];
+				column(a[0], b[0], top ? low.y : high.y);
+				if (a[0] != a[1] || b[0] != b[1]) {
+					quad(a[0], b[0], b[1], a[1], 0.0f);
+				}
+			}
+		}
 	}
 };
-
-void blur_line(const float *from, float *to, int count, int stride, const std::vector<float> &kernel) {
-	const int reach = int(kernel.size()) - 1;
-	for (int i = 0; i < count; i++) {
-		float sum = from[i * stride] * kernel[0];
-		for (int k = 1; k <= reach; k++) {
-			sum += kernel[size_t(k)] * ((i >= k ? from[(i - k) * stride] : 0.0f) + (i + k < count ? from[(i + k) * stride] : 0.0f));
-		}
-		to[i * stride] = sum;
-	}
-}
-
-void blur(std::vector<float> &alpha, int width, int height, float sigma) {
-	std::vector<float> kernel(size_t(std::ceil(sigma * BLUR_REACH)) + 1);
-	float sum = 0.0f;
-	for (size_t i = 0; i < kernel.size(); i++) {
-		kernel[i] = std::exp(-float(i * i) / (2.0f * sigma * sigma));
-		sum += i == 0 ? kernel[i] : 2.0f * kernel[i];
-	}
-	for (float &weight : kernel) {
-		weight /= sum;
-	}
-	std::vector<float> between(alpha.size());
-	for (int y = 0; y < height; y++) {
-		blur_line(&alpha[size_t(y * width)], &between[size_t(y * width)], width, 1, kernel);
-	}
-	for (int x = 0; x < width; x++) {
-		blur_line(&between[size_t(x)], &alpha[size_t(x)], height, width, kernel);
-	}
-}
 
 /// Nothing for a document that Godot cannot read.
 Ref<Image> rasterized(const String &markup) {
@@ -120,7 +162,7 @@ bool Shapes::is_full() const {
 	return pages.size() > PAGE_LIMIT || textures.size() > TEXTURE_LIMIT;
 }
 
-void Shapes::draw(RID item, const Rect2 &rect, float ratio, const Look &look, const Color &color) {
+void Shapes::draw(RID item, const Rect2 &rect, float ratio, const Look &look, const Color &color, const Hole *hole) {
 	if (rect.size.x <= 0.0f || rect.size.y <= 0.0f || color.a <= 0.0f) {
 		return;
 	}
@@ -170,7 +212,18 @@ void Shapes::draw(RID item, const Rect2 &rect, float ratio, const Look &look, co
 			target.size[axis] = mask.region.size[axis];
 		}
 	}
-	rs->canvas_item_add_nine_patch(item, target, mask.region, mask.texture, mask.begin, mask.end, RenderingServer::NINE_PATCH_STRETCH, RenderingServer::NINE_PATCH_STRETCH, true, color);
+	if (hole) {
+		Around around(target, mask.region, mask.begin, mask.end, mask.page, color);
+		Hole small_hole = { Rect2((hole->rect.position - rect.position) * scale, hole->rect.size * scale), {} };
+		for (size_t i = 0; i < 4; i++) {
+			small_hole.radius[i][0] = hole->radius[i][0] * scale;
+			small_hole.radius[i][1] = hole->radius[i][1] * scale;
+		}
+		around.cut(small_hole, detail);
+		rs->canvas_item_add_triangle_array(item, around.indices, around.points, around.colors, around.uvs, PackedInt32Array(), PackedFloat32Array(), mask.texture);
+	} else {
+		rs->canvas_item_add_nine_patch(item, target, mask.region, mask.texture, mask.begin, mask.end, RenderingServer::NINE_PATCH_STRETCH, RenderingServer::NINE_PATCH_STRETCH, true, color);
+	}
 	rs->canvas_item_add_set_transform(item, Transform2D());
 }
 
@@ -332,6 +385,7 @@ void Shapes::store(Mask &mask, const std::vector<float> &alpha, int width, int h
 		}
 	}
 	mask.texture = page->texture;
+	mask.page = float(page->size);
 	mask.region = Rect2(float(page->x), float(page->y), float(width), float(height));
 	page->x += width + 1;
 	page->shelf = std::max(page->shelf, height + 1);

@@ -1,4 +1,5 @@
 // The back button and the back gesture.
+import { Input, Key } from 'godot'
 import { isBackAdapter } from './adapterGuards.js'
 import type {
   BackAdapter,
@@ -7,6 +8,8 @@ import type {
 } from './adapters.js'
 import { deviceCapabilities } from './registry.js'
 import { onAppLifecycleEvent } from './system.js'
+import { getRootWindow, scheduler } from './utils/scheduler.js'
+import { connectSignal } from './utils/signals.js'
 
 export type { BackProgress } from './adapters.js'
 
@@ -25,9 +28,15 @@ interface Entry extends BackOptions {
   handler: () => boolean
 }
 
+/** The same press can come from the adapter and from Godot within this time. */
+const SAME_PRESS_MS = 500
+/** A held key repeats sooner than this. A key whose release got lost works again after it. */
+const KEY_REPEAT_MS = 2000
+
 const entries: Entry[] = []
 let stopListening: (() => void) | null = null
 let gestureOwner: Entry | null = null
+let lastRequest = 0
 
 export function getRegisteredBackAdapter(): BackAdapter | null {
   const adapter = deviceCapabilities.getAdapter('back')
@@ -56,9 +65,73 @@ function dispatch(event: NativeBackEvent): void {
   leaveApp()
 }
 
+function isBackKeyDown(): boolean {
+  try {
+    return Input.is_key_pressed(Key.KEY_BACK)
+  } catch {
+    return false
+  }
+}
+
+/** Godot's own back request, once for each press: it repeats the request while the key is held. */
+function onGodotBack(handler: () => void): () => void {
+  const root = getRootWindow()
+  if (!root) return () => undefined
+  let stopWatching: (() => void) | null = null
+  const watchKey = () => {
+    stopWatching = scheduler().nextFrame(() => {
+      stopWatching = null
+      if (isBackKeyDown() && Date.now() - lastRequest < KEY_REPEAT_MS) watchKey()
+    })
+  }
+  // The signal, not DisplayServer's window callback: that one belongs to the root window.
+  const disconnect = connectSignal(root.go_back_requested, () => {
+    const now = Date.now()
+    const repeated = stopWatching !== null && isBackKeyDown() && now - lastRequest < KEY_REPEAT_MS
+    lastRequest = now
+    if (repeated) return
+    stopWatching?.()
+    watchKey()
+    handler()
+  })
+  // A handler that changes the screen can end this and start it anew while the key is still down.
+  if (isBackKeyDown()) watchKey()
+  return () => {
+    disconnect()
+    stopWatching?.()
+    stopWatching = null
+  }
+}
+
+/**
+ * Android asks the adapter only where it does not send a key. Before Android 13, and after it
+ * without the predictive back option of the manifest, Godot's view takes the key instead.
+ */
+function listenToBoth(adapter: BackAdapter): () => void {
+  let last: { source: 'adapter' | 'godot'; time: number } | null = null
+  const back = (source: 'adapter' | 'godot') => {
+    const time = Date.now()
+    if (last && last.source !== source && time - last.time < SAME_PRESS_MS) {
+      last = null
+      return
+    }
+    last = { source, time }
+    dispatch({ type: 'back' })
+  }
+  const stopAdapter = adapter.subscribeBack((event) => {
+    if (event.type === 'back') back('adapter')
+    else dispatch(event)
+  })
+  const stopGodot = onGodotBack(() => back('godot'))
+  return () => {
+    stopAdapter()
+    stopGodot()
+  }
+}
+
 function listen(): () => void {
   const adapter = getRegisteredBackAdapter()
-  if (adapter) return adapter.subscribeBack(dispatch)
+  if (adapter) return listenToBoth(adapter)
   const subscription = onAppLifecycleEvent((event) => {
     if (event.type === 'back-request') dispatch({ type: 'back' })
   })

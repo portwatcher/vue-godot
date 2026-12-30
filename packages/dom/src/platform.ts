@@ -25,6 +25,19 @@ export interface LoadedAudio {
   release(): void
 }
 
+/** A `MediaStream` that plays. A stopped one keeps its picture, and goes on with the newest one. */
+export interface PlayingStream extends LoadedAudio {
+  /** Resolves when there is something to see or to hear. */
+  readonly ready: Promise<void>
+  /** A Godot `Texture2D`, the same one for all pictures. Null while there is none. */
+  readonly texture: object | null
+  /** Of the picture, in pixels. */
+  readonly width: number
+  readonly height: number
+  /** How many pictures there were. */
+  readonly frames: number
+}
+
 export interface Size {
   width: number
   height: number
@@ -42,6 +55,11 @@ export interface Platform {
   loadImage?(url: string, fit: (source: Size) => Size | null): Promise<LoadedImage>
   /** Loads a sound for `Audio` and `<audio>`. `onEnd` runs when it reached its end. It rejects when it cannot be played. */
   loadAudio?(url: string, onEnd: () => void): Promise<LoadedAudio>
+  /**
+   * Plays the `srcObject` of `<video>` and `<audio>`, stopped at first. `onEnd` runs when the last track has ended. `onFrame`
+   * runs for each new picture, and when `texture` comes or goes. Without it only the sound plays. The `duration` is `Infinity`.
+   */
+  playStream?(stream: object, onEnd: () => void, onFrame?: () => void): PlayingStream
   /** `<input type="file">`. An empty list or null means that the user picked nothing. A picker that fails counts as cancelled. */
   pickFiles?(input: HTMLInputElement): Promise<readonly unknown[] | null>
   /** `date`, `time`, `datetime-local`, `month` and `week`, in the format of `value`. Null keeps the old value. */

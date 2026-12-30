@@ -195,6 +195,112 @@ test('remembered frames are saved on move and restored next time', () => {
   assert.deepEqual(desktop.parseWindowState('not json'), {})
 })
 
+/** One screen of 1920 x 1080 with Windows at 150 %, where a window has a title bar of 45 pixels. */
+function setupWindows() {
+  const all = setup()
+  Object.assign(state().display, {
+    name: 'Windows',
+    screens: [{ position: [0, 0], size: [1920, 1080], usable: [0, 0, 1920, 1008], scale: 1, dpi: 144 }],
+    maxScale: 1,
+    decorations: [11, 45, 11, 11],
+  })
+  installNative({}, [])
+  return all
+}
+const pixels = ({ node }) => [node.position.x, node.position.y, node.size.x, node.size.y]
+
+test('a window that is too tall keeps its title bar on the screen', () => {
+  setupWindows()
+  const size = { width: 1040, height: 720 }
+  const position = { x: 44 / 1.5, y: 0 }
+  const main = desktop.getMainDesktopWindow({ size, position })
+  assert.deepEqual(pixels(main), [44, 45, 1560, 963])
+  main.setFrame({ y: 0, height: 300 })
+  assert.deepEqual(pixels(main), [44, 45, 1560, 450])
+  main.resize(size, { anchor: 'bottom' })
+  assert.deepEqual(pixels(main), [44, 45, 1560, 963])
+  main.resize(size, { keepOnScreen: false })
+  assert.deepEqual(pixels(main), [44, 45, 1560, 1080])
+
+  // Without borders the window has the whole usable area.
+  assert.deepEqual(pixels(desktop.openDesktopWindow({ size, position, borderless: true })), [44, 0, 1560, 1008])
+})
+
+test('the title bar of a new window gets its room when the window is there', () => {
+  const { clock } = setupWindows()
+  const store = desktop.createMemoryWindowStateStore()
+  const options = { size: { width: 400, height: 300 }, position: 'top-left', remember: 'panel', rememberStore: store }
+  const win = desktop.openDesktopWindow({ ...options, visible: false })
+  assert.deepEqual(pixels(win), [0, 0, 600, 450])
+  win.show()
+  assert.deepEqual(pixels(win), [0, 45, 600, 450])
+  clock.tick(1000)
+  assert.equal(store.load('panel'), null, 'the user did not move it')
+
+  // Later the place is the one of the user.
+  win.node.position = new godot.Vector2i(-200, 10)
+  win.hide()
+  win.show()
+  assert.deepEqual(pixels(win), [-200, 10, 600, 450])
+
+  // Also one that starts minimized.
+  state().display.modes[0] = 1
+  const main = desktop.getMainDesktopWindow({ size: options.size, position: 'top-left' })
+  assert.deepEqual(pixels(main), [0, 0, 600, 450])
+  main.show()
+  assert.deepEqual(pixels(main), [0, 45, 600, 450])
+})
+
+test('a remembered window does not move from one start to the next', () => {
+  const { clock } = setup()
+  state().display.decorations = [0, 56, 0, 0]
+  const store = desktop.createMemoryWindowStateStore()
+  const options = { size: { width: 400, height: 300 }, remember: 'main', rememberStore: store }
+  const open = () => desktop.openDesktopWindow(options)
+  // The title bar touches the menu bar.
+  const first = open()
+  first.node.position = new godot.Vector2i(201, 76 + 56)
+  clock.tick(1000)
+  first.dispose()
+  for (let start = 0; start < 3; start++) {
+    const win = open()
+    assert.deepEqual(pixels(win), [201, 132, 800, 600])
+    clock.tick(1000)
+    win.dispose()
+  }
+})
+
+test('the size of the user comes back, and the app sets the size of a window that nobody can resize', () => {
+  const { clock } = setup()
+  const store = desktop.createMemoryWindowStateStore()
+  const size = { width: 400, height: 300 }
+  const saved = { screen: 0, x: 100, y: 200, width: 640, height: 480, screenKey: '0:1728x1117' }
+  const sizeWith = (flags) => {
+    store.save('main', saved)
+    const win = desktop.openDesktopWindow({ size, remember: 'main', rememberStore: store, ...flags })
+    const { width, height } = win.getFrame()
+    win.dispose()
+    return [width, height]
+  }
+  assert.deepEqual(sizeWith({}), [640, 480])
+  assert.deepEqual(sizeWith({ resizable: true }), [640, 480])
+  assert.deepEqual(sizeWith({ resizable: false }), [400, 300])
+  assert.deepEqual(sizeWith({ borderless: true }), [400, 300])
+
+  // The frame of a maximized window is not kept: the next one is not maximized.
+  store.save('main', saved)
+  const win = desktop.openDesktopWindow({ size, remember: 'main', rememberStore: store })
+  state().display.modes[win.id] = 2
+  win.node.position = new godot.Vector2i(0, 76)
+  win.node.size = new godot.Vector2i(3456, 2158)
+  clock.tick(1000)
+  assert.equal(store.load('main').width, 640)
+  state().display.modes[win.id] = 0
+  win.node.size = new godot.Vector2i(1000, 800)
+  clock.tick(1000)
+  assert.deepEqual([store.load('main').width, store.load('main').height], [500, 400])
+})
+
 test('on-demand keyboard: key only while a text field is active, focus handed back', () => {
   const { clock, native } = setup()
   const frames = clock
@@ -249,6 +355,158 @@ test('on-demand keyboard: key only while a text field is active, focus handed ba
   win.setFlags({ focus: 'never' })
   node.focus(field)
   assert.equal(win.keyboard.active, false)
+})
+
+test('on-demand keyboard: a page takes and gives the keyboard while it keeps the focus of Godot', () => {
+  const { clock, native } = setup()
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 200 }, focus: 'on-demand' })
+  const { node } = win
+  const page = new godot.Control()
+  page.window = node
+  page.add_user_signal(desktop.KEYBOARD_INPUT_SIGNAL)
+  const told = (on) => {
+    page.set_meta(desktop.KEYBOARD_INPUT_META, on)
+    page.emit_signal(desktop.KEYBOARD_INPUT_SIGNAL)
+  }
+  const changes = []
+  win.keyboard.onChange((active) => changes.push(active))
+  // A button of the page.
+  node.focus(page)
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, native.called('begin_keyboard_input').length], [false, 0])
+  // Its list opens.
+  told(true)
+  assert.equal(win.keyboard.active, false, 'the page is in the middle of an event')
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, node.unfocusable], [true, false])
+  // Escape is for the page: it closes the list.
+  node.window_input.emit(new godot.InputEventKey(4194305, true))
+  clock.flushFrames()
+  assert.equal(win.keyboard.active, true)
+  // From one field to the next in one event.
+  told(false)
+  told(true)
+  clock.flushFrames()
+  assert.deepEqual(changes, [true])
+  told(false)
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, node.unfocusable, page.has_focus()], [false, true, true])
+  assert.deepEqual(native.called('end_keyboard_input').at(-1), ['end_keyboard_input', 1001, true])
+  // The user goes to another window of this app, so the page closes its list. The app before must not come back over that window.
+  told(true)
+  clock.flushFrames()
+  node.focused = false
+  told(false)
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, node.unfocusable], [false, true])
+  assert.deepEqual(native.called('end_keyboard_input').at(-1), ['end_keyboard_input', 1001, false])
+  node.focused = true
+  // A field of the page already has the keys when the focus of Godot comes.
+  node.focus(new godot.BaseButton())
+  told(true)
+  clock.flushFrames()
+  assert.equal(win.keyboard.active, false, 'the focus is not on the page')
+  node.focus(page)
+  assert.equal(win.keyboard.active, true)
+  // The user goes to another app.
+  native.emit('app_activation_changed', false)
+  assert.deepEqual([win.keyboard.active, page.has_focus()], [false, false])
+  win.setFlags({ focus: 'normal' })
+  told(true)
+  clock.flushFrames()
+  assert.deepEqual(changes, [true, false, true, false, true, false])
+})
+
+test('on-demand keyboard: it goes back when the mouse button is up, so that the press is a click', () => {
+  const { clock, native } = setup()
+  const { display } = state()
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 200 }, focus: 'on-demand' })
+  const { node } = win
+  const page = new godot.Control()
+  page.window = node
+  page.add_user_signal(desktop.KEYBOARD_INPUT_SIGNAL)
+  const told = (on) => {
+    page.set_meta(desktop.KEYBOARD_INPUT_META, on)
+    page.emit_signal(desktop.KEYBOARD_INPUT_SIGNAL)
+  }
+  const press = (control) => {
+    display.buttons = display.inputButtons = 1
+    node.hovered = control
+    node.window_input.emit(new godot.InputEventMouseButton(1, true, 5, 5))
+  }
+  const release = () => {
+    display.buttons = display.inputButtons = 0
+    node.window_input.emit(new godot.InputEventMouseButton(1, false, 5, 5))
+  }
+  /** A field of the page has the keys, and the user presses a button of the page. */
+  const pressBeside = () => {
+    node.focus(page)
+    told(true)
+    clock.flushFrames()
+    assert.equal(win.keyboard.active, true)
+    press(page)
+    told(false)
+  }
+  const ended = () => native.called('end_keyboard_input').map((call) => call[2])
+  pressBeside()
+  // However long the user holds it.
+  for (let i = 0; i < 5; i++) clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, node.unfocusable, ended()], [true, false, []])
+  release()
+  assert.equal(win.keyboard.active, true, 'the page is in the middle of the release')
+  clock.flushFrames(1)
+  assert.deepEqual([win.keyboard.active, node.unfocusable, ended()], [false, true, [true]])
+  assert.equal(clock.pendingFrameCount(), 0)
+  // The click opens a field: the keyboard stays.
+  pressBeside()
+  clock.flushFrames()
+  release()
+  node.focus(page)
+  told(true)
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, ended()], [true, [true]])
+  // The system knows of the release some frames before its event is here.
+  press(page)
+  told(false)
+  display.buttons = 0
+  clock.flushFrames(3)
+  assert.equal(win.keyboard.active, true)
+  display.inputButtons = 0
+  clock.flushFrames(1)
+  assert.deepEqual(ended(), [true, true])
+  // The event never comes: the system moved the window with this press.
+  pressBeside()
+  clock.flushFrames()
+  display.buttons = 0
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, ended()], [false, [true, true, true]])
+  // The window hides while the button is down.
+  pressBeside()
+  clock.flushFrames()
+  win.hide()
+  assert.deepEqual([win.keyboard.active, ended().length], [false, 4])
+  win.show()
+  release()
+  // The user goes to another app meanwhile, which keeps the keyboard.
+  pressBeside()
+  clock.flushFrames()
+  native.emit('app_activation_changed', false)
+  assert.deepEqual([win.keyboard.active, ended().at(-1), ended().length], [false, false, 5])
+  release()
+  // Controls of Godot: a slider that is dragged after a text field.
+  const field = new godot.TextEdit()
+  const slider = new godot.Range()
+  field.window = slider.window = node
+  node.focus(field)
+  assert.equal(win.keyboard.active, true)
+  press(slider)
+  node.focus(slider)
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, slider.has_focus(), ended().length], [true, false, 5])
+  release()
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, ended().length], [false, 6])
+  assert.equal(clock.pendingFrameCount(), 0)
 })
 
 test('drag starts past the threshold on non-interactive areas; a still press is a click', () => {

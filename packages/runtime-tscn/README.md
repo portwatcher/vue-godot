@@ -2,7 +2,7 @@
 
 This package is part of the [Vue Godot](../../README.md) project.
 
-It provides a Vue runtime renderer for Godot TSCN files. This allows you to use Vue.js to define and manipulate Godot scene tree (TSCN) files programmatically.
+It provides a Vue renderer for Godot nodes: Vue components make and change nodes in the scene tree of the running app. It does not read or write `.tscn` files.
 
 See the repository [compatibility checklist](../../docs/compatibility.md) for current renderer support status, platform caveats, and known limits. See [runtime renderer support](../../docs/runtime.md) for supported Vue features and unsupported browser/DOM assumptions.
 
@@ -14,7 +14,7 @@ dependency.
 ## Features
 
 - Render Vue components into Godot scene nodes, including node classes of
-  other GDExtensions (`<NpcifyCharacter>`).
+  other GDExtensions (`<AcmeCharacter>`).
 - Manipulate Godot node properties using Vue's reactivity system.
 - Hold Godot nodes in plain `ref()`, `reactive()` and template refs: godot-js-runtime
   marks its wrappers raw, so they never become reactive proxies.
@@ -115,6 +115,22 @@ sets the height and keeps the width. The renderer uses Godot's `set_indexed()`
 for such a name, because `Object.set()` ignores it without an error. In a
 template, bind it through an object: `v-bind="{ 'custom_minimum_size:y': 56 }"`.
 
+## The Text Of A Field
+
+Each new `text` moves the caret of a `LineEdit` or `TextEdit` to the start and
+ends its selection. A `LineEdit` also loses its undo history. So the renderer
+writes `text` only when it is news for the field:
+
+- not when it is the text that the field reported last with `@text_changed`.
+  The field may have more letters by then, because an update of the app comes
+  later;
+- not when the field has that text already;
+- during a composition of the keyboard, or while the field has letters that it
+  has not reported yet, only later, and not at all when the field reports a
+  text before.
+
+A field with the focus keeps its caret and scroll position when it gets a text.
+
 ## Prop Removal / Unset Semantics
 
 When Vue removes a non-event prop (`next == null` / `undefined`), the renderer treats this as a request to reset the Godot property instead of writing `null`/`undefined` directly.
@@ -122,6 +138,7 @@ When Vue removes a non-event prop (`next == null` / `undefined`), the renderer t
 - On the first non-null assignment for a property, the renderer caches the current value via `get(...)` (when available).
 - When that prop is later removed, the renderer restores the cached value via `set(...)`.
 - If no cached value is available, the renderer warns and leaves the current value unchanged.
+- The `text` of a `LineEdit` or `TextEdit` becomes empty.
 
 Limitations:
 
@@ -136,3 +153,25 @@ npm install @vue-godot/runtime-tscn
 ```
 
 Install godot-js-runtime in the Godot project before mounting the renderer.
+
+`createApp` works as in Vue. Mount the app into a node, here the one with this script:
+
+```ts
+import { createApp } from '@vue-godot/runtime-tscn'
+import { VBoxContainer } from 'godot'
+import App from './App.vue'
+
+export default class Root extends VBoxContainer {
+  private app: ReturnType<typeof createApp> | null = null
+
+  _ready() {
+    this.app = createApp(App)
+    this.app.mount(this)
+  }
+
+  _exit_tree() {
+    this.app?.unmount()
+    this.app = null
+  }
+}
+```

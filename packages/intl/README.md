@@ -61,7 +61,9 @@ locale. Regional differences, such as the Austrian currency format, need their
 own data file.
 
 To add a locale to this repository, install the CLDR packages in a separate
-directory and run the generator. It needs `zic` and `tzdata.zi`, which macOS has:
+directory and run the generator. It needs `zic` and `tzdata.zi`, which macOS has. The
+collation order comes from the ICU of Node, so use a Node with ICU data of the same
+CLDR release (`process.versions.cldr`):
 
 ```bash
 npm install --prefix /tmp/cldr cldr-{core,bcp47}@48 cldr-{numbers,dates,localenames,units,misc}-full@48
@@ -125,8 +127,8 @@ npm test -w @vue-godot/intl
 GODOT_BIN=/path/to/Godot node scripts/smoke-browser-runtime.mjs packages/intl/test/runtime/intl.suite.ts
 ```
 
-`scripts/chrome-reference.mjs` records the reference again from an installed
-Chrome.
+`CHROME_BIN=<chrome> node scripts/chrome-reference.mjs` records the reference again
+from that Chrome.
 
 ## Requirements
 

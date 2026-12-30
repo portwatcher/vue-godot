@@ -1,4 +1,4 @@
-import { reportError } from './env.js'
+import { globalPage, type Page, reportError } from './env.js'
 
 export interface EventInit {
   bubbles?: boolean
@@ -23,10 +23,10 @@ export class Event {
   readonly timeStamp = Date.now()
   /** True for events that the engine reported. */
   isTrusted = false
-  target: EventTarget | null = null
-  currentTarget: EventTarget | null = null
   eventPhase = 0
   defaultPrevented = false
+  /** @internal */ _target: EventTarget | null = null
+  /** @internal */ _currentTarget: EventTarget | null = null
   /** @internal */ _stopped = false
   /** @internal */ _stoppedNow = false
   /** @internal */ _passive = false
@@ -39,6 +39,13 @@ export class Event {
     this.composed = init.composed === true
   }
 
+  // On the prototype, as in browsers: libraries define their own on one event, and Vue Vapor does for a delegated listener.
+  get target(): EventTarget | null {
+    return this._target
+  }
+  get currentTarget(): EventTarget | null {
+    return this._currentTarget
+  }
   get srcElement(): EventTarget | null {
     return this.target
   }
@@ -123,9 +130,6 @@ class ModifierEvent extends UIEvent {
   }
 }
 
-/** Offsets of the scrolled document, set by the window. */
-export const pageOffset = { read: (): { x: number; y: number } => ({ x: 0, y: 0 }) }
-
 export interface MouseEventInit extends ModifierInit {
   clientX?: number
   clientY?: number
@@ -160,16 +164,21 @@ export class MouseEvent extends ModifierEvent {
     return this.clientY
   }
   get pageX(): number {
-    return this.clientX + pageOffset.read().x
+    return this.clientX + (this.page()?.scrollLeft ?? 0)
   }
   get pageY(): number {
-    return this.clientY + pageOffset.read().y
+    return this.clientY + (this.page()?.scrollTop ?? 0)
   }
   get offsetX(): number {
     return this.clientX - this.targetRect().x
   }
   get offsetY(): number {
     return this.clientY - this.targetRect().y
+  }
+  /** The root element of the document in which it happened. The target is a node, a document or a window. */
+  private page(): Page['documentElement'] | undefined {
+    const target = this.target as (Partial<Page> & { ownerDocument?: Page | null; document?: Page }) | null
+    return (target?.ownerDocument ?? target?.document ?? target)?.documentElement ?? globalPage()?.documentElement
   }
   private targetRect(): { x: number; y: number } {
     const target = this.target as { getBoundingClientRect?(): { x: number; y: number } } | null
@@ -298,6 +307,33 @@ export class AnimationEvent extends Event {
     this.pseudoElement = init.pseudoElement ?? ''
   }
 }
+/** The text part of the DOM class, because the clipboard of Godot takes only text. */
+export class DataTransfer {
+  private readonly entries = new Map<string, string>()
+
+  get types(): string[] {
+    return [...this.entries.keys()]
+  }
+  getData(format: string): string {
+    return this.entries.get(typeOf(format)) ?? ''
+  }
+  setData(format: string, data: string): void {
+    this.entries.set(typeOf(format), String(data))
+  }
+  clearData(format?: string): void {
+    if (format === undefined) this.entries.clear()
+    else this.entries.delete(typeOf(format))
+  }
+}
+const typeOf = (format: string): string => (/^text$/i.test(format) ? 'text/plain' : format.toLowerCase())
+
+export class ClipboardEvent extends Event {
+  readonly clipboardData: DataTransfer | null
+  constructor(type: string, init: EventInit & { clipboardData?: DataTransfer | null } = {}) {
+    super(type, init)
+    this.clipboardData = init.clipboardData ?? null
+  }
+}
 export class SubmitEvent extends Event {
   readonly submitter: EventTarget | null
   constructor(type: string, init: EventInit & { submitter?: EventTarget | null } = {}) {
@@ -402,7 +438,7 @@ function invoke(target: EventTarget, event: Event, phase: number): void {
     if (entry.removed || entry.type !== event.type) continue
     if (phase !== Event.AT_TARGET && entry.capture !== (phase === Event.CAPTURING_PHASE)) continue
     if (entry.once) target.removeEventListener(entry.type, entry.listener, entry.capture)
-    event.currentTarget = face
+    event._currentTarget = face
     event._passive = entry.passive
     try {
       if (typeof entry.listener === 'function') entry.listener.call(face, event)
@@ -419,7 +455,7 @@ function invoke(target: EventTarget, event: Event, phase: number): void {
 export function dispatch(target: EventTarget, event: Event): boolean {
   const path: EventTarget[] = [target]
   for (let up = target._eventParent(event); up; up = up._eventParent(event)) path.push(up)
-  event.target = target._eventFace()
+  event._target = target._eventFace()
   event._path = path.map((entry) => entry._eventFace())
   event._stopped = event._stoppedNow = false
   event.eventPhase = Event.CAPTURING_PHASE
@@ -434,7 +470,7 @@ export function dispatch(target: EventTarget, event: Event): boolean {
     for (let index = 1; index < path.length && !event._stopped; index++) invoke(path[index], event, Event.BUBBLING_PHASE)
   }
   event.eventPhase = Event.NONE
-  event.currentTarget = null
+  event._currentTarget = null
   return !event.defaultPrevented
 }
 

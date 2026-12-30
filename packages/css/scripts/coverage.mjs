@@ -21,16 +21,17 @@ const macro = [...engine.matchAll(/[A-Z]\w+ = ((?:"[a-z-]+"(?: \| )?)+)/g)].flat
 const read = new Set(macro)
 
 const NOT_NEEDED = new Set([
-  'cursor', '-webkit-tap-highlight-color', '-webkit-text-size-adjust', 'text-size-adjust', 'will-change', 'appearance', '-webkit-appearance',
-  '-webkit-font-smoothing', '-moz-osx-font-smoothing', 'print-color-adjust', '-webkit-print-color-adjust', 'forced-color-adjust', 'color-scheme',
+  '-webkit-tap-highlight-color', '-webkit-text-size-adjust', 'text-size-adjust', 'will-change', 'appearance', '-webkit-appearance',
+  '-webkit-font-smoothing', '-moz-osx-font-smoothing', 'print-color-adjust', '-webkit-print-color-adjust', 'forced-color-adjust',
   'contain', 'content-visibility', 'speak', 'resize', 'touch-callout', '-webkit-touch-callout', 'font-synthesis',
-  'text-rendering', 'user-select', '-webkit-user-select', 'scrollbar-width', 'scrollbar-color', 'scrollbar-gutter', 'backface-visibility', '-moz-appearance', 'interpolate-size', 'break-inside', '-webkit-user-drag', 'color-adjust', 'image-rendering',
+  'text-rendering', 'scrollbar-gutter', 'backface-visibility', '-moz-appearance', 'interpolate-size', 'break-inside', '-webkit-user-drag', 'color-adjust', 'image-rendering',
 ])
 const DEGRADED = {
   background: 'colour and gradients; pictures by address are ignored',
   'background-image': 'gradients only; pictures by address are ignored',
   'box-shadow': 'an inset blur is ignored',
   opacity: 'multiplies into each child, not as a group',
+  filter: 'blur() of pictures only; the other functions draw nothing',
   overflow: 'inside a mask or another round clip it ignores the radius',
   'overflow-x': 'inside a mask or another round clip it ignores the radius',
   'overflow-y': 'inside a mask or another round clip it ignores the radius',
@@ -38,17 +39,19 @@ const DEGRADED = {
   'border-color': 'one colour for all four sides',
   float: 'boxes do not float; it only makes a legend a plain child',
   'z-index': 'a box that clips keeps the boxes inside; auto and 0 sort in the parent',
+  'color-scheme': 'only the scroll bars look at it',
   'clip-path': 'polygon() cuts the own background only; other shapes are ignored',
   'text-wrap': 'nowrap only; balance and pretty break like wrap',
   transform: '2D only, origin always at the centre',
   content: 'strings and counters; no url()',
+  cursor: 'the keywords; the pictures of url() are left out',
   'font-style': 'italic is a slanted cut',
 }
 const FUNCTIONS = new Set([
   'var', 'calc', 'min', 'max', 'clamp', 'abs', 'sign', 'round', 'mod', 'rem', 'sin', 'cos', 'tan', 'sqrt', 'pow', 'color-mix', 'light-dark',
   'oklch', 'oklab', 'rgb', 'rgba', 'hsl', 'hsla', 'repeat', 'minmax', 'fit-content', 'translate', 'translatex', 'translatey', 'scale', 'scalex',
   'scaley', 'rotate', 'rotatez', 'env', 'attr',
-  'cubic-bezier', 'steps', 'linear',
+  'cubic-bezier', 'steps', 'linear', 'blur',
 ].filter((name) => engineKnows(name)))
 const DEGRADED_FUNCTIONS = { env: 'always the fallback value; safe-area insets come from the host later', translate3d: 'z is ignored', scale3d: 'z is ignored' }
 const AT_RULES = {

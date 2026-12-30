@@ -6,6 +6,17 @@ interface Runtime {
   console: { error(...data: unknown[]): void; warn(...data: unknown[]): void }
   URL?: new (url: string, base?: string) => ParsedUrl
   location?: { href?: string }
+  navigator?: { clipboard?: Clipboard }
+  document?: Page
+}
+/** The text part of `navigator.clipboard`. */
+export interface Clipboard {
+  readText(): Promise<string>
+  writeText(text: string): Promise<void>
+}
+/** What an event reads of a document. */
+export interface Page {
+  documentElement: { scrollLeft: number; scrollTop: number }
 }
 export interface ParsedUrl {
   href: string
@@ -35,8 +46,51 @@ export function nextFrame(callback: () => void): void {
   else runtime.setTimeout(callback, 16)
 }
 
+/**
+ * Lets work through until a frame has had `limit` of it, and the rest in the next frames. The renderer copies a new
+ * texture to the graphics chip in the frame that shows it, so ten pictures that are ready at once would stop a scroll.
+ */
+export function perFrame(limit: number, frame: (callback: () => void) => void = nextFrame): (cost: number) => Promise<void> {
+  const waiting: { cost: number; go(): void }[] = []
+  let used = 0
+  let asked = false
+  const ask = (): void => {
+    if (asked) return
+    asked = true
+    frame(() => {
+      asked = false
+      used = 0
+      // One that is larger than the limit has a frame for itself.
+      while (waiting.length && (!used || used + waiting[0].cost <= limit)) {
+        const [{ cost, go }] = waiting.splice(0, 1)
+        used += cost
+        go()
+      }
+      if (used) ask()
+    })
+  }
+  return (cost) => {
+    if (waiting.length || (used && used + cost > limit)) return new Promise((go) => (waiting.push({ cost, go }), ask()))
+    used += cost
+    ask()
+    return Promise.resolve()
+  }
+}
+
 /** `location` of `@vue-godot/browser`. Undefined without it. */
 export const appLocation = (): { href?: string } | undefined => runtime.location
+
+/** `navigator.clipboard` of `@vue-godot/browser`. Undefined without it. */
+export const clipboard = (): Clipboard | undefined => runtime.navigator?.clipboard
+export const clipboardRefused = (error: unknown): void => warn(`The clipboard refused: ${error instanceof Error ? error.message : String(error)}`)
+export function copyText(text: string): void {
+  const board = clipboard()
+  if (board) board.writeText(text).catch(clipboardRefused)
+  else warn('There is no `navigator.clipboard`, so nothing is copied')
+}
+
+/** The document of `installDom()`. */
+export const globalPage = (): Page | undefined => runtime.document
 
 /** Resolves against the address of the app. Null when the text is no URL. */
 export function resolveUrl(url: string): ParsedUrl | null {

@@ -12,9 +12,14 @@ config_version=5
 
 config/name="Android Demo"
 run/main_scene="res://app.tscn"
+run/low_processor_mode=true
 config/features=PackedStringArray("4.8")
 config/icon="res://icon.svg"
 config/quit_on_go_back=false
+
+[autoload]
+
+VueGodotUpdater="*res://addons/vuegodot_updater/updater.gd"
 
 [display]
 
@@ -39,6 +44,7 @@ textures/vram_compression/import_etc2_astc=true
 
 deep_links/schemes=PackedStringArray("vgdemo")
 deep_links/hosts=PackedStringArray("app.vuegodot.test/auth")
+services/camera=true
 services/microphone=true
 services/notifications=true
 services/network_state=true

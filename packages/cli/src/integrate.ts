@@ -13,6 +13,7 @@ import {
   runtimeAddonDir,
   runtimeAddonState,
 } from './runtime-addon.js'
+import { applyWebrtcIntegration } from './webrtc.js'
 
 export interface IntegrateOptions {
   targetDir: string
@@ -27,6 +28,8 @@ export interface IntegrateOptions {
   desktop?: boolean
   /** Add @vue-godot/android: browser sign-in, links, Keystore storage, insets, back. */
   android?: boolean
+  /** Add @vue-godot/webrtc: RTCPeerConnection, received video and sound, a microphone. */
+  webrtc?: boolean
   /** Only migrate a GodotJS 0.0.x project to godot-js-runtime; no scaffold. */
   migrateRuntime?: boolean
   /** Delete the old add-on folder without asking. */
@@ -42,6 +45,7 @@ export interface ProjectFeatureOptions {
   deviceApi?: boolean
   desktop?: boolean
   android?: boolean
+  webrtc?: boolean
 }
 
 export interface ResolvedProjectFeatures {
@@ -53,6 +57,7 @@ export interface ResolvedProjectFeatures {
   deviceApi: boolean
   desktop: boolean
   android: boolean
+  webrtc: boolean
 }
 
 export type HtmlStarterProfile = 'default' | 'app' | 'game-ui'
@@ -65,13 +70,14 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
 const PACKAGE_SPECS = {
-  '@vue-godot/android': '^0.0.1',
-  '@vue-godot/browser': '^0.0.3',
-  '@vue-godot/cli': '^0.0.13',
-  '@vue-godot/desktop': '^0.0.8',
-  '@vue-godot/device': '^0.0.2',
-  '@vue-godot/html': '^0.0.7',
-  '@vue-godot/runtime-tscn': '^0.0.4',
+  '@vue-godot/android': '^0.0.3',
+  '@vue-godot/browser': '^0.0.6',
+  '@vue-godot/cli': '^0.0.17',
+  '@vue-godot/desktop': '^0.0.12',
+  '@vue-godot/device': '^0.0.4',
+  '@vue-godot/html': '^0.0.10',
+  '@vue-godot/runtime-tscn': '^0.0.6',
+  '@vue-godot/webrtc': '^0.0.3',
   '@vue/runtime-core': '^3.5.14',
   'vue-router': '~4.5.1',
 } as const
@@ -355,6 +361,7 @@ export function resolveProjectFeatures(
     deviceApi,
     desktop,
     android,
+    webrtc: normalized.webrtc === true,
   }
 }
 
@@ -362,7 +369,7 @@ export function newPackageJson(
   name: string,
   options?: boolean | ProjectFeatureOptions,
 ): Record<string, unknown> {
-  const { html, device, router, desktop, android } = resolveProjectFeatures(options)
+  const { html, device, router, desktop, android, webrtc } = resolveProjectFeatures(options)
   const packageOverrides = readPackageSpecOverrides()
   const deps: Record<string, string> = {
     '@vue-godot/runtime-tscn': packageSpec(
@@ -394,12 +401,16 @@ export function newPackageJson(
   if (android) {
     deps['@vue-godot/android'] = packageSpec('@vue-godot/android', packageOverrides)
   }
+  if (webrtc) {
+    deps['@vue-godot/browser'] = packageSpec('@vue-godot/browser', packageOverrides)
+    deps['@vue-godot/webrtc'] = packageSpec('@vue-godot/webrtc', packageOverrides)
+  }
   return {
     name,
     version: '1.0.0',
     type: 'commonjs',
     scripts: applyProjectScripts({
-      dev: 'vite build --watch --mode development -c vue/vite.config.ts',
+      dev: 'vue-godot dev',
       build: 'vite build -c vue/vite.config.ts',
       'check:exports': 'node scripts/check-export-settings.mjs',
       postinstall: 'npm run gen:types && npm run build',
@@ -499,6 +510,11 @@ function normalizeStarterModuleOptions(
   return { ...defaultStarterModuleOptions, ...(options ?? {}) }
 }
 
+const ROUTER_SETUP = `    app.use(router)
+    // Without a DOM the router does not open the first page by itself
+    void router.push(router.options.history.location)
+`
+
 export function generateHtmlMainTs(
   options?: Partial<StarterModuleOptions>,
 ): string {
@@ -520,7 +536,7 @@ export default class Root extends VBoxContainer {
     this.app?.unmount()
     const app = createApp(App)
     app.use(htmlPlugin)
-${features.router ? '    app.use(router)\n' : ''}    app.mount(this)
+${features.router ? ROUTER_SETUP : ''}    app.mount(this)
     this.app = app
   }
 
@@ -844,7 +860,9 @@ export function generateHtmlAppVue(
 }
 
 function generateRouterTs(): string {
-  return `import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+  return `// First: the router looks for \`window\` and \`history\` as soon as this file runs
+import '@vue-godot/browser/register'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import HomeScreen from '../screens/HomeScreen.vue'
 import SettingsScreen from '../screens/SettingsScreen.vue'
 
@@ -1144,7 +1162,7 @@ export async function migrateRuntimeAddon(
 
 export async function integrate(options: IntegrateOptions): Promise<void> {
   const { targetDir, force } = options
-  const { html, device, router, storage, network, deviceApi, desktop, android } =
+  const { html, device, router, storage, network, deviceApi, desktop, android, webrtc } =
     resolveProjectFeatures(options)
   const absTarget = path.resolve(targetDir)
   const vueDir = path.join(absTarget, 'vue')
@@ -1271,6 +1289,9 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   if (android) {
     applyAndroidIntegration(absTarget, vueDir, process.cwd())
   }
+  if (webrtc) {
+    applyWebrtcIntegration(vueDir, process.cwd())
+  }
 
   /* --- package.json --- */
   const pkgJsonPath = path.join(absTarget, 'package.json')
@@ -1278,7 +1299,7 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   if (fs.existsSync(pkgJsonPath)) {
     const existing = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf-8'))
     existing.scripts = applyProjectScripts(existing.scripts || {})
-    existing.scripts.dev ??= 'vite build --watch --mode development -c vue/vite.config.ts'
+    existing.scripts.dev ??= 'vue-godot dev'
     existing.scripts.build ??= 'vite build -c vue/vite.config.ts'
     existing.scripts['check:exports'] ??=
       'node scripts/check-export-settings.mjs'
@@ -1332,6 +1353,10 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
     if (android) {
       existing.dependencies['@vue-godot/android'] ??= packageSpec('@vue-godot/android', packageOverrides)
     }
+    if (webrtc) {
+      existing.dependencies['@vue-godot/browser'] ??= packageSpec('@vue-godot/browser', packageOverrides)
+      existing.dependencies['@vue-godot/webrtc'] ??= packageSpec('@vue-godot/webrtc', packageOverrides)
+    }
 
     fs.writeFileSync(pkgJsonPath, JSON.stringify(existing, null, 2) + '\n')
     console.log(`  updated ${path.relative(process.cwd(), pkgJsonPath)}`)
@@ -1349,6 +1374,7 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
           deviceApi,
           desktop,
           android,
+          webrtc,
         }),
         null,
         2,
@@ -1375,7 +1401,12 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
       `     and the vuegodot_android add-on (addons/vuegodot_android), then install the Android build template (Project > Install Android Build Template); see docs/platforms/android.md`,
     )
   }
+  if (webrtc) {
+    console.log(
+      `     and the vuegodot_webrtc add-on (addons/vuegodot_webrtc), for macOS and Android; see the README of @vue-godot/webrtc`,
+    )
+  }
   console.log(
-    `  3. npm run dev          (rebuilds on change; Godot hot-reloads dist/app.js)`,
+    `  3. npm run dev          (shows each saved change in the running app)`,
   )
 }

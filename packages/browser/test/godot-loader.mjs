@@ -263,6 +263,11 @@ export function load(url, context, nextLoad) {
         }
 
         export class SceneTree {}
+        export class GDScript {}
+        export const ResourceLoader = { get_cached_ref: () => null }
+        export class Node {}
+        export const ClassDB = { class_exists: (name) => name !== 'GDScript' }
+        export class Callable {}
 
         export class FileAccess {
           static ModeFlags = {

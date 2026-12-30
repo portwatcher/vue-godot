@@ -103,9 +103,21 @@ npm run dev
 
 `create` runs the initial `npm install`, generates declarations, and builds the
 first bundle. Install godot-js-runtime separately by extracting its universal release
-ZIP at the project root. Keep `npm run dev` running while editing `vue/src`; Vite rebuilds
-`dist/app.js` and stable `dist/chunks/*.js` files for the Godot editor to
-reload.
+ZIP at the project root. Keep `npm run dev` running while editing `vue/src`: the running
+app follows each save. See [`dev`](#dev).
+
+The generated `project.godot` sets `application/run/low_processor_mode=true`:
+Godot then draws only when something changed. See
+[Draw Only What Changed](../../docs/performance.md#draw-only-what-changed) for
+the few apps that should turn it off.
+
+It also selects the Compatibility renderer, which takes about a third of the memory
+of Forward+. Compatibility has no compute shaders, no HDR or MSAA for 2D, and none
+of the large 3D effects, such as volumetric fog, global illumination in real time,
+screen-space reflections and depth of field. For these, choose another renderer in
+the upper right corner of the Godot editor, or in `project.godot`. See
+[The Renderer](../../docs/performance.md#the-renderer) for all differences and the
+settings. `create` writes this once; projects that exist keep their renderer.
 
 The generated `node_modules/`, `vue/`, `gen/`, and `typings/` directories
 include `.gdignore` files so Godot imports the built `dist/app.js` output
@@ -125,7 +137,8 @@ present and reports the manual GitHub-release installation step when missing.
 Generated projects also include `docs/production.md` and
 `scripts/check-export-settings.mjs`. Run `npm run check:exports` before release
 exports; it scans selected Vue/TypeScript APIs and warns when matching Android
-permissions or iOS plist keys are not present in `export_presets.cfg`.
+permissions or iOS plist keys are not present in `export_presets.cfg`. It fails while
+`dist/app.js` comes from `npm run dev`.
 The generated export check delegates to `vue-godot doctor --exports-only`, so
 the same rules are available directly from the CLI.
 
@@ -152,6 +165,9 @@ vue-godot integrate [dir] [options]
 | `--device-api` | Add a native/device adapter status helper module               |
 | `--desktop`    | Add `@vue-godot/desktop` and its project settings              |
 | `--android`    | Add `@vue-godot/android`, its settings and export options      |
+| `--webrtc`     | Add `@vue-godot/webrtc` and make `RTCPeerConnection` global     |
+| `--migrate-runtime` | Only [move a GodotJS 0.0.x project](../godot-js-runtime/README.md#from-godotjs-00x) to godot-js-runtime. Installs nothing |
+| `--yes`        | With `--migrate-runtime`: delete `addons/godotjs` without asking |
 
 This command:
 
@@ -161,7 +177,7 @@ This command:
 4. Adds the same HTML/browser setup as `create --html` when `--html` is provided
 5. Adds `@vue-godot/device` when `--device` is provided, including when combined with `--html`
 6. Adds starter feature modules when `--router`, `--storage`, `--network`, or `--device-api` are provided
-7. Adds production export guidance and a non-failing export-setting warning script
+7. Adds production export guidance and an export-setting check script
 8. With `--desktop`: adds `@vue-godot/desktop` (and `@vue-godot/browser`,
    `@vue-godot/device`), keeps the desktop component tags out of
    `isCustomElement` in `vue/vite.config.ts`, calls `installDesktop()` and
@@ -173,11 +189,15 @@ This command:
    `addons/vuegodot_desktop/` is copied by hand, like the godot-js-runtime add-on.
 9. With `--android`: adds `@vue-godot/android` and `@vue-godot/device`, calls
    `installAndroid()` in `vue/src/main.ts`, enables the add-on and sets
-   `application/config/quit_on_go_back=false` and
-   `display/window/frame_pacing/android/swappy_mode=0` in `project.godot`, and writes the
+   `application/config/quit_on_go_back=false`,
+   `display/window/frame_pacing/android/swappy_mode=0` and
+   `rendering/textures/vram_compression/import_etc2_astc=true` in `project.godot`, and writes the
    Gradle, edge-to-edge and compression options into the Android presets of
    `export_presets.cfg` (it adds a preset when there is none). The native
    add-on `addons/vuegodot_android/` is copied by hand.
+10. With `--webrtc`: adds `@vue-godot/webrtc` and `@vue-godot/browser`, and
+    makes their classes global in `vue/src/main.ts`. The native add-on
+    `addons/vuegodot_webrtc/` is copied by hand.
 
 The copied `vue/` template and `node_modules/`, `gen/`, and `typings/` ignore
 markers keep Godot's asset scan focused on generated `dist/` output rather
@@ -196,12 +216,29 @@ npm install
 npm run dev
 ```
 
+Scripts that `package.json` already has stay as they are. To give an older project the hot update, set its
+`dev` script to `vue-godot dev`.
+
+### `dev`
+
+Build the app for development and follow the source files. The running app shows each saved change. The state of a
+component stays when only its template or a style is new. When a change cannot go into the running app, such as one in
+`main.ts`, the page opens again without a restart.
+
+```bash
+vue-godot dev [--config vue/vite.config.ts]
+```
+
+It uses the Vite of the project (6 or later) and opens no port: the app reads the files in `dist/dev/`. Run
+`npm run build` before you export. [Hot update during development](../../docs/hot-update.md) tells what stays, what opens the page again, how
+an older project gets it, and what is not supported yet.
+
 ### `gen-types`
 
 Generate TypeScript declarations for the `godot` module, then generate Vue
 `GlobalComponents` augmentation. This gives Volar autocomplete and type
 checking for Godot node tags such as `<Button>` and `<Label>`, and for the
-node classes of the project's GDExtensions such as `<NpcifyCharacter>`.
+node classes of the project's GDExtensions such as `<AcmeCharacter>`.
 Generated props include settable Godot instance properties and exclude
 methods and signals; each Godot signal is a typed Vue event (`@pressed`,
 `@conversation-created` → `onPressed`, `onConversationCreated`). The command
@@ -247,9 +284,9 @@ Volar sees one unambiguous component definition.
 
 ### `doctor`
 
-Check local project setup, package specs and installed versions, the manually
-installed godot-js-runtime add-on, stock-Godot declarations,
-Vite/Volar configuration (including the `commonJsBundleFormat()` plugin, an
+Check the Node.js version (20 or newer), local project setup, package specs and
+installed versions, the manually installed godot-js-runtime add-on, stock-Godot
+declarations, Vite/Volar configuration (including the `commonJsBundleFormat()` plugin, an
 error on Vite 7 and later), export settings, migration risks, and
 plugin-backed API hints.
 
@@ -263,8 +300,20 @@ vue-godot doctor [dir] [options]
 
 | Option           | Description                                                                |
 | ---------------- | -------------------------------------------------------------------------- |
-| `--exports-only` | Only scan `vue/`, `src/`, and `export_presets.cfg` for permission warnings |
+| `--exports-only` | Only what matters for an export: permission warnings, a `dist/app.js` from `vue-godot dev` (error), and the desktop, Android and WebRTC checks below |
 | `--migration`    | Scan CSS/Vue source for web-to-Godot migration risks                       |
+
+For the device APIs that the source uses, `doctor` warns about:
+
+- **Android permissions** that no export preset has. A service of `@vue-godot/android`
+  that is on, such as `vue_godot_android/services/camera`, adds its permission itself.
+- **iOS texts**: every iOS preset needs `privacy/camera_usage_description` for the camera
+  and `privacy/microphone_usage_description` for the microphone. The plist keys in
+  `application/additional_plist_content` count too.
+- **Adapters** that nothing registers: neither `registerDeviceCapability()`, nor
+  `installAndroid()` and `installIos()` (camera, microphone, notifications), nor
+  `installDesktop()` (microphone). `getUserMedia()` with `video` always needs an adapter
+  of your own.
 
 For projects that depend on `@vue-godot/desktop`, `doctor` also checks:
 transparency and separate-window project settings against the features the
@@ -280,6 +329,10 @@ the export options the add-on needs, links that the source uses but no setting
 opens, link settings that are not valid, services that the source uses but the
 project leaves off (errors), services that are on without a use, frame pacing that
 can lock the app to 30 fps, native library compression, `quit_on_go_back` and the Java version of `JAVA_HOME` (warnings).
+
+For projects that depend on `@vue-godot/webrtc`, `doctor` also checks that the
+`vuegodot_webrtc` add-on is there with all its libraries (error), and names
+export presets for platforms where it has none (warning).
 
 `doctor` exits with a non-zero status only for errors. Missing export presets,
 missing `node_modules`, and adapter-backed API setup are warnings because they

@@ -19,6 +19,8 @@ struct LaunchSettings {
 	bool accessory_policy = false; // vue_godot_desktop/macos/activation_policy == "accessory"
 	bool nonactivating_windows = true; // vue_godot_desktop/macos/nonactivating_windows
 	bool full_screen_accessory_switch = true; // vue_godot_desktop/macos/full_screen_accessory_switch
+	bool input_before_frame = true; // vue_godot_desktop/macos/input_before_frame
+	bool input_ends_pause = true; // vue_godot_desktop/macos/input_ends_pause
 };
 
 // Called at MODULE_INITIALIZATION_LEVEL_CORE, before the main window exists.
@@ -149,6 +151,9 @@ godot::Dictionary microphone_capture_start(const godot::Dictionary &options);
 bool microphone_capture_stop();
 godot::Dictionary microphone_capture_drain(int64_t session);
 godot::Dictionary microphone_capture_state();
+// The input devices, the system's default first: id (the same after a restart)
+// and name. Opens none of them and asks for no permission.
+godot::Array microphone_devices();
 
 // What the screen shows the user now, without polling: ok, locked,
 // screensaver, displays_asleep, session_active (this user's session is on

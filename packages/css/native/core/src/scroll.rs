@@ -1,38 +1,119 @@
 //! Coordinates, scroll positions and scroll motion. Nothing here needs JavaScript.
 
+use crate::bars::{Bar, Grip};
 use crate::dom::{Kind, NodeId, NONE};
-use crate::engine::{Engine, PAGE_VISIBLE};
+use crate::engine::{is_gone, Engine, PAGE_VISIBLE};
+use crate::motion::Easing;
 use crate::paint::{borders, matrix, multiply};
 use taffy::geometry::Point;
 use taffy::style::{LengthPercentageAuto, Overflow, Position};
 
+/// The time that the frames show, from the times at which their work starts. These come early and late by some
+/// milliseconds, but the display shows its pictures evenly. A motion that follows the clock of the wall would shake.
+#[derive(Default)]
+pub struct Pace {
+    /// The time of the last frame. Nothing before the first one.
+    clock: Option<f64>,
+    real: f64,
+    /// The lengths of the last frames, and how many there were in all.
+    lengths: [f64; 24],
+    count: usize,
+}
+
+impl Pace {
+    /// A frame starts. Returns the time that it shows.
+    pub fn next(&mut self, real: f64) -> f64 {
+        let Some(clock) = self.clock else {
+            (self.clock, self.real) = (Some(real), real);
+            return real;
+        };
+        let length = real - self.real;
+        self.real = real;
+        self.lengths[self.count % self.lengths.len()] = length;
+        self.count += 1;
+        let period = self.period();
+        // Whole frames. One that is late by less than most of a frame is shown at the next chance all the same.
+        let frames = ((real - clock) / period + 0.3).floor().max(1.0);
+        let even = clock + frames * period;
+        let off = real - even;
+        let next = if off.abs() < period && frames < 6.0 { even + 0.1 * off } else { real };
+        // It runs ahead by half a frame at most, and never stands still.
+        let part = length.min(period).max(0.0);
+        let next = next.min(real + 0.5 * part).max(clock + 0.2 * part);
+        self.clock = Some(next);
+        next
+    }
+    /// The time between two pictures of the display. An app starts with long frames, a display can change its rate, and a
+    /// frame with much work takes the time of several. So only the last ones count, and of these the short ones.
+    fn period(&self) -> f64 {
+        let count = self.count.min(self.lengths.len());
+        let mut sorted = self.lengths;
+        sorted[..count].sort_by(f64::total_cmp);
+        let short = sorted[count / 4];
+        let (sum, number) = sorted[..count].iter().filter(|l| **l >= short / 1.7 && **l < short * 1.7).fold((0.0, 0.0), |(s, n), l| (s + l, n + 1.0));
+        if number > 0.0 { (sum / number).max(1.0) } else { 1.0 }
+    }
+    /// The time that the last frame showed, when there was one just now.
+    fn last(&self, now: f64) -> Option<f64> {
+        self.clock.filter(|_| (0.0..=50.0).contains(&(now - self.real)))
+    }
+}
+
+/// The boxes of a list in a box that scrolls. Those far outside of what shows are hidden, because the renderer looks at
+/// each box that is not, in every frame.
+pub struct Rows {
+    scroller: NodeId,
+    /// The place of the list in the content of the scroller.
+    at: [f32; 2],
+    /// Each box, its item, and what it covers in the list: left, top, right and bottom.
+    boxes: Vec<(NodeId, u32, [f32; 4])>,
+}
+
 #[derive(Default)]
 pub struct Scrolling {
+    pub rows: Vec<Rows>,
+    /// Counts the paints, for `row_of`.
+    pub paints: u32,
+    pub pace: Pace,
     /// `sticky` boxes, and `fixed` ones that stay in the viewport.
     pub pinned: Vec<NodeId>,
+    /// Boxes with a sleeve, which follows the scroll positions of the boxes that it stands for.
+    pub sleeved: Vec<NodeId>,
     pub motions: Vec<Motion>,
-    /// Boxes that moved since the last frame.
-    pub moved: Vec<NodeId>,
+    /// Boxes that moved since the last frame, and their positions before.
+    pub moved: Vec<(NodeId, [f32; 2])>,
+    /// Something else than a scroll or a change of the document moved since the last `scroll`: a transition or an animation.
+    pub adrift: bool,
     /// Boxes that moved and wait for `scrollend`.
     pub ending: Vec<NodeId>,
-    /// A finger holds the content: `scrollend` has to wait.
-    pub held: bool,
+    pub bars: Vec<Bar>,
+    pub grip: Option<Grip>,
+    /// The host wants no scroll bars.
+    pub no_bars: bool,
 }
 
 pub struct Motion {
     pub node: NodeId,
     from: [f32; 2],
-    start: f64,
+    /// In the time of `Pace`. Nothing for a motion that starts with the next frame.
+    start: Option<f64>,
     kind: MotionKind,
 }
 
 enum MotionKind {
-    /// The curve of Android's `OverScroller`: distance and duration for each axis.
-    Fling { distance: [f32; 2], duration: f64 },
+    /// The curve of Android's `OverScroller`: distance and duration for each axis, and the part of the distance that is done.
+    Fling { distance: [f32; 2], duration: f64, done: f32 },
     Smooth { to: [f32; 2] },
+    /// The notches of a wheel, as in Chrome. `at` is where the last frame left the content.
+    Wheel { to: [f32; 2], at: [f32; 2], duration: f64, curve: Easing },
 }
 
 const SMOOTH_MS: f64 = 260.0;
+
+/// The milliseconds in which Chrome scrolls by a notch: 200 for up to 120 pixels, and less for more, down to 100.
+fn notch_time(way: f32) -> f64 {
+    (14.0 - f64::from(way.abs()) / 60.0).clamp(6.0, 12.0) * 1000.0 / 60.0
+}
 const INFLECTION: f64 = 0.35;
 const FRICTION: f64 = 0.015;
 /// Gravity in inches, 160 px for each inch, and a factor that Android chose for its look.
@@ -336,7 +417,7 @@ impl Engine {
         if state.scroll == next {
             return false;
         }
-        state.scroll = next;
+        let before = std::mem::replace(&mut state.scroll, next);
         self.refresh_item(node);
         for index in 0..self.scroll.pinned.len() {
             let pinned = self.scroll.pinned[index];
@@ -344,25 +425,81 @@ impl Engine {
                 self.refresh_item(pinned);
             }
         }
-        if !self.scroll.moved.contains(&node) {
-            self.scroll.moved.push(node);
+        for index in 0..self.scroll.sleeved.len() {
+            self.refresh_sleeve(self.scroll.sleeved[index]);
+        }
+        self.hide_rows(Some(node));
+        self.draw_shown_now();
+        self.wake_bars(node, before);
+        if !self.scroll.moved.iter().any(|(n, _)| *n == node) {
+            self.scroll.moved.push((node, before));
         }
         true
     }
 
+    /// The longest way in pixels of the viewport that content can have gone in a scroll from `before` to here, on both axes
+    /// together. A transform can enlarge it.
+    pub fn scroll_distance(&self, node: NodeId, before: [f32; 2]) -> f32 {
+        let at = self.scroll_of(node);
+        let m = self.to_viewport(node);
+        let longest = (m[0].abs() + m[1].abs()).max(m[2].abs() + m[3].abs()).max(1.0);
+        ((at[0] - before[0]).abs() + (at[1] - before[1]).abs()) * longest
+    }
+
     /// Scrolls by script or keyboard.
     pub fn scroll_toward(&mut self, node: NodeId, to: [f32; 2], smooth: bool, now: f64) {
-        self.stop_motion(node);
         if !smooth || self.env.reduced_motion {
+            // As in Chrome, a fling and a wheel go on from there. A list can correct its position while it moves.
+            self.scroll.motions.retain(|m| m.node != node || !matches!(m.kind, MotionKind::Smooth { .. }));
             self.scroll_to(node, to);
             return;
         }
+        self.stop_motion(node);
         let range = self.scroll_range(node);
         let to = within(to, range);
         let from = self.scroll_of(node);
         if to != from {
-            self.scroll.motions.push(Motion { node, from, start: now, kind: MotionKind::Smooth { to } });
+            self.scroll.motions.push(Motion { node, from, start: self.scroll.pace.last(now), kind: MotionKind::Smooth { to } });
         }
+    }
+
+    /// A box on the way up from `node` that a wheel still moves on this axis. It keeps the wheel, also when it gets to its end.
+    pub fn wheeled(&self, node: NodeId, axis: usize) -> NodeId {
+        let moves = |m: &&Motion| matches!(m.kind, MotionKind::Wheel { to, .. } if to[axis] != m.from[axis]) && self.user_scrolls(m.node, axis) && self.is_inside(node, m.node);
+        self.scroll.motions.iter().find(moves).map_or(NONE, |m| m.node)
+    }
+
+    /// Scrolls by a notch of a wheel. One that comes before the end of the last one goes on with the speed of the content.
+    pub fn wheel_by(&mut self, node: NodeId, by: [f32; 2], now: f64) {
+        let (range, port, from) = (self.scroll_range(node), self.port(node), self.scroll_of(node));
+        let start = self.scroll.pace.last(now);
+        let (mut rest, mut speed) = ([0.0; 2], [0.0; 2]);
+        if let Some(Motion { from: first, start: begin, kind: MotionKind::Wheel { to, at, duration, curve }, .. }) = self.scroll.motions.iter().find(|m| m.node == node) {
+            rest = std::array::from_fn(|i| to[i] - at[i]);
+            if let Some(begin) = begin {
+                let t = ((start.unwrap_or(now) - begin) / duration) as f32;
+                let slope = f64::from(curve.at(t + 0.01) - curve.at(t - 0.01)) / 0.02 / duration;
+                speed = std::array::from_fn(|i| f64::from(to[i] - first[i]) * slope);
+            }
+        }
+        self.stop_motion(node);
+        // One notch moves by what shows at most, so nothing is skipped.
+        let to = within(std::array::from_fn(|i| from[i] + rest[i] + by[i].min(port[i]).max(-port[i])), range);
+        if self.env.reduced_motion {
+            self.scroll_to(node, to);
+            return;
+        }
+        let way: [f32; 2] = std::array::from_fn(|i| to[i] - from[i]);
+        let axis = usize::from(way[1].abs() > way[0].abs());
+        if way[axis] == 0.0 {
+            return;
+        }
+        // The time that the way takes at this speed, and more because it gets slower. Below zero it has to turn.
+        let bound = 2.5 * f64::from(way[axis]) / speed[axis];
+        let duration = if bound > 0.0 { notch_time(way[axis]).min(bound) } else { notch_time(way[axis]) };
+        let slope = (speed[axis] * duration / f64::from(way[axis])).clamp(-1000.0, 1000.0) as f32;
+        let curve = Easing::Bezier([0.42, 0.42 * slope, 0.58, 1.0]);
+        self.scroll.motions.push(Motion { node, from, start, kind: MotionKind::Wheel { to, at: from, duration, curve } });
     }
 
     /// Where a smooth scroll is going, or where the box is.
@@ -377,12 +514,21 @@ impl Engine {
             .unwrap_or_else(|| self.scroll_of(node))
     }
 
-    /// The node goes away: nothing here may hold its number.
-    pub fn forget_scroll(&mut self, node: NodeId) {
-        self.scroll.motions.retain(|m| m.node != node);
-        for list in [&mut self.scroll.pinned, &mut self.scroll.moved, &mut self.scroll.ending] {
-            list.retain(|n| *n != node);
+    /// Where a turning wheel or a scroll bar takes the box, or where it is.
+    pub fn wheel_goal(&self, node: NodeId) -> [f32; 2] {
+        let to = |m: &Motion| if let MotionKind::Wheel { to, .. } = m.kind { Some(to) } else { None };
+        self.scroll.motions.iter().filter(|m| m.node == node).find_map(to).unwrap_or_else(|| self.scroll_of(node))
+    }
+
+    /// Nodes went away: nothing here may hold their numbers.
+    pub fn forget_scroll(&mut self) {
+        self.forget_bars();
+        let nodes = &self.nodes;
+        self.scroll.motions.retain(|m| !is_gone(nodes, m.node));
+        for list in [&mut self.scroll.pinned, &mut self.scroll.sleeved, &mut self.scroll.ending] {
+            list.retain(|n| !is_gone(nodes, *n));
         }
+        self.scroll.moved.retain(|(n, _)| !is_gone(nodes, *n));
     }
 
     pub fn stop_motion(&mut self, node: NodeId) -> bool {
@@ -391,8 +537,14 @@ impl Engine {
         before != self.scroll.motions.len()
     }
 
-    /// Lets the content run on with a velocity in pixels each second.
-    pub fn fling(&mut self, node: NodeId, velocity: [f32; 2], now: f64) {
+    /// Ends every throw. The smooth scroll of a script goes on.
+    pub fn stop_throws(&mut self) {
+        self.scroll.motions.retain(|m| !matches!(m.kind, MotionKind::Fling { .. }));
+    }
+
+    /// Lets the content run on with a velocity in pixels each second. The frame that is next shows its first step, so that
+    /// nothing stands still between the finger and the throw. `with_drag` is a finger that moved the content for that frame.
+    pub fn fling(&mut self, node: NodeId, velocity: [f32; 2], now: f64, with_drag: bool) {
         let speed = f64::from(velocity[0]).hypot(f64::from(velocity[1])).min(8000.0);
         if speed < 50.0 {
             return;
@@ -403,32 +555,58 @@ impl Engine {
         self.scroll.motions.push(Motion {
             node,
             from: self.scroll_of(node),
-            start: now,
-            kind: MotionKind::Fling { distance: [part(velocity[0]), part(velocity[1])], duration },
+            start: if with_drag { None } else { self.scroll.pace.last(now) },
+            kind: MotionKind::Fling { distance: [part(velocity[0]), part(velocity[1])], duration, done: 0.0 },
         });
     }
 
     /// One frame of all running motions.
     pub fn advance_scrolls(&mut self, now: f64) {
         let motions = std::mem::take(&mut self.scroll.motions);
-        for motion in motions {
+        for mut motion in motions {
             if self.nodes[motion.node as usize].layout.is_none() {
                 continue;
             }
-            let passed = (now - motion.start).max(0.0);
-            let (to, done) = match motion.kind {
-                MotionKind::Fling { distance, duration } => {
-                    let t = (passed / duration).min(1.0);
+            if let MotionKind::Fling { distance, .. } = &mut motion.kind {
+                // What the user cannot scroll now has no throw, and gets none back.
+                for (axis, distance) in distance.iter_mut().enumerate() {
+                    if !self.user_scrolls(motion.node, axis) {
+                        *distance = 0.0;
+                    }
+                }
+                if *distance == [0.0; 2] {
+                    continue;
+                }
+            }
+            let passed = (now - *motion.start.get_or_insert(now)).max(0.0);
+            let between = |from: [f32; 2], to: [f32; 2], part: f32| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * part);
+            let (to, done) = match &mut motion.kind {
+                MotionKind::Fling { distance, duration, done } => {
+                    let t = (passed / *duration).min(1.0);
                     let part = fling_curve(t) as f32;
-                    ([motion.from[0] + distance[0] * part, motion.from[1] + distance[1] * part], t >= 1.0)
+                    let step = part - std::mem::replace(done, part);
+                    let at = self.scroll_of(motion.node);
+                    (std::array::from_fn(|i| at[i] + distance[i] * step), t >= 1.0)
                 }
                 MotionKind::Smooth { to } => {
                     let t = (passed / SMOOTH_MS).min(1.0);
-                    let part = ease(t) as f32;
-                    (std::array::from_fn(|i| if t >= 1.0 { to[i] } else { motion.from[i] + (to[i] - motion.from[i]) * part }), t >= 1.0)
+                    (if t >= 1.0 { *to } else { between(motion.from, *to, ease(t) as f32) }, t >= 1.0)
+                }
+                MotionKind::Wheel { to, at, duration, curve } => {
+                    // A script can have put the content elsewhere: the whole way moves along.
+                    let here = self.scroll_of(motion.node);
+                    for i in 0..2 {
+                        motion.from[i] += here[i] - at[i];
+                        to[i] += here[i] - at[i];
+                    }
+                    let t = (passed / *duration).min(1.0);
+                    (if t >= 1.0 { *to } else { between(motion.from, *to, curve.at(t as f32)) }, t >= 1.0)
                 }
             };
             self.scroll_to(motion.node, to);
+            if let MotionKind::Wheel { at, .. } = &mut motion.kind {
+                *at = self.scroll_of(motion.node);
+            }
             // A fling ends at the edge of the content.
             let range = self.scroll_range(motion.node);
             let outside = (0..2).all(|i| to[i] <= 0.0 || to[i] >= range[i]) && passed > 0.0;
@@ -439,10 +617,78 @@ impl Engine {
         }
     }
 
+    pub fn add_rows(&mut self, scroller: NodeId, at: [f32; 2], boxes: Vec<(NodeId, u32, [f32; 4])>) {
+        for (node, ..) in &boxes {
+            if let Some(state) = self.nodes[*node as usize].layout.as_deref_mut() {
+                state.row_of = self.scroll.paints;
+            }
+        }
+        self.scroll.rows.push(Rows { scroller, at, boxes });
+    }
+
+    /// Hides and shows the rows of one scroller, or of all.
+    pub fn hide_rows(&mut self, only: Option<NodeId>) {
+        /// Shadows and letters reach out of their boxes.
+        const MARGIN: f32 = 200.0;
+        let lists = std::mem::take(&mut self.scroll.rows);
+        for Rows { scroller, at, boxes } in lists.iter().filter(|r| only.is_none_or(|n| n == r.scroller)) {
+            let (scroll, port) = (self.scroll_of(*scroller), self.port(*scroller));
+            let from: [f32; 2] = std::array::from_fn(|i| scroll[i] - at[i] - MARGIN);
+            let to: [f32; 2] = std::array::from_fn(|i| scroll[i] - at[i] + port[i] + MARGIN);
+            for (node, item, [left, top, right, bottom]) in boxes {
+                let state = self.nodes[*node as usize].layout.as_deref_mut();
+                // Anything can have happened to the box since the paint.
+                let Some(state) = state.filter(|s| s.item == *item && s.row_of == self.scroll.paints) else { continue };
+                let hidden = *left > to[0] || *right < from[0] || *top > to[1] || *bottom < from[1];
+                if state.hidden != hidden {
+                    state.hidden = hidden;
+                    self.host.show_item(*item, !hidden);
+                }
+            }
+        }
+        self.scroll.rows = lists;
+    }
+
+    /// After a paint: boxes that are in no list any more show again.
+    pub fn show_others(&mut self, before: &[Rows]) {
+        for (node, item, _) in before.iter().flat_map(|r| &r.boxes) {
+            let state = self.nodes[*node as usize].layout.as_deref_mut();
+            if let Some(state) = state.filter(|s| s.item == *item && s.hidden && s.row_of != self.scroll.paints) {
+                state.hidden = false;
+                self.host.show_item(*item, true);
+            }
+        }
+    }
+
+    /// The box moved without a paint, so nobody knows what the row around it covers now.
+    pub fn show_row_of(&mut self, node: NodeId) {
+        let mut up = node;
+        let mut shown = false;
+        while up != NONE {
+            if let Some(state) = self.nodes[up as usize].layout.as_deref_mut().filter(|s| s.row_of != 0) {
+                state.row_of = 0;
+                if std::mem::take(&mut state.hidden) {
+                    let item = state.item;
+                    self.host.show_item(item, true);
+                    shown = true;
+                }
+            }
+            up = self.stack_parent(up);
+        }
+        if shown {
+            self.draw_shown_now();
+        }
+    }
+
+    /// Whether an axis of this box is for the user. `hidden` scrolls only by script.
+    pub fn user_scrolls(&self, node: NodeId, axis: usize) -> bool {
+        let o = self.overflow(node);
+        [o.x, o.y][axis] == Overflow::Scroll
+    }
+
     /// Whether the user can scroll this box in the direction of `delta` on one axis.
     pub fn can_scroll(&self, node: NodeId, axis: usize, delta: f32) -> bool {
-        let o = self.overflow(node);
-        if [o.x, o.y][axis] != Overflow::Scroll {
+        if !self.user_scrolls(node, axis) {
             return false;
         }
         let (at, range) = (self.scroll_of(node)[axis], self.scroll_range(node)[axis]);

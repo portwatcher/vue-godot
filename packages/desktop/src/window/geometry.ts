@@ -32,7 +32,7 @@ export type DesktopWindowPosition =
   | DesktopCorner
   | { screen?: number; x: number; y: number }
 
-/** Window frame in points, relative to the usable area of `screen`. */
+/** Window frame in points, relative to the usable area of `screen`: the content, without title bar and borders. */
 export interface DesktopWindowFrame {
   screen: number
   x: number
@@ -40,6 +40,16 @@ export interface DesktopWindowFrame {
   width: number
   height: number
 }
+
+/** How far the title bar and the borders of a window reach beyond its content, in points. */
+export interface DesktopWindowInsets {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+export const NO_WINDOW_INSETS: Readonly<DesktopWindowInsets> = { left: 0, top: 0, right: 0, bottom: 0 }
 
 /**
  * How Godot's DisplayServer maps points to its window coordinates.
@@ -109,17 +119,39 @@ export function usableSizeInPoints(screen: ScreenInfo): Size {
   return { width: screen.usable.width / screen.scale, height: screen.usable.height / screen.scale }
 }
 
-/** Keep a frame inside its screen's usable area (fully, when it fits). */
-export function clampFrame(frame: DesktopWindowFrame, screen: ScreenInfo): DesktopWindowFrame {
+/**
+ * The insets of a window from its rectangles without and with title bar and borders (pixels).
+ *
+ * On Windows the second one has a strip beside and below the window where the pointer can take the edge to resize it.
+ * The strip is invisible, and a window at the edge of the screen has it outside, so only the title bar counts there.
+ */
+export function windowInsets(content: Rect, decorated: Rect, scale: number, displayServerName: string): DesktopWindowInsets {
+  const points = (pixels: number) => Math.max(0, pixels) / scale
+  const top = points(content.y - decorated.y)
+  if (displayServerName === 'Windows') return { ...NO_WINDOW_INSETS, top }
+  return {
+    left: points(content.x - decorated.x),
+    top,
+    right: points(decorated.x + decorated.width - content.x - content.width),
+    bottom: points(decorated.y + decorated.height - content.y - content.height),
+  }
+}
+
+/** Keep a frame, with the title bar and borders around it, inside its screen's usable area (fully, when it fits). */
+export function clampFrame(
+  frame: DesktopWindowFrame,
+  screen: ScreenInfo,
+  insets: DesktopWindowInsets = NO_WINDOW_INSETS,
+): DesktopWindowFrame {
   const area = usableSizeInPoints(screen)
-  const width = Math.min(frame.width, area.width)
-  const height = Math.min(frame.height, area.height)
+  const width = Math.min(frame.width, area.width - insets.left - insets.right)
+  const height = Math.min(frame.height, area.height - insets.top - insets.bottom)
   return {
     screen: screen.index,
     width,
     height,
-    x: Math.min(Math.max(0, frame.x), area.width - width),
-    y: Math.min(Math.max(0, frame.y), area.height - height),
+    x: Math.min(Math.max(insets.left, frame.x), area.width - insets.right - width),
+    y: Math.min(Math.max(insets.top, frame.y), area.height - insets.bottom - height),
   }
 }
 
@@ -129,10 +161,11 @@ export function resolveFrame(
   size: Size,
   position: DesktopWindowPosition = 'center',
   margin = 0,
+  insets: DesktopWindowInsets = NO_WINDOW_INSETS,
 ): DesktopWindowFrame {
   if (typeof position === 'object') {
     const screen = screenByIndex(screens, position.screen)
-    return clampFrame({ screen: screen.index, x: position.x, y: position.y, ...size }, screen)
+    return clampFrame({ screen: screen.index, x: position.x, y: position.y, ...size }, screen, insets)
   }
   const screen = primaryScreen(screens)
   const area = usableSizeInPoints(screen)
@@ -148,7 +181,7 @@ export function resolveFrame(
     'bottom-right': { x: right, y: bottom },
   }
   const point = coordinates[position]
-  return clampFrame({ screen: screen.index, ...point, ...size }, screen)
+  return clampFrame({ screen: screen.index, ...point, ...size }, screen, insets)
 }
 
 /** Points frame → Godot window position and size (pixels). */
@@ -200,14 +233,18 @@ export interface SavedWindowFrame extends DesktopWindowFrame {
  * screen with the same key at another index, else the primary screen; then
  * clamp into the usable area.
  */
-export function restoreFrame(saved: SavedWindowFrame, screens: readonly ScreenInfo[]): DesktopWindowFrame {
+export function restoreFrame(
+  saved: SavedWindowFrame,
+  screens: readonly ScreenInfo[],
+  insets: DesktopWindowInsets = NO_WINDOW_INSETS,
+): DesktopWindowFrame {
   const sameIndex = screens.find((screen) => screen.index === saved.screen)
   const target =
     (sameIndex && screenKey(sameIndex) === saved.screenKey ? sameIndex : undefined) ??
     screens.find((screen) => screenKey(screen).split(':')[1] === saved.screenKey.split(':')[1]) ??
     sameIndex ??
     primaryScreen(screens)
-  return clampFrame({ ...saved, screen: target.index }, target)
+  return clampFrame({ ...saved, screen: target.index }, target, insets)
 }
 
 export function framesEqual(a: DesktopWindowFrame, b: DesktopWindowFrame, tolerance = 0.5): boolean {

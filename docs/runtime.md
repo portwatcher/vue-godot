@@ -8,6 +8,10 @@ Use this document to decide whether a Vue feature is supported by the renderer
 itself, partially supported through Godot-specific behavior, or unsupported
 because it assumes browser elements.
 
+It does not describe [`@vue-godot/dom`](./dom.md), the prototype that runs Vue's
+own `@vue/runtime-dom` on a DOM subset and a native CSS engine. The two are
+separate renderers, and what this document calls unsupported can exist there.
+
 ## Supported Vue Features
 
 | Feature                                        | Support                     | Notes                                                                                                                                                                                                                                           |
@@ -18,7 +22,7 @@ because it assumes browser elements.
 | Components, props, slots, and fragments        | Supported                   | Vue owns the component tree. Rendered host children are inserted into the Godot node tree.                                                                                                                                                      |
 | Keyed children and reordering                  | Supported                   | The renderer handles anchor insertion, same-parent moves, and append-to-end moves for keyed updates.                                                                                                                                            |
 | Template refs                                  | Supported                   | Refs point to Godot node instances or Vue component instances, not DOM elements. A plain `ref()` works; native methods can be called on `ref.value`.                                                                                            |
-| Godot node tags                                | Supported                   | Uppercase tags such as `<HBoxContainer>` and `<Label>` instantiate Godot classes through `ClassDB`, including node classes of other GDExtensions (for example `<NpcifyCharacter>`). Unsupported classes warn and fall back to a generic `Node`. |
+| Godot node tags                                | Supported                   | Uppercase tags such as `<HBoxContainer>` and `<Label>` instantiate Godot classes through `ClassDB`, including node classes of other GDExtensions (for example `<AcmeCharacter>`). Unsupported classes warn and fall back to a generic `Node`. |
 | Godot props                                    | Supported with Godot limits | Non-event props are written with `node.set(key, value)`. Rejected reads/writes warn with the prop name.                                                                                                                                         |
 | Godot signals as Vue events                    | Supported with Godot limits | Vue event props such as `@pressed` / `onPressed` map to Godot snake_case signal names such as `pressed`; failed connects warn with the node, signal, and Vue prop.                                                                              |
 | Text children                                  | Partial                     | Plain text creates or updates Godot nodes with a `text` property, usually `Label`. Nodes without `text` warn.                                                                                                                                   |
@@ -64,8 +68,9 @@ Keep the values that the template shows in Vue state (as in
 
 ## Unsupported Browser And DOM Assumptions
 
-Godot does not provide browser-native elements. The renderer intentionally does
-not emulate a real DOM.
+Godot does not provide browser-native elements. This renderer intentionally does
+not emulate a real DOM. For templates and code that need one, see
+[`@vue-godot/dom`](./dom.md#dom-members) (prototype; macOS, Windows, Android and iOS).
 
 | Assumption                                                          | Status                                             | What to use instead                                                                                                                                                                                                           |
 | ------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -82,7 +87,7 @@ not emulate a real DOM.
 ## Template Compiler Requirements
 
 Godot is not a browser, so Vue's compiler must not classify tags as native HTML
-elements. Every Vite config in this repo sets:
+elements. The Vite config of every Vue app in this repo sets:
 
 ```ts
 isNativeTag: () => false,

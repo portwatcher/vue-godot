@@ -8,17 +8,14 @@ import { TLSOptions, WebSocketPeer } from 'godot'
 import { GodotBlob } from './blob.js'
 import { createDOMException } from './dom-exception.js'
 import { toUint8Array } from './encoding.js'
-import {
-  GodotEvent,
-  GodotEventTarget,
-  reportListenerError,
-} from './event-target.js'
+import { fireEvent, GodotEvent, GodotEventTarget } from './event-target.js'
 import {
   clearInterval as clearGodotInterval,
   performance as godotPerformance,
   setInterval as setGodotInterval,
   setTimeout as setGodotTimeout,
 } from './timing.js'
+import { GodotMessageEvent } from './message-event.js'
 import { GodotURL } from './url.js'
 import { decodeUtf8, encodeUtf8 } from './utf8.js'
 
@@ -65,11 +62,18 @@ const WriteMode = {
 
 const POLL_INTERVAL_MS = 16
 /**
- * How long one poll may go on to read messages, with the time of the app's
- * handlers: a quarter of a frame at 60 frames per second. It reads at least one
- * message, and the rest waits for the next poll.
+ * How long one poll may go on to give messages to the app's handlers: a quarter
+ * of a frame at 60 frames per second. It gives at least one message, and the
+ * rest waits for the next poll.
  */
-const READ_BUDGET_MS = 4
+const EVENT_BUDGET_MS = 4
+/**
+ * A socket reads nothing more while this much waits for the handlers, so a
+ * server that sends faster than they work cannot fill the memory.
+ */
+const INBOX_LIMIT = 16 * 1024 * 1024
+/** What a waiting message counts for besides its bytes. */
+const INBOX_MESSAGE_COST = 1024
 /** Godot refuses larger messages, and its default is only 64 KiB. */
 const SEND_LIMIT = 16 * 1024 * 1024
 /**
@@ -89,21 +93,6 @@ const MAX_REASON_BYTES = 123
 /** RFC 6455 codes that never travel on the wire. */
 const NO_STATUS = 1005
 const ABNORMAL_CLOSURE = 1006
-
-export class GodotMessageEvent extends GodotEvent {
-  readonly data: string | ArrayBuffer | GodotBlob
-  readonly origin: string
-  readonly lastEventId = ''
-
-  constructor(
-    type: 'message',
-    init: { data: string | ArrayBuffer | GodotBlob; origin?: string },
-  ) {
-    super(type)
-    this.data = init.data
-    this.origin = init.origin ?? ''
-  }
-}
 
 export class GodotCloseEvent extends GodotEvent {
   readonly code: number
@@ -200,8 +189,7 @@ export class GodotWebSocket extends GodotEventTarget {
   private _unsent = 0
   /** Messages that are read, but whose events are still to come. */
   private readonly _inbox: { body: ArrayBuffer; isText: boolean }[] = []
-  /** The last poll used up its time, so messages may wait. */
-  private _mayHaveMore = false
+  private _inboxSize = 0
   private _inMessageHandler = false
   /** An error that is reported after the events of the inbox. */
   private _failure: string | null = null
@@ -301,9 +289,9 @@ export class GodotWebSocket extends GodotEventTarget {
       )
     }
     if (this._readyState !== ReadyState.OPEN) return
-    if (this._mayHaveMore || this._inMessageHandler) {
+    if (this._inbox.length > 0 || this._inMessageHandler) {
       // When a write fails, Godot drops everything that is still unread.
-      while (this._receive());
+      this._receive()
       // The end of the connection was behind the messages.
       if (this._peer.get_ready_state() !== GodotPeerState.STATE_OPEN) return
     }
@@ -340,7 +328,7 @@ export class GodotWebSocket extends GodotEventTarget {
       }
       return
     }
-    if (this._mayHaveMore) {
+    if (this._inbox.length > 0) {
       // Godot gives no more messages once the handshake has started.
       this._closeDeadline = Math.min(
         this._closeDeadline,
@@ -360,8 +348,8 @@ export class GodotWebSocket extends GodotEventTarget {
 
   private _poll(): void {
     if (this._readyState === ReadyState.CLOSED) return
-    const readUntil = godotPerformance.now() + READ_BUDGET_MS
     this._receive()
+    const giveUntil = godotPerformance.now() + EVENT_BUDGET_MS
 
     let state = this._peer.get_ready_state()
     if (
@@ -371,14 +359,12 @@ export class GodotWebSocket extends GodotEventTarget {
       this._readyState = ReadyState.OPEN
       // The size of the receive queue is fixed now; this one is for sending.
       this._peer.max_queued_packets = SEND_QUEUE_LENGTH
-      this._emit(this.onopen, new GodotEvent('open'))
+      fireEvent(this, new GodotEvent('open'))
     }
-    this._mayHaveMore = false
     // A handler can end the connection, for example when its send() fails.
     while (!this._finished && this._inbox.length > 0) {
       this._emitMessage()
-      this._mayHaveMore = godotPerformance.now() >= readUntil
-      if (this._mayHaveMore) break
+      if (godotPerformance.now() >= giveUntil) break
       if (this._inbox.length === 0) this._receive()
     }
     if (this._finished) return
@@ -399,29 +385,33 @@ export class GodotWebSocket extends GodotEventTarget {
   }
 
   /**
-   * Read at most one message. It never stays in the peer, which drops it when a
-   * later poll() finds a broken connection.
+   * Read everything that has arrived, without a time limit. poll() also answers
+   * pings, and when that write fails, Godot drops what is still unread. So
+   * messages wait here and not in the connection.
    */
-  private _receive(): boolean {
-    this._peer.poll()
-    if (this._peer.get_available_packet_count() === 0) return false
-    const body = this._peer.get_packet().to_array_buffer()
-    this._inbox.push({ body, isText: this._peer.was_string_packet() })
-    return true
+  private _receive(): void {
+    while (this._inboxSize < INBOX_LIMIT) {
+      this._peer.poll()
+      if (this._peer.get_available_packet_count() === 0) return
+      const body = this._peer.get_packet().to_array_buffer()
+      this._inbox.push({ body, isText: this._peer.was_string_packet() })
+      this._inboxSize += body.byteLength + INBOX_MESSAGE_COST
+    }
   }
 
   private _emitMessage(): void {
     const message = this._inbox.shift()
     if (!message) return
     const { body, isText } = message
+    this._inboxSize -= body.byteLength + INBOX_MESSAGE_COST
     const data = isText
       ? decodeUtf8(new Uint8Array(body))
       : this.binaryType === 'arraybuffer'
         ? body
         : GodotBlob._fromBuffer(body, '')
     this._inMessageHandler = true
-    this._emit(
-      this.onmessage,
+    fireEvent(
+      this,
       new GodotMessageEvent('message', { data, origin: this._origin }),
     )
     this._inMessageHandler = false
@@ -441,7 +431,7 @@ export class GodotWebSocket extends GodotEventTarget {
   private _fail(message: string): void {
     if (this._readyState === ReadyState.CLOSED) return
     this._readyState = ReadyState.CLOSED
-    this._emit(this.onerror, new GodotEvent('error'))
+    fireEvent(this, new GodotEvent('error'))
     this._finish(ABNORMAL_CLOSURE, message, false)
   }
 
@@ -458,24 +448,10 @@ export class GodotWebSocket extends GodotEventTarget {
     // and the app can hold a closed socket for a long time.
     this._finalProtocol = this._peer.get_selected_protocol()
     this._peer = new WebSocketPeer()
-    this._emit(
-      this.onclose,
+    this._inbox.length = 0
+    fireEvent(
+      this,
       new GodotCloseEvent('close', { code, reason, wasClean }),
     )
-  }
-
-  /** An exception in app code must not break the connection. */
-  private _emit<E extends GodotEvent>(
-    handler: ((event: E) => void) | null,
-    event: E,
-  ): void {
-    event.target = this
-    event.currentTarget = this
-    try {
-      handler?.call(this, event)
-    } catch (error) {
-      reportListenerError(error)
-    }
-    this.dispatchEvent(event)
   }
 }

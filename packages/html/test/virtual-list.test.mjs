@@ -274,7 +274,8 @@ test('VirtualList updates its window from the internal scrollbar signal', () => 
   scrolling.emit()
   vnode = render()
 
-  assert.equal(vnode.props.scroll_vertical, 40)
+  // Godot ends the scroll of a finger when the place is set again.
+  assert.equal(vnode.props.scroll_vertical, 0)
   assert.deepEqual(emitted, [
     ['update:scrollOffset', 40],
     ['scroll', 40],

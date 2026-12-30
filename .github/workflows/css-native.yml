@@ -6,7 +6,8 @@ on:
       - '.github/workflows/css-native.yml'
       - 'package*.json'
       - 'packages/css/**'
-      - 'packages/desktop/scripts/build-native.mjs'
+      - 'scripts/utils/native-addon.mjs'
+      - 'scripts/with-emscripten.mjs'
       - 'packages/godot-js-runtime/native/deps.lock.json'
       - 'packages/godot-js-runtime/scripts/**'
   push:
@@ -17,7 +18,8 @@ on:
       - '.github/workflows/css-native.yml'
       - 'package*.json'
       - 'packages/css/**'
-      - 'packages/desktop/scripts/build-native.mjs'
+      - 'scripts/utils/native-addon.mjs'
+      - 'scripts/with-emscripten.mjs'
       - 'packages/godot-js-runtime/native/deps.lock.json'
       - 'packages/godot-js-runtime/scripts/**'
   workflow_dispatch:
@@ -143,3 +145,234 @@ jobs:
         run: |
           npm run build --workspace=packages/css
           npm run smoke --workspace=packages/css
+
+      # Godot cannot read the font that this system names for Chinese, and gets no answer about fonts like STHeiti.
+      - name: Chinese text has one font
+        run: npm run chinese --workspace=packages/css
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      # Chinese on an iPhone: the font that Core Text writes for Godot.
+      - name: The written system font
+        run: node --test packages/css/test/apple-outlines.test.mjs
+
+      - name: Add the Rust targets
+        working-directory: packages/css/native
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - name: Build vuegodot_css (device and simulator, release)
+        run: npm run build:native --workspace=packages/css -- --platform ios
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-ios
+          path: packages/css/addon/vuegodot_css/bin/
+          if-no-files-found: error
+
+  windows:
+    # Visual Studio 2022 with the x64 C++ tools and the Windows SDK.
+    runs-on: windows-2022
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build vuegodot_css (x86_64, debug + release)
+        shell: bash
+        run: npm run build:native --workspace=packages/css -- --target all
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-windows-x86_64
+          path: packages/css/addon/vuegodot_css/bin/*.dll
+          if-no-files-found: error
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Build the package
+        id: package
+        run: npm run build --workspace=packages/css
+
+      # Each of the four checks runs, also when one before it failed.
+      - name: Draw pages and compare boxes and pictures with Chrome (release library)
+        shell: bash
+        run: npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders scrolled origins moved-page --picture --min 95
+
+      - name: The same boxes with the add-on as an app installs it (debug library)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        shell: bash
+        run: npm run parity --workspace=packages/css -- login-card layout-mix --shipped --min 95
+
+      - name: Smoke test with real input events
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npm run smoke --workspace=packages/css
+
+      - name: Chinese text has one font
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npm run chinese --workspace=packages/css
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-windows-pictures
+          path: packages/css/.artifacts/*.png
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (x86_64, debug + release)
+        run: npm run build:native --workspace=packages/css -- --target all
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-linux-x86_64
+          path: packages/css/addon/vuegodot_css/bin/*.so
+          if-no-files-found: error
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      # A Japanese font whose letters are all as wide as the font size, and a virtual display with OpenGL.
+      - name: Install a font and a display
+        run: sudo apt-get update && sudo apt-get install -y fonts-ipafont fonts-wqy-zenhei xvfb libgl1-mesa-dri
+
+      - name: Build the package
+        id: package
+        run: npm run build --workspace=packages/css
+
+      - name: Draw pages and compare boxes and pictures with Chrome (release library)
+        run: xvfb-run -a npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders scrolled origins moved-page --picture --min 95
+
+      - name: The same boxes with the add-on as an app installs it (debug library)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npm run parity --workspace=packages/css -- login-card layout-mix --shipped --min 95
+
+      - name: Smoke test with real input events
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: xvfb-run -a npm run smoke --workspace=packages/css
+
+      - name: Chinese text has one font
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npm run chinese --workspace=packages/css
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Add the Rust target and the source of its library
+        working-directory: packages/css/native
+        run: |
+          rustup target add wasm32-unknown-emscripten
+          rustup component add rust-src
+
+      - name: Build (threads, debug + release)
+        run: node scripts/with-emscripten.mjs npm run build:native --workspace=packages/css -- --platform web --target all
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-web
+          path: packages/css/addon/vuegodot_css/bin/*.wasm
+          if-no-files-found: error
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Setup official Godot export templates
+        uses: ./.github/actions/setup-godot-export-templates
+
+      # Next to the runtime, as in an app.
+      - name: Get the released runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/setup-runtime-release.mjs
+
+      - name: Draw pages in a web export and compare boxes and pictures with Chrome
+        run: |
+          npm run build --workspace=packages/css
+          npm run parity --workspace=packages/css -- login-card layout-mix controls borders --web --picture --min 95

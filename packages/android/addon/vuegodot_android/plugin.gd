@@ -6,6 +6,7 @@ const HOSTS := "vue_godot_android/deep_links/hosts"
 const ICON := "vue_godot_android/notifications/icon"
 ## Each service adds its permission only when the project turns it on.
 const SERVICES := {
+	"vue_godot_android/services/camera": "android.permission.CAMERA",
 	"vue_godot_android/services/microphone": "android.permission.RECORD_AUDIO",
 	"vue_godot_android/services/notifications": "android.permission.POST_NOTIFICATIONS",
 	"vue_godot_android/services/network_state": "android.permission.ACCESS_NETWORK_STATE",
@@ -57,10 +58,16 @@ class AndroidExporter extends EditorExportPlugin:
 		for setting: String in SERVICES:
 			if ProjectSettings.get_setting(setting, false):
 				contents += '<uses-permission android:name="%s" />\n' % SERVICES[setting]
+		# Without them a store hides the app from devices without a microphone or a camera.
 		if ProjectSettings.get_setting("vue_godot_android/services/microphone", false):
-			# Without it a store hides the app from devices without a microphone.
-			contents += '<uses-feature android:name="android.hardware.microphone" android:required="false" />\n'
+			contents += _optional("android.hardware.microphone")
+		if ProjectSettings.get_setting("vue_godot_android/services/camera", false):
+			for feature: String in ["camera", "camera.autofocus"]:
+				contents += _optional("android.hardware." + feature)
 		return contents
+
+	func _optional(feature: String) -> String:
+		return '<uses-feature android:name="%s" android:required="false" />\n' % feature
 
 	## The app's picture replaces the add-on's drawable of the same name.
 	func _export_begin(_features: PackedStringArray, _debug: bool, _path: String, _flags: int) -> void:

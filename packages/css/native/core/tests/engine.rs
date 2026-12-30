@@ -1,8 +1,34 @@
 mod common;
 
 use common::Page;
-use vuegodot_css_core::engine::{flag, Env};
+use vuegodot_css_core::dom::state;
+use vuegodot_css_core::engine::{flag, hosted, Env};
+use vuegodot_css_core::host::hold;
+use vuegodot_css_core::paint::bounds;
+use vuegodot_css_core::style::Case;
 use vuegodot_css_core::table::{media_matches, MediaEnv};
+use vuegodot_css_core::value::Rgba;
+
+#[test]
+fn a_node_goes_before_a_child_or_to_the_end() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 2, "p", "", "")]);
+    // The id of a child, 0, an id that nobody has, and the id of a child of another parent.
+    for (id, before) in [(4, 3), (5, 0), (6, 99), (7, 2), (8, 5)] {
+        page.engine.create_element(id, "p");
+        page.engine.insert(id, 2, before);
+    }
+    let children = |page: &Page, id: u32| -> Vec<u32> {
+        let node = page.engine.node_of(id);
+        page.engine.nodes[node as usize].children.iter().map(|n| page.engine.nodes[*n as usize].public).collect()
+    };
+    assert_eq!(children(&page, 2), [4, 3, 8, 5, 6, 7]);
+    // A move to the end of the same parent, and an insert into itself and below itself.
+    page.engine.insert(4, 2, 0);
+    page.engine.insert(2, 2, 0);
+    page.engine.insert(2, 3, 0);
+    assert_eq!(children(&page, 2), [3, 8, 5, 6, 7, 4]);
+    assert_eq!(children(&page, 1), [2]);
+}
 
 #[test]
 fn a_later_layer_wins_over_specificity_and_order() {
@@ -79,6 +105,15 @@ fn text_wraps_and_a_text_change_moves_what_follows() {
 }
 
 #[test]
+fn a_box_is_as_tall_as_its_lines_when_a_line_only_just_fits() {
+    let mut page = Page::new(&[(1, 0, "div", "", "font-size: 20px; line-height: 30px"), (2, 1, "div", "", "width: 69.99px")]);
+    page.engine.create_text(3, "aaa bbb ccc");
+    page.engine.insert(3, 2, 0);
+    // The first line has 70 px. It stands in the box because of the room for rounding errors, so there are two lines.
+    assert_eq!(page.rect(2)[3], 60.0);
+}
+
+#[test]
 fn grid_absolute_and_transform() {
     let mut page = Page::new(&[
         (1, 0, "div", "", ""),
@@ -89,6 +124,37 @@ fn grid_absolute_and_transform() {
     ]);
     assert_eq!(page.rect(4), [100.0, 0.0, 200.0, 40.0]);
     assert_eq!(page.rect(5), [130.0, -10.0, 40.0, 40.0]);
+}
+
+#[test]
+fn a_transform_turns_around_its_origin() {
+    let turned = "transform: rotate(90deg) scale(1.5, 0.5)";
+    // The border box is 120 x 80 pixels and starts at 100, 100. Its place after the transform is that of Chrome.
+    for (origin, transform, place) in [
+        ("50%", turned, [140.0, 50.0, 40.0, 180.0]),
+        ("top left", turned, [60.0, 100.0, 40.0, 180.0]),
+        ("right", turned, [200.0, -40.0, 40.0, 180.0]),
+        ("bottom", turned, [160.0, 90.0, 40.0, 180.0]),
+        ("10px 25%", turned, [80.0, 105.0, 40.0, 180.0]),
+        ("calc(100% + 10px) -20px", turned, [180.0, -115.0, 40.0, 180.0]),
+        ("left top", "translate: 10px 20px; scale: 2 1", [110.0, 120.0, 240.0, 80.0]),
+        ("100% 0", "scale: 0.5; rotate: 180deg", [220.0, 60.0, 60.0, 40.0]),
+        ("0 0 9px", "transform: translate(50%, 10px) rotate(90deg)", [80.0, 110.0, 80.0, 120.0]),
+        ("0 0", "color: red", [100.0, 100.0, 120.0, 80.0]),
+    ] {
+        let style = format!("box-sizing: content-box; width: 100px; height: 60px; border: 10px solid; {transform}; transform-origin: {origin}");
+        let mut page = Page::new(&[(1, 0, "div", "", "padding: 100px"), (2, 1, "div", "", &style)]);
+        let found = page.rect(2);
+        assert!(found.iter().zip(place).all(|(a, b)| (a - b).abs() < 0.01), "{origin}, {transform}: {found:?}");
+        // The mouse finds it there.
+        let hit = |page: &Page, x: f32, y: f32| page.engine.public(page.engine.hit_test([x, y]));
+        let [x, y, w, h] = place;
+        assert_eq!([hit(&page, x + w - 2.0, y.max(0.0) + 2.0), hit(&page, x + w / 2.0, y + h - 2.0), hit(&page, x + w / 2.0, y + h + 2.0)], [2, 2, 1], "{origin}, {transform}");
+        // A percentage follows the size of the box.
+        page.engine.set_attribute(2, "style", Some(&style.replace("100px", "200px")));
+        let mut wide = Page::new(&[(1, 0, "div", "", "padding: 100px"), (2, 1, "div", "", &style.replace("100px", "200px"))]);
+        assert_eq!(page.rect(2), wide.rect(2), "{origin}, {transform}, a wider box");
+    }
 }
 
 #[test]
@@ -150,6 +216,51 @@ fn a_tall_button_centres_its_text_and_a_select_is_as_wide_as_its_options() {
     page.engine.insert(9, 3, 0);
     assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "bb");
     assert_eq!(page.rect(3)[2], 20.0);
+}
+
+#[test]
+fn a_long_option_stays_in_the_content_box_of_its_select() {
+    let look = "font-size: 20px; line-height: 30px; width: 60px; padding: 5px 20px 5px 10px";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "select", "", look),
+        (3, 1, "select", "", &format!("{look}; overflow: hidden; text-overflow: ellipsis")),
+        (4, 1, "select", "", &format!("{look}; overflow: hidden; text-overflow: ellipsis")),
+    ]);
+    for (text, parent, content) in [(5, 2, "aaaaaaaaaa"), (6, 3, "aaaaaaaaaa"), (7, 4, "aa")] {
+        page.engine.create_text(text, content);
+        page.engine.insert(text, parent, 0);
+    }
+    page.flush();
+    let state = |page: &Page, id: u32| page.log.borrow().states[&page.engine.item_of(page.engine.node_of(id))];
+    for id in [2, 3, 4] {
+        let state = state(&page, id);
+        assert_eq!((state.clip, state.clip_rect[0], state.clip_rect[2]), (1, 10.0, 60.0));
+    }
+    // Only the option that is too long gets an ellipsis, after the letters that leave room for it.
+    let at: Vec<f32> = page.log.borrow().placed.iter().map(|p| p.1).collect();
+    assert_eq!(at, [10.0, 10.0, 60.0, 10.0]);
+    // The three options, the ellipsis and the line that holds the controls.
+    assert_eq!(page.log.borrow().live_paragraphs, 5);
+    page.engine.set_text(6, "a");
+    page.flush();
+    assert_eq!(page.log.borrow().live_paragraphs, 4);
+}
+
+#[test]
+fn a_control_in_a_line_keeps_its_padding_and_stands_on_the_baseline() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 20px"),
+        (2, 1, "input", "", "font-size: 20px; line-height: 20px; width: 60px; height: 40px; padding: 0 10%"),
+    ]);
+    page.engine.set_attribute(2, "value", Some("a"));
+    page.engine.create_text(3, "a");
+    page.engine.insert(3, 1, 0);
+    let (text, input) = (page.rect(3), page.rect(2));
+    assert_eq!(input, [0.0, 0.0, 140.0, 40.0]);
+    assert_eq!(text[1] + text[3] / 2.0, 20.0);
+    let at: Vec<f32> = page.log.borrow().placed.iter().map(|p| p.1.round()).collect();
+    assert_eq!(at, [140.0, 40.0]);
 }
 
 #[test]
@@ -305,6 +416,47 @@ fn a_colour_change_repaints_one_box_and_does_not_lay_out() {
     assert_eq!((page.engine.stats.painted, page.engine.stats.measured, page.engine.stats.boxes_built), (1, 0, 0));
 }
 
+/// The fills that the items of `html` and `body` hold.
+fn fills(page: &mut Page) -> [Vec<Rgba>; 2] {
+    page.flush();
+    [1, 2].map(|id| {
+        let item = page.engine.item_of(page.engine.node_of(id));
+        page.log.borrow().boxes_in.get(&item).into_iter().flatten().map(|b| b.fill).filter(|f| f.a > 0.0).collect()
+    })
+}
+
+#[test]
+fn the_background_of_the_page_follows_html_and_body() {
+    const RED: Rgba = Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+    const LIME: Rgba = Rgba { r: 0.0, g: 1.0, b: 0.0, a: 1.0 };
+    const BLUE: Rgba = Rgba { r: 0.0, g: 0.0, b: 1.0, a: 1.0 };
+    let mut page = Page::new(&[(1, 0, "html", "", "display: block"), (2, 1, "body", "", "display: block; height: 9px; background: red"), (3, 2, "div", "", "height: 5px")]);
+    let look = |page: &mut Page, id: u32, style: &str| page.engine.set_attribute(id, "style", Some(style));
+    assert_eq!(fills(&mut page), [vec![RED], vec![]]);
+    // The other boxes stay as they are.
+    page.engine.stats = Default::default();
+    look(&mut page, 2, "display: block; height: 9px; background: lime");
+    assert_eq!(fills(&mut page), [vec![LIME], vec![]]);
+    assert_eq!((page.engine.stats.painted, page.engine.stats.measured), (2, 0));
+    assert_eq!(page.engine.computed(2, "background-color", 0), "rgb(0, 255, 0)");
+    // With a background of `html`, `body` draws its own.
+    look(&mut page, 1, "display: block; background: blue");
+    assert_eq!(fills(&mut page), [vec![BLUE], vec![LIME]]);
+    look(&mut page, 1, "display: block; background: red");
+    assert_eq!(fills(&mut page), [vec![RED], vec![LIME]]);
+    look(&mut page, 1, "display: block");
+    assert_eq!(fills(&mut page), [vec![LIME], vec![]]);
+    look(&mut page, 2, "display: block; height: 9px");
+    assert_eq!(fills(&mut page), [vec![], vec![]]);
+    // It goes and comes with `body`.
+    look(&mut page, 2, "display: block; height: 9px; background: red");
+    assert_eq!(fills(&mut page), [vec![RED], vec![]]);
+    page.engine.take_out(2);
+    assert_eq!(fills(&mut page)[0], []);
+    page.engine.insert(2, 1, 0);
+    assert_eq!(fills(&mut page), [vec![RED], vec![]]);
+}
+
 #[test]
 fn a_change_after_the_first_paint_leaves_other_texts_alone() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 1, "div", "", "")]);
@@ -345,6 +497,28 @@ fn a_broken_table_is_refused() {
     assert!(page.engine.load(b"nope", false).is_err());
     let table = include_bytes!("cascade.vgcss");
     assert!(page.engine.load(&table[..table.len() / 2], false).is_err());
+}
+
+#[test]
+fn new_tables_take_the_place_of_the_old_ones() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "display: block; height: 100px; overflow: auto"), (3, 2, "div", "w-20", "display: block; height: 500px")]);
+    assert_eq!(page.rect(3)[2], 20.0);
+    page.engine.scroll_to(page.engine.node_of(2), [0.0, 40.0]);
+    assert_eq!(page.rect(3)[1], -40.0);
+    // Without `w-20` the box is as wide as the one around it, which stays where it was scrolled to.
+    page.engine.clear_tables();
+    page.engine.load(include_bytes!("counters.vgcss"), false).unwrap();
+    let [_, y, width, _] = page.rect(3);
+    assert!(y == -40.0 && width > 100.0, "{y} {width}");
+    // And back, many times: the sheet does not grow.
+    let mut sizes = Vec::new();
+    for _ in 0..3 {
+        page.engine.clear_tables();
+        page.engine.load(include_bytes!("cascade.vgcss"), false).unwrap();
+        assert_eq!(page.rect(3)[1..3], [-40.0, 20.0]);
+        sizes.push((page.engine.sheet.rules.len(), page.engine.sheet.media.len(), page.engine.sheet.asked.len()));
+    }
+    assert!(sizes.iter().all(|size| *size == sizes[0]));
 }
 
 #[test]
@@ -414,6 +588,59 @@ fn a_picture_follows_its_ratio_and_object_fit() {
 }
 
 #[test]
+fn a_shadow_shows_through_no_transparent_box() {
+    let shadow = "width: 100px; height: 100px; box-shadow: 2px 4px 16px rgb(0 0 0 / 35%); background:";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &format!("{shadow} none")), (3, 1, "div", "", &format!("{shadow} white"))]);
+    page.flush();
+    let log = page.log.borrow();
+    let shadows: Vec<_> = log.shadows.iter().map(|b| (b.hollow, b.from, [b.x, b.y])).collect();
+    assert_eq!(shadows, [(true, [0.0; 2], [2.0, 4.0]), (false, [0.0; 2], [2.0, 4.0])]);
+}
+
+#[test]
+fn a_blurred_picture_is_never_drawn_sharp() {
+    let blur = "display: block; width: 100px; height: 100px; filter: blur(8px)";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "width: 100px; height: 100px; overflow: hidden; border-radius: 10px"),
+        (3, 2, "img", "", blur),
+    ]);
+    page.engine.set_picture(3, Some([100.0, 100.0]));
+    page.flush();
+    assert_eq!(page.log.borrow_mut().picture.take(), None);
+    assert_eq!(page.log.borrow_mut().blurred.take(), Some((8.0, [0.0, 0.0, 100.0, 100.0])));
+    let read = |page: &mut Page, value: &str| {
+        page.engine.set_attribute(3, "style", Some(&format!("{blur}; filter: {value}")));
+        page.flush();
+        page.engine.computed(3, "filter", 0)
+    };
+    // Tailwind leaves gaps between the functions that are not set.
+    assert_eq!(read(&mut page, "blur(3px)  brightness(1.1) blur(4px)"), "blur(5px)");
+    assert_eq!(page.log.borrow_mut().blurred.take().map(|b| b.0), Some(5.0));
+    // Not valid: the value before it stays.
+    for bad in ["blur(-1px)", "blur(5)", "blur(10%)", "smear(4px)", "4px"] {
+        assert_eq!(read(&mut page, bad), "blur(8px)", "{bad}");
+    }
+    assert_eq!(page.log.borrow_mut().picture.take(), None);
+    assert_eq!(read(&mut page, "none"), "none");
+    assert_eq!(page.log.borrow_mut().picture.take(), Some(([0.0, 0.0, 100.0, 100.0], [0.0, 0.0, 1.0, 1.0])));
+}
+
+#[test]
+fn a_mask_cuts_a_control_that_fills_a_round_box() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "width: 100px; height: 100px; overflow: hidden; border-radius: 10px"),
+        (3, 2, "div", "", "height: 100px; background: red"),
+    ]);
+    page.flush();
+    assert_eq!(page.log.borrow().cuts, 0, "a background draws its own corners");
+    page.engine.set_hosted(3, hosted::CONTROL, true);
+    page.flush();
+    assert_eq!(page.log.borrow().cuts, 1);
+}
+
+#[test]
 fn width_and_height_attributes_reserve_the_ratio() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "img", "", "display: block; width: 100%; height: auto")]);
     page.engine.set_attribute(2, "width", Some("400"));
@@ -426,7 +653,7 @@ fn width_and_height_attributes_reserve_the_ratio() {
 #[test]
 fn a_hosted_control_follows_the_content_box() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "godot-view", "", "display: block; padding: 10px; height: 50px; margin-top: 5px")]);
-    page.engine.set_hosted(2, vuegodot_css_core::engine::hosted::CONTROL, true);
+    page.engine.set_hosted(2, hosted::CONTROL, true);
     page.flush();
     let (_, rect, matrix) = page.engine.slot(2).unwrap();
     assert_eq!(rect[..2], [10.0, 10.0]);
@@ -599,6 +826,43 @@ fn a_named_area_and_its_start_and_end_lines_name_each_other() {
 }
 
 #[test]
+fn a_shorthand_resets_the_parts_that_it_leaves_out() {
+    let boxes = |style: &str| {
+        let mut page = Page::new(&[
+            (1, 0, "div", "", ""),
+            (2, 1, "div", "", &format!("display: flex; width: 100px; {style}")),
+            (3, 2, "div", "", "flex: none; width: 60px; height: 10px"),
+            (4, 2, "div", "", "flex: none; width: 60px; height: 10px"),
+        ]);
+        let [x, y, ..] = page.rect(4);
+        (x, y)
+    };
+    assert_eq!(boxes("flex-direction: column; flex-flow: wrap; align-content: flex-start"), (0.0, 10.0));
+    assert_eq!(boxes("flex-direction: column; flex-flow: nowrap"), (60.0, 0.0));
+    assert_eq!(boxes("flex-wrap: wrap; flex-flow: row"), (60.0, 0.0));
+    assert_eq!(boxes("flex-wrap: wrap; height: 15px; flex-flow: column"), (0.0, 10.0));
+    // A value that is not valid changes nothing.
+    assert_eq!(boxes("flex-direction: column; flex-flow: row nonsense"), (0.0, 10.0));
+
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "line-height: 50px; font: 20px Some"),
+        (3, 1, "div", "", "line-height: 50px; font: bold"),
+        (6, 1, "div", "", "font: 30px/40px Some"),
+        (7, 6, "div", "", "font: 10px/12px Some; font: inherit"),
+        (8, 6, "div", "", "font: initial"),
+    ]);
+    for (text, parent) in [(4, 2), (5, 3), (9, 7), (10, 8)] {
+        page.engine.create_text(text, "a");
+        page.engine.insert(text, parent, 0);
+    }
+    assert_eq!(page.rect(2)[3], 20.0);
+    assert_eq!(page.rect(3)[3], 50.0);
+    assert_eq!(page.rect(7)[3], 40.0);
+    assert_eq!(page.rect(8)[3], 16.0);
+}
+
+#[test]
 fn a_grid_that_overflows_keeps_the_rows_of_clipped_items() {
     let mut page = Page::new(&[
         (1, 0, "div", "", "display: flex; flex-direction: column; height: 500px"),
@@ -683,6 +947,28 @@ fn a_legend_is_no_item_of_its_fieldset() {
 }
 
 #[test]
+fn the_margins_of_a_legend_never_pull_its_fieldset_up() {
+    // Margins above and below, and where the text begins below a legend with 20 pixels. All as in Chrome.
+    let cases = [
+        ([0, 0], 20.0), ([-10, 0], 20.0), ([-60, 0], 20.0), ([10, 0], 20.0), ([0, -10], 10.0), ([0, -20], 0.0), ([0, -60], 0.0),
+        ([-60, 30], 50.0), ([10, -60], 0.0), ([10, 10], 30.0),
+    ];
+    for (padding, ([above, below], text)) in [0.0, 10.0].into_iter().flat_map(|p| cases.map(|c| (p, c))) {
+        let (around, legend) = (format!("display: block; padding: {padding}px"), format!("display: block; height: 20px; margin: {above}px 0 {below}px"));
+        let mut page = Page::new(&[(1, 0, "div", "", "display: block"), (2, 1, "fieldset", "", &around), (3, 2, "legend", "", &legend), (4, 2, "div", "", "display: block; height: 16px")]);
+        assert_eq!((page.rect(2)[1], page.rect(2)[3]), (0.0, text + 16.0 + 2.0 * padding), "{around}, {legend}");
+        assert_eq!((page.rect(3)[1], page.rect(3)[3], page.rect(4)[1]), (0.0, 20.0, text + padding), "{around}, {legend}");
+        // Text of the fieldset itself, in a flex container too.
+        page.engine.remove(4);
+        page.engine.create_text(5, "x");
+        page.engine.insert(5, 2, 0);
+        let line = page.rect(2)[3] - text - 2.0 * padding;
+        page.engine.set_attribute(2, "style", Some(&format!("display: flex; padding: {padding}px")));
+        assert_eq!((page.rect(2)[3], line > 0.0), (text + line + 2.0 * padding, true), "{around}, {legend}");
+    }
+}
+
+#[test]
 fn a_floating_legend_is_an_item() {
     for around in ["display: grid; gap: 6px", "display: flex; flex-direction: column; gap: 6px"] {
         let mut page = Page::new(&[
@@ -697,6 +983,59 @@ fn a_floating_legend_is_an_item() {
         assert_eq!((page.rect(2)[3], page.rect(3)[2]), (86.0, 0.0), "{around}");
         page.engine.set_attribute(3, "style", Some("display: block; float: left; height: 20px"));
         assert_eq!((page.rect(2)[3], page.rect(3)[2]), (92.0, 400.0), "{around}");
+    }
+}
+
+#[test]
+fn the_margins_of_a_legend_that_floats_or_is_absolute_count() {
+    // Such a legend is a plain child. The margin, the height of the fieldset, the places of the legend and of the box after it.
+    // All as in Chrome.
+    type Case = (&'static str, f32, [f32; 2], [f32; 2]);
+    let grid: [Case; 5] = [
+        ("0", 48.0, [4.0, 3.0], [4.0, 29.0]),
+        ("10px 0 6px", 64.0, [4.0, 13.0], [4.0, 45.0]),
+        ("-10px 0 6px", 44.0, [4.0, -7.0], [4.0, 25.0]),
+        ("10px 0 -6px", 52.0, [4.0, 13.0], [4.0, 33.0]),
+        ("10px 0 0 4px", 58.0, [8.0, 13.0], [4.0, 39.0]),
+    ];
+    let row: [Case; 5] = [
+        ("0", 26.0, [4.0, 3.0], [60.0, 3.0]),
+        ("10px 0 6px", 42.0, [4.0, 13.0], [60.0, 3.0]),
+        ("-10px 0 6px", 22.0, [4.0, -7.0], [60.0, 3.0]),
+        ("10px 0 -6px", 30.0, [4.0, 13.0], [60.0, 3.0]),
+        ("10px 0 0 4px", 36.0, [8.0, 13.0], [64.0, 3.0]),
+    ];
+    let outside: [Case; 5] = [
+        ("0", 22.0, [4.0, 3.0], [4.0, 3.0]),
+        ("10px 0 6px", 22.0, [4.0, 13.0], [4.0, 3.0]),
+        ("-10px 0 6px", 22.0, [4.0, -7.0], [4.0, 3.0]),
+        ("10px 0 -6px", 22.0, [4.0, 13.0], [4.0, 3.0]),
+        ("10px 0 0 4px", 22.0, [8.0, 13.0], [4.0, 3.0]),
+    ];
+    // In a grid it starts at the padding.
+    let in_grid = outside.map(|(margin, height, [x, y], after)| (margin, height, [x - 4.0, y - 3.0], after));
+    let column = "display: flex; flex-direction: column; gap: 6px";
+    for (around, how, cases) in [
+        ("display: grid; gap: 6px", "float: inline-start", grid),
+        (column, "float: inline-start", grid),
+        ("display: flex; gap: 6px", "float: inline-start", row),
+        ("display: grid; gap: 6px", "position: absolute", in_grid),
+        (column, "position: absolute", outside),
+        ("display: flex; gap: 6px", "position: absolute", outside),
+        ("display: block", "position: absolute", outside),
+    ] {
+        for (margin, height, legend, after) in cases {
+            let styles = (format!("{around}; padding: 3px 4px; position: relative"), format!("display: block; {how}; width: 50px; height: 20px; margin: {margin}"));
+            let mut page = Page::new(&[
+                (1, 0, "div", "", "display: block"),
+                (2, 1, "fieldset", "", &styles.0),
+                (3, 2, "legend", "", &styles.1),
+                (4, 2, "div", "", "display: block; width: 30px; height: 16px"),
+            ]);
+            let (own, first, second) = (page.rect(2), page.rect(3), page.rect(4));
+            assert_eq!((own[1], own[3], [first[0], first[1]], [second[0], second[1]]), (0.0, height, legend, after), "{styles:?}");
+            assert_eq!([first[2], first[3]], [50.0, 20.0], "{styles:?}");
+        }
     }
 }
 
@@ -720,6 +1059,210 @@ fn an_id_reaches_siblings_and_ancestors() {
     assert_eq!((page.rect(3)[2], page.rect(1)[3]), (11.0, 99.0));
     page.engine.set_attribute(2, "id", None);
     assert_eq!((page.rect(3)[2], page.rect(1)[3]), (400.0, 0.0));
+}
+
+/// The elements that the next restyle looks at with everything in them.
+fn marked(page: &Page) -> Vec<u32> {
+    page.engine.nodes.iter().filter(|n| n.flags & flag::SUBTREE != 0 && n.public != 0).map(|n| n.public).collect()
+}
+
+#[test]
+fn a_change_marks_siblings_only_when_a_rule_asks_for_this_element() {
+    let mut page = Page::new(&[(1, 0, "ul", "", ""), (2, 1, "li", "on", ""), (3, 1, "li", "icon", ""), (4, 1, "li", "icon sign", ""), (5, 1, "li", "", ""), (6, 1, "li", "", "")]);
+    page.engine.create_text(7, "between");
+    page.engine.insert(7, 1, 5);
+    page.flush();
+    let mut after = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        let marked = marked(&page);
+        page.flush();
+        marked
+    };
+    // Rules want siblings of something that is hovered, focused or checked, but not of this one.
+    assert_eq!(after(&|p| p.engine.set_state(2, state::HOVER | state::FOCUS | state::CHECKED, true)), []);
+    assert_eq!(after(&|p| p.engine.set_state(3, state::HOVER, true)), []);
+    // `~` is about all later ones, and `+` about the next one.
+    assert_eq!(after(&|p| p.engine.set_state(3, state::CHECKED, true)), [4, 5, 6]);
+    assert_eq!(after(&|p| p.engine.set_state(4, state::HOVER, true)), [5]);
+    assert_eq!(after(&|p| p.engine.set_state(4, state::HOVER, false)), [5]);
+    // Classes and attributes. Without a state, `.icon` is only about what is in it: `.icon > .sign`.
+    assert_eq!(after(&|p| p.engine.set_attribute(5, "class", Some("icon"))), [5]);
+    assert_eq!(after(&|p| p.engine.set_attribute(5, "tabindex", Some("0"))), []);
+    assert_eq!(after(&|p| p.engine.set_attribute(3, "class", None)), [3, 4, 5, 6]);
+    assert_eq!(after(&|p| p.engine.set_state(3, state::CHECKED, false)), []);
+    // The class marks what is in the element, and then the state has to mark the others.
+    let both = |p: &mut Page| {
+        p.engine.set_attribute(3, "class", Some("icon"));
+        p.engine.set_state(3, state::CHECKED, true);
+    };
+    assert_eq!(after(&both), [3, 4, 5, 6]);
+}
+
+#[test]
+fn rules_reach_siblings_from_the_elements_that_they_ask_for() {
+    // The rule of a menu that opens under the mouse, as daisyUI has it.
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "label icon", ""), (3, 2, "div", "", ""), (4, 2, "div", "", ""), (5, 2, "div", "error", "")]);
+    page.engine.set_attribute(3, "tabindex", Some("0"));
+    let mut width = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        page.rect(5)[2]
+    };
+    assert_eq!(width(&|_| ()), 400.0);
+    assert_eq!(width(&|p| p.engine.set_state(3, state::FOCUS, true)), 41.0);
+    // The states of the element, and of the one above it, inside `:not()`.
+    assert_eq!(width(&|p| p.engine.set_state(3, state::CHECKED, true)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_state(3, state::CHECKED, false)), 41.0);
+    assert_eq!(width(&|p| p.engine.set_state(2, state::HOVER, true)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_state(2, state::HOVER, false)), 41.0);
+    // Its attribute, and the classes of the one above.
+    assert_eq!(width(&|p| p.engine.set_attribute(3, "tabindex", None)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(3, "tabindex", Some("-1"))), 41.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", Some("label"))), 400.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", Some("icon label"))), 41.0);
+    // Two classes at once: neither the old ones nor the new ones have only one of them.
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", None)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", Some("label icon"))), 41.0);
+    // Its place, which is not a change of the element.
+    assert_eq!(width(&|p| p.engine.insert(4, 2, 3)), 400.0);
+    assert_eq!(width(&|p| p.engine.insert(3, 2, 4)), 41.0);
+}
+
+#[test]
+fn changes_in_one_batch_reach_siblings_in_any_order() {
+    // `.icon:checked ~ .after`
+    let new = |class| Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", class, ""), (3, 1, "div", "", ""), (4, 1, "div", "after", "")]);
+    type Change = fn(&mut Page, bool);
+    let class: Change = |p, on| p.engine.set_attribute(2, "class", on.then_some("icon"));
+    let checked: Change = |p, on| p.engine.set_state(2, state::CHECKED, on);
+    for changes in [[class, checked], [checked, class]] {
+        let mut page = new("");
+        for (on, width) in [(true, 42.0), (false, 400.0), (true, 42.0)] {
+            changes.iter().for_each(|change| change(&mut page, on));
+            assert_eq!(page.rect(4)[2], width);
+        }
+        // One goes and the other comes, so the rule is never true at the end.
+        changes[0](&mut page, false);
+        assert_eq!(page.rect(4)[2], 400.0);
+        changes[0](&mut page, true);
+        changes[1](&mut page, false);
+        assert_eq!(page.rect(4)[2], 400.0);
+    }
+    // On and off again before the page looks at it.
+    let mut page = new("icon");
+    checked(&mut page, true);
+    checked(&mut page, false);
+    assert_eq!(page.rect(4)[2], 400.0);
+}
+
+#[test]
+fn a_state_alone_reaches_the_later_siblings() {
+    // `:active ~ .alone`
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "alone", ""), (3, 1, "div", "", ""), (4, 3, "div", "", ""), (5, 1, "div", "tick", ""), (6, 1, "div", "alone", "")]);
+    let mut widths = |id, bits, on| {
+        page.engine.set_state(id, bits, on);
+        [page.rect(2)[2], page.rect(6)[2]]
+    };
+    assert_eq!(widths(4, state::ACTIVE, true), [400.0, 400.0]);
+    assert_eq!(widths(3, state::ACTIVE, true), [400.0, 53.0]);
+    assert_eq!(widths(3, state::ACTIVE, false), [400.0, 400.0]);
+    // `.tick:nth-last-child(2):hover:has(~ .alone:focus) ~ .alone`
+    assert_eq!(widths(5, state::HOVER, true), [400.0, 400.0]);
+    assert_eq!(widths(6, state::FOCUS, true), [400.0, 54.0]);
+    assert_eq!(widths(5, state::HOVER, false), [400.0, 400.0]);
+    assert_eq!(widths(5, state::HOVER, true), [400.0, 54.0]);
+    assert_eq!(widths(6, state::FOCUS, false), [400.0, 400.0]);
+}
+
+#[test]
+fn a_list_in_has_reaches_from_outside() {
+    // `.tile:has(:is(.around .leaf))`, and with `:hover` for the height. The changed element is around the one that has it.
+    let tree: &[(u32, u32, &str, &str, &str)] = &[
+        (1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 1, "div", "", ""), (4, 3, "div", "", ""), (5, 4, "div", "tile", ""), (6, 5, "div", "leaf", ""), (7, 4, "div", "", ""), (8, 4, "div", "behind", ""),
+    ];
+    let mut page = Page::new(tree);
+    let mut size = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        let [_, _, width, height] = page.rect(5);
+        [width, height]
+    };
+    let class = |id, class| move |p: &mut Page| p.engine.set_attribute(id, "class", class);
+    assert_eq!(size(&|_| ()), [400.0, 0.0]);
+    assert_eq!(size(&class(3, Some("around"))), [55.0, 0.0]);
+    assert_eq!(size(&|p| p.engine.set_state(3, state::HOVER, true)), [55.0, 57.0]);
+    assert_eq!(size(&|p| p.engine.set_state(3, state::HOVER, false)), [55.0, 0.0]);
+    assert_eq!(size(&class(3, Some("middle"))), [400.0, 0.0]);
+    // `.tile:has(:is(.ahead ~ .middle .leaf))`: it is beside one that is around.
+    assert_eq!(size(&class(2, Some("ahead"))), [56.0, 0.0]);
+    assert_eq!(size(&class(2, None)), [400.0, 0.0]);
+    // It is the one that has it.
+    assert_eq!(size(&class(5, Some("tile around"))), [55.0, 0.0]);
+    assert_eq!(size(&class(5, Some("tile"))), [400.0, 0.0]);
+
+    // `.tile:has(:not(.hides *)) ~ .behind`: the same, and what comes after that one.
+    let mut page = Page::new(tree);
+    let mut width = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        page.rect(8)[2]
+    };
+    assert_eq!(width(&|_| ()), 58.0);
+    for (around, with, without) in [(3, "hides", ""), (5, "tile hides", "tile")] {
+        assert_eq!(width(&class(around, Some(with))), 400.0, "{around}");
+        assert_eq!(width(&class(around, Some(without))), 58.0, "{around}");
+    }
+
+    // `.tile:has(~ :is(.close + .middle)) + .behind`
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "tile", ""), (3, 1, "div", "behind", ""), (4, 1, "div", "middle", "")]);
+    let mut width = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        page.rect(3)[2]
+    };
+    assert_eq!(width(&|_| ()), 400.0);
+    assert_eq!(width(&class(3, Some("behind close"))), 59.0);
+    assert_eq!(width(&class(3, Some("behind"))), 400.0);
+}
+
+#[test]
+fn a_new_size_of_the_root_reaches_rem_below_an_element_that_stays() {
+    let mut page = Page::new(&[(1, 0, "div", "", "font-size: 16px"), (2, 1, "div", "", "font-size: 12px"), (3, 2, "div", "", ""), (4, 3, "div", "", "width: 2rem")]);
+    assert_eq!(page.rect(4)[2], 32.0);
+    page.engine.set_attribute(1, "style", Some("font-size: 20px"));
+    assert_eq!(page.rect(4)[2], 40.0);
+}
+
+#[test]
+fn lists_of_selectors_reach_siblings_too() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "off", ""),
+        (3, 1, "div", "", ""),
+        (4, 1, "div", "deep error", ""),
+        (5, 1, "div", "icon", ""),
+        (6, 5, "div", "sign", ""),
+    ]);
+    // `.error:is(.press .wrap, .off ~ .deep):active + .icon > .sign`
+    assert_eq!(page.rect(6)[2], 400.0);
+    page.engine.set_state(4, state::ACTIVE, true);
+    assert_eq!(page.rect(6)[2], 44.0);
+    page.engine.set_attribute(2, "class", None);
+    assert_eq!(page.rect(6)[2], 400.0);
+    page.engine.set_attribute(3, "class", Some("off"));
+    assert_eq!(page.rect(6)[2], 44.0);
+    page.engine.set_attribute(3, "class", None);
+    page.engine.set_attribute(4, "class", Some("wrap error"));
+    assert_eq!(page.rect(6)[2], 400.0);
+    page.engine.set_attribute(1, "class", Some("press"));
+    assert_eq!(page.rect(6)[2], 44.0);
+    // `.label:is(.on, #open):not([type]) + .tick + .grow`
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "label", ""), (3, 1, "div", "tick", ""), (4, 1, "div", "grow", "")]);
+    assert_eq!(page.rect(4)[2], 400.0);
+    page.engine.set_attribute(2, "id", Some("open"));
+    assert_eq!(page.rect(4)[2], 46.0);
+    page.engine.set_attribute(2, "type", Some("x"));
+    assert_eq!(page.rect(4)[2], 400.0);
+    page.engine.set_attribute(2, "type", None);
+    assert_eq!(page.rect(4)[2], 46.0);
+    page.engine.set_attribute(2, "id", Some("other"));
+    assert_eq!(page.rect(4)[2], 400.0);
 }
 
 #[test]
@@ -818,7 +1361,7 @@ fn nothing_holds_the_number_of_a_node_that_is_gone() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "height: 100px; overflow: scroll"), (3, 2, "div", "", "height: 900px; position: sticky; top: 0"), (4, 1, "div", "", "container-type: inline-size")]);
     page.flush();
     let list = page.engine.node_of(2);
-    page.engine.fling(list, [0.0, 3000.0], 0.0);
+    page.engine.fling(list, [0.0, 3000.0], 0.0, false);
     page.engine.frame(16.0);
     page.flush();
     for id in 2..=4 {
@@ -868,7 +1411,7 @@ fn a_picture_for_a_node_that_is_gone_is_refused() {
     page.engine.remove(2);
     assert_eq!(page.log.borrow().let_go, [2]);
     assert!(!page.engine.set_picture(2, Some([10.0, 10.0])));
-    assert!(!page.engine.set_hosted(2, vuegodot_css_core::engine::hosted::CONTROL, true));
+    assert!(!page.engine.set_hosted(2, hosted::CONTROL, true));
 }
 
 #[test]
@@ -1010,7 +1553,7 @@ fn lines_of_a_text_go_through_what_is_inside() {
     let (_, lines) = drawn(&mut page);
     // The red line under the blue text, the blue one through it, and none in the inline block.
     assert_eq!(lines.len(), 2, "{lines:?}");
-    assert_eq!((lines[0][3], lines[1][3]), (2.0, 2.0));
+    assert_eq!((lines[0][3], lines[1][3]), (2.0, 1.0));
     let colors: Vec<f32> = page.log.borrow().rects.iter().map(|r| r.1.r).collect();
     assert_eq!(colors, [1.0, 0.0]);
     // Only the look of the line changes: the text is drawn again.
@@ -1149,6 +1692,9 @@ fn dashed_borders_are_drawn_in_parts() {
     assert!(boxes(&mut page, "width: 100px; height: 40px; border: 2px dashed red") > 20);
     assert!(boxes(&mut page, "width: 100px; height: 40px; border: 4px dotted red; border-radius: 9px") > 20);
     assert_eq!(page.engine.computed(2, "border-top-style", 0), "dotted");
+    // The background comes first and does not cover the dashes.
+    assert!(boxes(&mut page, "width: 100px; height: 40px; border: 2px dashed red; background: blue") > 20);
+    assert!(page.log.borrow().last_box[0] < 10.0);
 }
 
 #[test]
@@ -1277,5 +1823,678 @@ fn a_failed_picture_keeps_the_ratio_of_its_attributes() {
         page.engine.set_attribute(2, "style", Some(style));
         page.flush();
         assert_eq!((page.rect(2)[2], page.rect(2)[3]), size, "{style}");
+    }
+}
+
+#[test]
+fn an_inline_element_shows_its_background_and_its_border_in_every_line() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "p", "", "display: block; width: 100px"),
+        (3, 2, "span", "", "background: red; padding: 2px 5px; border: 1px solid blue; margin: 0 3px"),
+        (4, 3, "b", "", ""),
+    ]);
+    page.engine.create_text(5, "aa");
+    page.engine.insert(5, 2, 3);
+    page.engine.create_text(6, "bb ");
+    page.engine.insert(6, 4, 0);
+    page.engine.create_text(7, "ccccccc");
+    page.engine.insert(7, 3, 0);
+    page.flush();
+    let span = page.engine.node_of(3);
+    // 20 px of text, then the margin. The letters are 20 px high: 2 px of padding and 1 px of border around them.
+    let lines = page.engine.line_rects(span);
+    assert_eq!(lines.len(), 2);
+    assert_eq!((lines[0][0], lines[0][1], lines[0][3]), (23.0, 2.0, 26.0));
+    assert_eq!(lines[1], [0.0, 32.0, 76.0, 26.0]);
+    assert_eq!(page.log.borrow().boxes, 2);
+    // The padding belongs to the element, and the margin does not.
+    assert_eq!(page.engine.hit_test([25.0, 15.0]), span);
+    assert_ne!(page.engine.hit_test([21.0, 15.0]), span);
+    // Another colour needs paint only, and no colour removes the box.
+    let measured = page.engine.stats.measured;
+    page.engine.set_attribute(3, "style", Some("background: lime; padding: 2px 5px; border: 1px solid blue; margin: 0 3px"));
+    page.flush();
+    assert_eq!((page.log.borrow().boxes, page.engine.stats.measured), (4, measured));
+    page.engine.set_attribute(3, "style", Some("visibility: hidden; background: lime; padding: 2px 5px; border: 1px solid blue; margin: 0 3px"));
+    page.flush();
+    assert_eq!(page.log.borrow().boxes, 4);
+}
+
+#[test]
+fn a_relative_position_moves_inline_content() {
+    let at = |style: &str| {
+        let mut page = Page::new(&[(1, 0, "div", "", "font-size: 20px; line-height: 30px"), (2, 1, "sup", "", style), (3, 1, "i", "", "")]);
+        page.engine.create_text(4, "aa");
+        page.engine.insert(4, 2, 0);
+        page.engine.create_text(5, "aa");
+        page.engine.insert(5, 3, 0);
+        (page.rect(2), page.rect(4), page.rect(3), page.rect(1)[3])
+    };
+    let (sup, text, next, height) = at("position: relative; top: -10px; left: 3px");
+    assert_eq!((sup, text), ([3.0, -5.0, 20.0, 20.0], [3.0, -5.0, 20.0, 20.0]));
+    // What comes after it stays, and so does the line.
+    assert_eq!((next, height), ([20.0, 5.0, 20.0, 20.0], 30.0));
+    assert_eq!(at("position: relative; display: inline-block; bottom: 10px").0[1], -10.0);
+}
+
+#[test]
+fn list_items_show_markers() {
+    let item = "display: list-item";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "ul", "", "display: block; padding: 0 0 0 40px; margin: 0; list-style: disc"),
+        (3, 2, "li", "", item),
+        (4, 2, "li", "", item),
+    ]);
+    for (text, parent) in [(5, 3), (6, 4)] {
+        page.engine.create_text(text, "aa");
+        page.engine.insert(text, parent, 0);
+    }
+    page.flush();
+    // 15 px of ascent: a bullet of 5 px.
+    assert_eq!((page.log.borrow().boxes, page.log.borrow().last_box), (2, [5.0, 5.0]));
+    assert_eq!(page.rect(5)[0], 40.0);
+    // Inside, the text comes after the bullet: 5 px, one more, and one letter.
+    page.engine.set_attribute(2, "style", Some("display: block; padding: 0; margin: 0; list-style: inside"));
+    assert_eq!(page.rect(5)[0], 26.0);
+    page.engine.set_attribute(2, "style", Some("display: block; padding: 0; margin: 0; list-style: none"));
+    page.flush();
+    let before = page.log.borrow().boxes;
+    page.engine.repaint();
+    assert_eq!(page.rect(5)[0], 0.0);
+    assert_eq!(page.log.borrow().boxes, before);
+    assert_eq!(page.log.borrow().live_paragraphs, 2);
+}
+
+#[test]
+fn numbers_of_a_list_follow_the_items() {
+    let item = "display: list-item";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "ol", "", "display: block; padding: 0; margin: 0; list-style: decimal inside"),
+        (3, 2, "li", "", item),
+        (4, 2, "li", "", item),
+        (5, 4, "ol", "", "display: block; padding: 0; margin: 0; list-style: lower-roman inside"),
+        (6, 5, "li", "", item),
+        (7, 2, "li", "", item),
+    ]);
+    let marker = |page: &mut Page, id: u32| {
+        page.flush();
+        let node = page.engine.node_of(id);
+        page.engine.markers[&node].to_string()
+    };
+    let all = |page: &mut Page| [3, 4, 6, 7].map(|id| marker(page, id));
+    assert_eq!(all(&mut page), ["1. ", "2. ", "i. ", "3. "]);
+    page.engine.set_attribute(2, "start", Some("4"));
+    page.engine.set_attribute(4, "value", Some("9"));
+    assert_eq!(all(&mut page), ["4. ", "9. ", "i. ", "10. "]);
+    page.engine.set_attribute(4, "value", None);
+    page.engine.set_attribute(2, "start", None);
+    page.engine.set_attribute(2, "reversed", Some(""));
+    assert_eq!(all(&mut page), ["3. ", "2. ", "i. ", "1. "]);
+    page.engine.remove(3);
+    assert_eq!([4, 7].map(|id| marker(&mut page, id)), ["2. ", "1. "]);
+}
+
+#[test]
+fn a_summary_has_a_triangle_that_turns() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "details", "", "display: block"),
+        (3, 2, "summary", "", ""),
+        (5, 2, "p", "", "display: block; margin: 0; height: 10px"),
+    ]);
+    page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+    page.engine.create_text(4, "Title");
+    page.engine.insert(4, 3, 0);
+    let triangle = |page: &mut Page| {
+        page.log.borrow_mut().vectors.clear();
+        page.engine.repaint();
+        page.flush();
+        page.log.borrow().vectors.clone()
+    };
+    let closed = triangle(&mut page);
+    assert_eq!(closed.len(), 1);
+    // 0.66 em, and the text starts 0.4 em after it.
+    assert!((closed[0].1[2] - 13.2).abs() < 0.01 && (page.rect(4)[0] - 21.2).abs() < 0.01, "{:?} {:?}", closed[0].1, page.rect(4));
+    let height = page.rect(2)[3];
+    page.engine.set_attribute(2, "open", Some(""));
+    let open = triangle(&mut page);
+    assert_ne!(open[0].0, closed[0].0);
+    assert_eq!((page.rect(2)[3], page.rect(4)[0]), (height + 10.0, page.rect(4)[0]));
+    page.engine.set_attribute(2, "open", None);
+    assert_eq!(triangle(&mut page)[0].0, closed[0].0);
+    assert_eq!(page.rect(2)[3], height);
+}
+
+#[test]
+fn a_closed_details_hides_its_own_text() {
+    let page = |display: &str, inside: &[&str], open: bool| {
+        let mut page = Page::new(&[(1, 0, "div", "", "font-size: 20px; line-height: 30px"), (2, 1, "details", "", display)]);
+        page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+        for (index, what) in inside.iter().enumerate() {
+            let id = 10 + index as u32;
+            match *what {
+                "summary" | "p" => {
+                    page.engine.create_element(id, what);
+                    page.engine.create_text(id + 10, "words");
+                    page.engine.insert(id + 10, id, 0);
+                    page.engine.set_attribute(id, "style", Some("margin: 0"));
+                }
+                text => page.engine.create_text(id, text),
+            }
+            page.engine.insert(id, 2, index as u32);
+        }
+        page.engine.set_attribute(2, "open", open.then_some(""));
+        page
+    };
+    let shown = |page: &mut Page| {
+        page.flush();
+        let texts: Vec<f32> = page.log.borrow_mut().placed.drain(..).map(|part| part.1).collect();
+        (page.rect(1)[3], texts)
+    };
+    // How high Chrome makes the closed one.
+    for (display, inside, height) in [
+        ("", &["summary", "text"][..], 30.0),
+        ("", &["summary", "text", "p", "text"], 30.0),
+        ("", &["text", "summary", "text"], 30.0),
+        ("", &["summary", "summary", "text"], 30.0),
+        ("display: flex", &["summary", "text"], 30.0),
+        ("display: grid", &["summary", "text"], 30.0),
+        ("display: inline", &["summary", "text"], 30.0),
+        ("display: contents", &["summary", "text"], 30.0),
+        ("display: contents", &["text", "p"], 0.0),
+    ] {
+        let case = format!("{display} {inside:?}");
+        let [mut one, mut closed, mut open] = [false, false, true].map(|open| page(display, inside, open));
+        let [hidden, all] = [shown(&mut closed), shown(&mut open)];
+        assert_eq!((hidden.0, hidden.1.len()), (height, (height / 30.0) as usize), "{case}");
+        assert!(all.1.len() > hidden.1.len(), "{case}");
+        // The same when it opens and closes, and when its text comes later.
+        for (open, expected) in [(false, &hidden), (true, &all), (false, &hidden)] {
+            one.engine.set_attribute(2, "open", open.then_some(""));
+            one.engine.repaint();
+            one.log.borrow_mut().placed.clear();
+            assert_eq!(&shown(&mut one), expected, "{case}, open: {open}");
+        }
+        one.engine.create_text(40, "more");
+        one.engine.insert(40, 2, 0);
+        assert_eq!(shown(&mut one).0, height, "{case}");
+    }
+}
+
+#[test]
+fn rules_for_a_marker_change_only_the_marker() {
+    let mut page = Page::new(&[
+        (1, 0, "ol", "", "display: block; padding: 0; margin: 0; list-style: decimal inside; font-size: 20px; line-height: 30px"),
+        (2, 1, "li", "marker:text-red-600", "display: list-item"),
+    ]);
+    page.engine.load(include_bytes!("app.vgcss"), false).unwrap();
+    page.engine.create_text(3, "a");
+    page.engine.insert(3, 2, 0);
+    let inks = |page: &mut Page| {
+        page.log.borrow_mut().inks.clear();
+        page.engine.repaint();
+        page.flush();
+        page.log.borrow().inks.clone()
+    };
+    let red = inks(&mut page);
+    assert_eq!(red.len(), 2);
+    assert_ne!(red[0], red[1]);
+    let x = page.rect(3)[0];
+    // Another size needs a new layout.
+    page.engine.set_attribute(2, "class", Some("marker:text-xs"));
+    let small = inks(&mut page);
+    assert_eq!(small[0], small[1]);
+    assert_eq!(page.log.borrow().runs.iter().map(|r| r.0).collect::<Vec<_>>(), [15.0, 20.0]);
+    assert!(page.rect(3)[0] < x);
+    page.engine.set_attribute(2, "class", Some(""));
+    assert_eq!(inks(&mut page), small);
+    assert_eq!(page.rect(3)[0], x);
+    assert_eq!(page.log.borrow().live_paragraphs, 1);
+}
+
+#[test]
+fn an_inline_element_keeps_its_content_together() {
+    const INSIDE: u32 = hold::INSIDE;
+    const BEFORE: u32 = hold::BEFORE;
+    let mut page = Page::new(&[
+        (1, 0, "p", "", "display: block; font-size: 20px; line-height: 30px"),
+        (3, 1, "span", "", "white-space: nowrap"),
+        (5, 3, "button", "", "display: inline-block; width: 10px; height: 10px"),
+        (6, 1, "b", "", ""),
+    ]);
+    for (id, text, parent, before) in [(2, "so what do you ", 1, 3), (4, "see", 3, 5), (7, " now", 6, 0)] {
+        page.engine.create_text(id, text);
+        page.engine.insert(id, parent, before);
+    }
+    let holds = |page: &mut Page| {
+        page.flush();
+        page.log.borrow().runs.iter().map(|r| r.1 & (INSIDE | BEFORE)).collect::<Vec<_>>()
+    };
+    // The line can end before the element and after it, but not before its button.
+    assert_eq!(holds(&mut page), [0, INSIDE, INSIDE | BEFORE, 0]);
+    page.engine.set_attribute(3, "style", Some(""));
+    assert_eq!(holds(&mut page), [0; 4]);
+    // The other way round: the block does not wrap, but the element does.
+    page.engine.set_attribute(1, "style", Some("display: block; font-size: 20px; white-space: nowrap"));
+    page.engine.set_attribute(3, "style", Some("white-space: normal"));
+    assert_eq!(holds(&mut page), [INSIDE, BEFORE, 0, INSIDE]);
+}
+
+#[test]
+fn a_marker_inside_stands_before_blocks() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "li", "", "display: list-item; list-style: inside"),
+        (3, 2, "p", "", "display: block; margin: 0; height: 10px"),
+    ]);
+    assert_eq!(page.rect(3)[1], 30.0);
+    page.engine.set_attribute(2, "style", Some("display: list-item; list-style: none"));
+    assert_eq!(page.rect(3)[1], 0.0);
+}
+
+#[test]
+fn text_transform_changes_what_a_control_shows_and_not_its_value() {
+    let shown = |case: Case, text: &str, keeps: bool| case.apply(text.to_string(), keeps);
+    // One letter stays one letter in a control, because the caret counts them.
+    assert_eq!((&*shown(Case::Upper, "straße", false), &*shown(Case::Upper, "straße", true)), ("STRASSE", "STRAßE"));
+    assert_eq!(shown(Case::Lower, "AbC", true), "abc");
+    assert_eq!(shown(Case::Capitalize, "it's two words", true), "It's Two Words");
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "input", "", "text-transform: uppercase; width: 100px; font-size: 20px")]);
+    page.engine.set_attribute(2, "placeholder", Some("a hint"));
+    page.flush();
+    assert_eq!(page.log.borrow().shaped, "A HINT");
+    let node = page.engine.node_of(2);
+    page.engine.set_text_state(node, Some("typed"), None);
+    page.flush();
+    assert_eq!(page.log.borrow().shaped, "TYPED");
+    assert_eq!(page.engine.control_value(node), "typed");
+}
+
+#[test]
+fn underlines_are_whole_pixels_of_the_screen() {
+    let line = |ratio: f32, style: &str| {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "", style)]);
+        page.engine.set_screen(ratio, [0.0; 4]);
+        page.engine.create_text(3, "aa");
+        page.engine.insert(3, 2, 0);
+        page.flush();
+        let node = page.engine.node_of(3);
+        let line = page.engine.nodes[node as usize].style.text.lines.as_ref().unwrap()[0];
+        [line.thickness * ratio, line.offset * ratio]
+    };
+    // Measured in Chrome: thickness, and from the baseline to the line.
+    assert_eq!(line(1.0, "font-size: 16px; text-decoration: underline"), [1.0, 1.0]);
+    assert_eq!(line(1.0, "font-size: 20px; text-decoration: underline"), [2.0, 1.0]);
+    assert_eq!(line(2.0, "font-size: 16px; text-decoration: underline"), [3.0, 2.0]);
+    assert_eq!(line(2.0, "font-size: 24px; text-decoration: underline"), [4.0, 3.0]);
+    assert_eq!(line(3.0, "font-size: 16px; text-decoration: underline; text-decoration-thickness: 1.5px"), [5.0, 3.0]);
+    assert_eq!(line(1.0, "font-size: 18px; text-decoration: underline; text-underline-offset: .15em"), [1.0, 3.0]);
+}
+
+#[test]
+fn a_width_from_the_content_is_the_same_for_every_kind_of_box() {
+    let words = "These words are longer than the box that holds them.";
+    let width = |display: &str, width: &str, room: &str| {
+        let style = format!("display: {display}; width: {width}");
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", room), (3, 2, "div", "", &style), (4, 3, "div", "", "")]);
+        page.engine.create_text(5, words);
+        page.engine.insert(5, 4, 0);
+        page.rect(3)[2]
+    };
+    for display in ["block", "flex", "grid", "inline-block", "inline-flex", "inline-grid"] {
+        let of = |value: &str, room: &str| width(display, value, room);
+        assert_eq!(of("fit-content", "width: 200px"), 200.0, "{display} in a narrow box");
+        assert_eq!(of("fit-content", "width: 1000px"), 416.0, "{display} in a wide box");
+        assert_eq!(of("fit-content", "width: 20px"), 56.0, "{display} in a box that is narrower than a word");
+        assert_eq!([of("min-content", "width: 200px"), of("min-content", "width: 1000px")], [56.0; 2], "{display}, the smallest width");
+        assert_eq!(of("max-content", "width: 200px"), 416.0, "{display}, the largest width");
+    }
+}
+
+#[test]
+fn a_video_shows_its_whole_picture() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "video", "", "display: block"), (3, 1, "video", "", "display: block; width: 100px; height: 100px")]);
+    page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+    assert_eq!(page.rect(2)[2..], [300.0, 150.0], "without a picture");
+    page.engine.set_picture(2, Some([400.0, 100.0]));
+    assert_eq!(page.rect(2)[2..], [400.0, 100.0], "with one");
+    page.engine.set_picture(3, Some([200.0, 100.0]));
+    page.flush();
+    assert_eq!(page.log.borrow_mut().picture.take(), Some(([0.0, 25.0, 100.0, 50.0], [0.0, 0.0, 1.0, 1.0])));
+}
+
+#[test]
+fn a_picture_with_a_size_of_its_own_loads_without_a_layout() {
+    let own = "width: 72px; height: 96px";
+    // The style of the parent, that of the picture, and whether the page has to be laid out again.
+    for (parent, picture, lays_out) in [
+        ("", own.to_string(), false),
+        ("display: flex", format!("{own}; flex-shrink: 0"), false),
+        ("display: flex; width: 40px", own.to_string(), true),
+        ("display: grid", own.to_string(), true),
+        ("", "width: 72px".to_string(), true),
+        ("", "width: 100%; height: 96px".to_string(), true),
+    ] {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", parent), (3, 2, "img", "", &picture), (4, 1, "div", "", "height: 10px")]);
+        page.flush();
+        page.engine.stats = Default::default();
+        page.engine.set_picture(3, Some([30.0, 60.0]));
+        assert_eq!(page.engine.layout_dirty, lays_out, "{parent} | {picture}");
+        page.flush();
+        assert!(page.engine.stats.painted > 0, "{parent} | {picture}");
+        let lazy: Vec<_> = [2, 3, 4].map(|id| page.rect(id)).into();
+        // The same as in a page that knew the size from the start.
+        let mut whole = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", parent), (3, 2, "img", "", &picture), (4, 1, "div", "", "height: 10px")]);
+        whole.engine.set_natural_size(3, 30.0, 60.0);
+        assert_eq!(lazy, [2, 3, 4].map(|id| whole.rect(id)), "{parent} | {picture}");
+        // A side that the style no longer gives comes from the picture.
+        page.engine.set_attribute(3, "style", Some("height: 96px"));
+        assert_eq!(page.rect(3)[2..], [48.0, 96.0], "{parent} | {picture}");
+    }
+}
+
+#[test]
+fn each_text_has_its_font_and_each_font_comes_once() {
+    let mut page = Page::new(&[(1, 0, "div", "", "")]);
+    // More fonts than the engine keeps at hand, and each of them again after all the others.
+    let families = 20;
+    for id in 0..60 {
+        page.engine.create_element(100 + id, "div");
+        page.engine.set_attribute(100 + id, "style", Some(&format!("font-family: f{}; font-weight: {}", id % families, if id % 2 == 0 { 400 } else { 700 })));
+        page.engine.insert(100 + id, 1, 0);
+        page.engine.create_text(200 + id, &format!("f{}", id % families));
+        page.engine.insert(200 + id, 100 + id, 0);
+    }
+    page.flush();
+    let log = page.log.borrow();
+    let words: Vec<_> = log.words.iter().filter(|(text, _)| text.starts_with('f')).collect();
+    assert_eq!(words.len(), 60);
+    for (text, font) in words {
+        assert!(log.fonts[*font as usize].starts_with(&format!("{text}|")), "{text}: {}", log.fonts[*font as usize]);
+    }
+    for family in 0..families {
+        assert_eq!(log.fonts.iter().filter(|f| f.starts_with(&format!("f{family}|"))).count(), 1, "f{family}");
+    }
+}
+
+#[test]
+fn the_texts_of_a_line_share_their_spaces() {
+    let shaped = |style: &str, parts: &[(&str, &str)]| {
+        let mut page = Page::new(&[(1, 0, "div", "", style)]);
+        for (index, (tag, text)) in parts.iter().enumerate() {
+            let (id, mut parent) = (10 + index as u32, 1);
+            if !tag.is_empty() {
+                page.engine.create_element(100 + id, tag);
+                page.engine.set_attribute(100 + id, "style", Some(if *tag == "u" { "padding: 0 3px" } else { "" }));
+                page.engine.insert(100 + id, 1, 0);
+                parent = 100 + id;
+            }
+            page.engine.create_text(id, text);
+            page.engine.insert(id, parent, 0);
+        }
+        page.flush();
+        page.log.borrow_mut().words.clear();
+        // Again from the start, without the lines of the first time.
+        page.engine.set_text(10, &format!("{} ", parts[0].1));
+        page.flush();
+        let words: Vec<String> = page.log.borrow().words.iter().map(|w| w.0.clone()).collect();
+        words
+    };
+    assert_eq!(shaped("", &[("", "  a  b"), ("b", " c "), ("", "  d "), ("i", "  ")]), ["a b ", "c ", "d"]);
+    // The sides of an element are items without a text.
+    assert_eq!(shaped("", &[("", "a"), ("u", " b "), ("b", " "), ("i", " ")]), ["a ", "", "b", ""]);
+    assert_eq!(shaped("text-transform: uppercase", &[("", "stra\u{df}e"), ("b", "x\n y"), ("", " ")]), ["STRASSE ", "X Y", ""]);
+    assert_eq!(shaped("white-space: pre", &[("", " a "), ("b", "  "), ("", "b  ")]), [" a  ", "  ", "b  "]);
+    assert_eq!(shaped("", &[("", " "), ("b", "  ")]), Vec::<String>::new());
+}
+
+/// Rows of the list with the numbers from 10 to 49 that stand in the window and do not show.
+fn missing_rows(page: &mut Page) -> Vec<u32> {
+    let [width, height] = [page.engine.env.width, page.engine.env.height];
+    (10..50)
+        .filter(|id| {
+            let [x, y, w, h] = page.rect(*id);
+            let node = page.engine.node_of(*id);
+            x < width && y < height && x + w > 0.0 && y + h > 0.0 && page.engine.nodes[node as usize].layout.as_deref().is_none_or(|l| l.hidden)
+        })
+        .collect()
+}
+
+#[test]
+fn a_root_that_is_moved_shows_its_rows() {
+    for root in ["translate: 0 -2000px", "transform: translateY(-2000px)", "scale: 0.2", "scale: 1 -1", "rotate: 90deg", "transform: rotate(180deg)", "translate: 0 0",
+        "scale: 0.2; transform-origin: 0 0", "scale: 1 -1; transform-origin: top", "rotate: 180deg; transform-origin: 50% 1500px"] {
+        for scrolled in [0.0, 900.0] {
+            let mut nodes = vec![(1, 0, "div", "", root)];
+            nodes.extend((10..50).map(|id| (id, 1, "div", "", "height: 100px; background: red")));
+            let mut page = Page::new(&nodes);
+            page.flush();
+            page.engine.scroll_to(page.engine.node_of(1), [0.0, scrolled]);
+            page.flush();
+            assert_eq!(missing_rows(&mut page), [], "{root}, scrolled to {scrolled}");
+        }
+    }
+}
+
+#[test]
+fn a_box_that_moves_by_itself_shows_the_rows_in_it() {
+    for (parent, id) in [(0, 1), (1, 2)] {
+        for (from, to) in [("translate: 0 0", "translate: 0 -2000px"), ("transform: scale(1)", "transform: scale(0.2)"),
+            ("rotate: 180deg; transform-origin: 50% 2000px", "rotate: 180deg; transform-origin: 50% 300px")] {
+            let moves = |look: &str| format!("{look}; transition: all 100ms linear");
+            let first = moves(from);
+            let mut nodes = if parent == 0 { vec![] } else { vec![(1, 0, "div", "", "")] };
+            nodes.push((id, parent, "div", "", first.as_str()));
+            nodes.extend((10..50).map(|row| (row, id, "div", "", "height: 100px; background: red")));
+            let mut page = Page::new(&nodes);
+            page.flush();
+            page.engine.frame(0.0);
+            page.engine.set_attribute(id, "style", Some(&moves(to)));
+            page.flush();
+            for frame in 0..=10 {
+                page.engine.frame(f64::from(frame) * 16.0);
+                page.flush();
+                assert_eq!(missing_rows(&mut page), [], "{to} on {id}, frame {frame}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_box_that_sticks_shows_the_rows_in_it() {
+    for bar in ["position: sticky; top: 0", "position: fixed; top: 0; left: 0; right: 0"] {
+        for scroller in ["", "height: 400px; overflow-y: auto"] {
+            let mut nodes = vec![(1, 0, "div", "", ""), (2, 1, "div", "", scroller), (3, 2, "div", "", bar), (4, 2, "div", "", "height: 9000px")];
+            nodes.extend((10..50).map(|id| (id, 3, "div", "", "height: 5px; background: red")));
+            let mut page = Page::new(&nodes);
+            page.flush();
+            let target = if scroller.is_empty() { 1 } else { 2 };
+            for to in [100.0, 900.0, 5000.0, 0.0] {
+                page.engine.scroll_to(page.engine.node_of(target), [0.0, to]);
+                page.flush();
+                assert_eq!(missing_rows(&mut page), [], "{bar} in {scroller:?}, scrolled to {to}");
+            }
+        }
+    }
+}
+
+#[test]
+fn attr_gives_each_element_its_own_value() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "told", ""), (3, 1, "p", "told", ""), (4, 1, "p", "told", "")]);
+    page.engine.set_attribute(2, "data-told", Some("one"));
+    page.engine.set_attribute(3, "data-told", Some("two"));
+    let shown = |page: &mut Page, slot: usize| {
+        page.flush();
+        let text = |id: u32| {
+            let pseudo = page.engine.nodes[page.engine.node_of(id) as usize].pseudos[slot];
+            if pseudo == vuegodot_css_core::dom::NONE { "-".into() } else { page.engine.nodes[pseudo as usize].text.as_deref().unwrap_or("").to_string() }
+        };
+        [2, 3, 4].map(text)
+    };
+    assert_eq!(shown(&mut page, 0), ["one", "two", "-"]);
+    assert_eq!(shown(&mut page, 1), ["one", "two", "nothing"], "through a custom property of the element");
+    page.engine.set_attribute(3, "data-told", Some("three"));
+    assert_eq!(shown(&mut page, 0), ["one", "three", "-"]);
+    assert_eq!(shown(&mut page, 1), ["one", "three", "nothing"]);
+}
+
+#[test]
+fn pseudo_elements_of_equal_elements_share_a_style() {
+    let mut nodes = vec![(1, 0, "div", "", "")];
+    nodes.extend((2..102).map(|id| (id, 1, "p", if id % 2 == 0 { "star" } else { "spare" }, "")));
+    let mut page = Page::new(&nodes);
+    page.flush();
+    let style = |page: &Page, id: u32| {
+        let pseudo = page.engine.nodes[page.engine.node_of(id) as usize].pseudos[0];
+        (pseudo != vuegodot_css_core::dom::NONE).then(|| page.engine.nodes[pseudo as usize].style.clone())
+    };
+    let (first, last) = (style(&page, 2).unwrap(), style(&page, 100).unwrap());
+    assert!(std::rc::Rc::ptr_eq(&first, &last));
+    // Without `content` there is no box.
+    assert!(style(&page, 3).is_none());
+    // Another parent style is another style.
+    page.engine.set_attribute(100, "style", Some("color: red"));
+    page.flush();
+    assert_ne!(style(&page, 100).unwrap().text.color, first.text.color);
+    assert!(std::rc::Rc::ptr_eq(&first, &style(&page, 98).unwrap()));
+}
+
+#[test]
+fn only_the_white_space_of_html_divides_classes() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "a\u{a0}star", ""), (3, 1, "p", "a\t\nstar\u{c}b", ""), (4, 1, "p", "", "")]);
+    page.flush();
+    let has = |page: &Page, id: u32| page.engine.nodes[page.engine.node_of(id) as usize].pseudos[0] != vuegodot_css_core::dom::NONE;
+    assert_eq!([has(&page, 2), has(&page, 3), has(&page, 4)], [false, true, false]);
+}
+
+#[test]
+fn a_text_that_lost_its_anonymous_box_leaves_the_next_one_with_that_number_alone() {
+    let mut page = Page::new(&[(1, 0, "div", "", "display: block"), (4, 1, "div", "", "display: block"), (5, 4, "div", "", "display: block; height: 5px")]);
+    page.engine.create_text(6, " ");
+    page.engine.create_text(7, "beside");
+    page.engine.create_text(8, "another");
+    page.engine.insert(6, 1, 0);
+    page.engine.insert(7, 1, 0);
+    page.flush();
+    // White space alone gets no box in a flex box, and the anonymous box of the two is free.
+    page.engine.set_attribute(1, "style", Some("display: flex"));
+    page.engine.remove(7);
+    page.flush();
+    page.engine.insert(8, 4, 0);
+    page.flush();
+    let (old, new) = (page.engine.node_of(6), page.engine.node_of(8));
+    let nodes = &page.engine.nodes;
+    assert_eq!(nodes[old as usize].box_parent, nodes[new as usize].box_parent, "the number is in use again");
+    let other = nodes[new as usize].box_parent as usize;
+    page.engine.dirty_layout(old);
+    // The box around the other one still has its layout, so nothing would shape this text again.
+    let cached = page.engine.nodes[other].layout.as_ref().is_some_and(|state| !state.cache.is_empty());
+    assert!(cached, "the layout of the other box stays");
+}
+
+#[test]
+fn a_later_direction_reaches_the_boxes_inside() {
+    let boxes = |page: &mut Page| [4, 5, 7].map(|id| page.rect(id));
+    let page = |outer: &str| {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", outer), (3, 2, "div", "", "display: flex"),
+            (4, 3, "div", "", "width: 20px; height: 10px"), (5, 3, "div", "", "width: 30px; height: 10px"),
+            (6, 2, "div", "", "direction: ltr"), (7, 6, "div", "", "width: 40px; height: 10px")]);
+        let places = boxes(&mut page);
+        (page, places)
+    };
+    let (mut changed, left) = page("");
+    let (_, right) = page("direction: rtl");
+    assert_eq!((left[0][0], right[0][0]), (0.0, 380.0));
+    // The box with a direction of its own keeps it.
+    assert_eq!(left[2], right[2]);
+    changed.engine.set_attribute(2, "style", Some("direction: rtl"));
+    assert_eq!(boxes(&mut changed), right);
+    changed.engine.set_attribute(2, "style", Some(""));
+    assert_eq!(boxes(&mut changed), left);
+}
+
+#[test]
+fn a_percentage_in_a_box_without_room_is_never_negative() {
+    // All sizes are smaller than the paddings and borders, so there is no room for content.
+    for own in ["width: 50px; height: 20px", "max-width: 50px; max-height: 20px", "width: 0; height: 0"] {
+        for edges in ["padding: 40px 0 0 300px", "border: solid red; border-width: 40px 0 0 300px", "padding: 40px 0 0 200px; border-left: 100px solid red"] {
+            for (around, inside) in [("block", "inline-block"), ("block", "block"), ("flex", "block"), ("grid", "block"), ("inline-block", "inline-block")] {
+                let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &format!("display: {around}; box-sizing: border-box; {own}; {edges}")),
+                    (3, 2, "div", "", &format!("display: {inside}; padding: 10% 0 0 100%"))]);
+                page.engine.create_text(4, "xxx");
+                page.engine.insert(4, 3, 0);
+                let ([x, y, w, h], look) = (page.rect(3), format!("{inside} in {around}, {own}, {edges}"));
+                let [_, _, width, height] = page.rect(2);
+                assert_eq!((x, width), (300.0, 300.0), "{look}");
+                assert!(y >= 40.0 && height >= 40.0 && w >= 0.0 && h >= 0.0, "{look}: {:?}", [x, y, w, h]);
+                // The column of a grid is as wide as the text.
+                let basis = if around == "grid" { "24px" } else { "0px" };
+                assert_eq!(page.engine.computed(3, "padding-left", 0), basis, "{look}");
+            }
+        }
+    }
+}
+
+/// The rows with the numbers from 0 whose text shows in the window.
+fn shown_rows(page: &mut Page) -> Vec<u32> {
+    page.flush();
+    let _ = page.finish();
+    let mut rows: Vec<u32> = page.parts([400.0, 800.0]).iter().filter_map(|(_, what)| what.split(' ').next()?.strip_prefix("row")?.parse().ok()).collect();
+    rows.sort_unstable();
+    rows
+}
+
+#[test]
+fn the_window_does_not_move_with_the_root() {
+    let page = |root: &str| {
+        let mut nodes = vec![(1, 0, "div", "", root)];
+        nodes.extend((0..40).map(|row| (10 + row, 1, "div", "", "height: 100px")));
+        let mut page = Page::new(&nodes);
+        for row in 0..40 {
+            page.engine.create_text(100 + row, &format!("row{row}"));
+            page.engine.insert(100 + row, 10 + row, 0);
+        }
+        page
+    };
+    let cases = [("", 0..8), ("translate: 0 -300px", 3..11), ("transform: translateY(-2000px)", 20..28), ("margin-top: -300px", 3..11), ("margin-top: -900px", 9..17), ("translate: 0 100px", 0..7),
+        ("scale: 0.5; transform-origin: 0 0", 0..16), ("scale: 2; transform-origin: 0 0", 0..4), ("scale: 0", 0..0)];
+    for (root, rows) in cases {
+        assert_eq!(shown_rows(&mut page(root)), rows.clone().collect::<Vec<_>>(), "{root}");
+        let mut later = page("");
+        shown_rows(&mut later);
+        later.engine.set_attribute(1, "style", Some(root));
+        assert_eq!(shown_rows(&mut later), rows.collect::<Vec<_>>(), "{root}, later");
+    }
+    let mut turned = page("rotate: 90deg; transform-origin: 200px 400px");
+    turned.flush();
+    let window = turned.log.borrow().states[&turned.engine.item_of(turned.engine.node_of(1))].clip_rect;
+    assert_eq!(window.map(f32::round), [-200.0, 200.0, 800.0, 400.0]);
+}
+
+#[test]
+fn the_colour_of_the_page_fills_the_window_wherever_the_root_is() {
+    /// Whether the colour of the page covers the window, and is not much larger: some computers do not draw all of a very large rectangle.
+    fn check(page: &mut Page, what: &str) {
+        page.flush();
+        let item = page.engine.item_of(page.engine.node_of(1));
+        let log = page.log.borrow();
+        let fill = log.boxes_in[&item].iter().find(|b| b.fill.a > 0.0).expect("the colour of the page");
+        let [x, y, w, h] = bounds(&log.matrix_of(item), [fill.x, fill.y, fill.x + fill.w, fill.y + fill.h]);
+        assert!(x <= 0.01 && y <= 0.01 && x + w >= 399.99 && y + h >= 799.99, "{what}: {:?}", [x, y, w, h]);
+        assert!(w * h <= 4.0 * 400.0 * 800.0, "{what}: {:?}", [x, y, w, h]);
+    }
+    let page = |root: &str, body: &str| {
+        let own = if body.is_empty() { "background: red" } else { "" };
+        Page::new(&[(1, 0, "html", "", &format!("display: block; {own}; {root}")), (2, 1, "body", "", &format!("display: block; height: 20px; {body}"))])
+    };
+    for (root, body) in [("", ""), ("margin: 50px", ""), ("translate: 30px -300px", ""), ("scale: 0.2", ""), ("rotate: 30deg", ""), ("", "background: red; margin: 50px")] {
+        check(&mut page(root, body), &format!("{root}, {body}"));
+        let mut later = page("", body);
+        check(&mut later, "at first");
+        later.engine.set_attribute(1, "style", Some(&format!("display: block; {}; {root}", if body.is_empty() { "background: red" } else { "" })));
+        check(&mut later, &format!("{root}, {body}, later"));
     }
 }

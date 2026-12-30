@@ -10,7 +10,7 @@ import { createMarginThemeOverrides } from '../utils/edgeInsets.js'
 import { uncoveredSafeArea, useNativeInsets } from '../utils/nativeInsets.js'
 import {
   allSafeAreaEdges,
-  readDisplayServerSafeAreaInsets,
+  readSafeAreaInsets,
   resolveSafeAreaPadding,
   type SafeAreaEdge,
   type SafeAreaInsets,
@@ -53,7 +53,7 @@ export const SafeAreaView = defineComponent({
       const native = nativeInsets()
       const safeAreaInsets = native
         ? uncoveredSafeArea(native)
-        : readDisplayServerSafeAreaInsets(props.fallbackInsets)
+        : readSafeAreaInsets(props.fallbackInsets)
       const padding = resolveSafeAreaPadding(
         style,
         safeAreaInsets,

@@ -11,6 +11,8 @@ const HTTPS = OS.get_environment('VG_TEST_HTTPS')
 const UNTRUSTED = OS.get_environment('VG_TEST_UNTRUSTED')
 const CLOSED = OS.get_environment('VG_TEST_CLOSED')
 const WSS = `${HTTPS.replace('https:', 'wss:')}/ws`
+/** The same server, 100 ms away. */
+const SLOW_WSS = `${OS.get_environment('VG_TEST_SLOW').replace('https:', 'wss:')}/ws`
 
 const delay = (ms: number) =>
   new Promise<void>((resolve) => api.setTimeout(resolve, ms))
@@ -284,6 +286,27 @@ export default createSuite(() => [
         }
       }
       return results.join()
+    },
+  ],
+  [
+    'WebSocket loses nothing when the answer to a ping fails',
+    async () => {
+      for (const milliseconds of [0, 3, 20]) {
+        const socket = await open(SLOW_WSS)
+        const messages: string[] = []
+        socket.onmessage = (event) => {
+          messages.push(event.data as string)
+          OS.delay_msec(milliseconds)
+        }
+        const close = next<api.GodotCloseEvent>(socket, 'close')
+        socket.send('burst-ping')
+        equal(describe(await close), '1006  false')
+        equal(
+          messages.join(),
+          Array.from({ length: 20 }, (_, i) => i).join(),
+          `${milliseconds} ms per handler`,
+        )
+      }
     },
   ],
   [

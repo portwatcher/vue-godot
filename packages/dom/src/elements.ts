@@ -1,15 +1,18 @@
-import type { NodeId } from '@vue-godot/css'
+import type { MenuEdit, NodeId } from '@vue-godot/css'
 import { HTMLAudioElement } from './audio.js'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
-import { type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
-import { Event, InputEvent, SubmitEvent } from './events.js'
+import { clipboard, clipboardRefused, copyText, type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
+import { Event, InputEvent, type KeyboardEvent, PointerEvent, SubmitEvent } from './events.js'
 import { HTMLImageElement } from './image.js'
+import { Menu } from './menu.js'
 import type { Overlay } from './overlay.js'
 import { openColors, openOptions, tellChange } from './pickers.js'
 import { reflect, type Prototype } from './reflect.js'
-import { DocumentFragment, DOMException, Element, HTMLElement, type ParentNode } from './tree.js'
+import { isLetter, stepTo, TypeAhead } from './rows.js'
+import { DocumentFragment, DOMException, Element, type ElementMaker, HTMLElement, type ParentNode, quickElement, QuickSvg } from './tree.js'
 import { defaultMessage, EMAIL, firstReason, hideMessage, noProblems, showMessage, URL_TEXT, type ValidityState } from './validation.js'
+import { HTMLVideoElement } from './video.js'
 import { GodotViewElement } from './view.js'
 
 /** The bits of `STATE_BITS` in `@vue-godot/css` that script decides. A test compares them. */
@@ -60,10 +63,17 @@ export abstract class FormControl extends HTMLElement {
   /** Tells the engine about `:invalid`, for the controls that can be invalid. */
   _check(): void {
     if (!this._id) return
-    const invalid = this.willValidate && (this.customMessage !== undefined || this.type in LIMITED || LIMITS.some((name) => this.hasAttribute(name))) && !this.validity.valid
+    const invalid = this.isLimited() && this.willValidate && !this.validity.valid
     if (invalid === this.shownInvalid) return
     this.shownInvalid = invalid
     this.ownerDocument._bridge.batch.setState(this._id, STATE.invalid, invalid)
+  }
+  /** Whether anything can make the control invalid. Most have nothing, and only this is cheap enough to ask each of them in a mount. */
+  private isLimited(): boolean {
+    if (this.customMessage !== undefined || this.type in LIMITED) return true
+    const list = this._attributes
+    for (let at = 0; at < list.length; at += 2) if (LIMITS.includes(list[at]!)) return true
+    return false
   }
   override _writeState(_bridge: Bridge): void {
     this.shownInvalid = false
@@ -185,6 +195,9 @@ abstract class TextControl extends FormControl {
     this.committed = value
     return true
   }
+  override _commitText(): boolean {
+    return this._commit()
+  }
 
   /** Null when the control has no text cursor, for example a checkbox or a number field. */
   private selection(): { selectionStart: number | null; selectionEnd: number | null } {
@@ -210,6 +223,49 @@ abstract class TextControl extends FormControl {
   select(): void {
     this.focus()
     this.setSelectionRange(0, this.value.length)
+  }
+
+  /** The user can write into it, so it has the context menu of a text field. */
+  private get isText(): boolean {
+    return this.native && /^(textarea|text|search|tel|url|password|email|number)$/.test(this.type) && !this._matchesState('disabled')
+  }
+  override _takesKeys(): boolean {
+    return this.isText && !this.hasAttribute('readonly')
+  }
+  override _keepSelection(): (() => void) | null {
+    const { _bridge: bridge } = this.ownerDocument
+    const old = this.isText && this.ownerDocument.activeElement === this ? bridge.read()?.getTextState(this._id) : null
+    if (!old || old.selectionStart === old.selectionEnd) return null
+    return () => {
+      const now = this._id ? bridge.read()?.getTextState(this._id) : null
+      if (!now || now.selectionStart !== now.selectionEnd || now.selectionStart < old.selectionStart || now.selectionStart > old.selectionEnd) return
+      bridge.host?.setTextState(this._id, { selectionStart: old.selectionStart, selectionEnd: old.selectionEnd })
+    }
+  }
+  override _contextMenu(x: number, y: number): boolean {
+    const state = this.isText ? this.ownerDocument._bridge.read()?.getTextState(this._id) : null
+    if (!state) return false
+    const board = clipboard()
+    const fixed = this.hasAttribute('readonly')
+    const chosen = this.type === 'password' ? '' : state.value.slice(state.selectionStart, state.selectionEnd)
+    const copy = (): void => copyText(chosen)
+    new Menu(this, {
+      cut: board && chosen && !fixed ? () => (copy(), this.edit('deleteByCut', '')) : null,
+      copy: board && chosen ? copy : null,
+      paste: board && !fixed ? () => void board.readText().then((text) => this.edit('insertFromPaste', text), clipboardRefused) : null,
+      selectAll: state.value ? () => this.setSelectionRange(0, state.value.length) : null,
+    }, x, y)
+    return true
+  }
+  /** The engine writes `text` over the selection as the user does: with the events and limits of typing, and one step to undo. */
+  private edit(inputType: MenuEdit, text: string): void {
+    const lines = this.localName === 'textarea' ? text.replace(/\r\n?/g, '\n') : text.replace(/[\r\n]/g, '')
+    const data = this.type === 'number' ? lines.replace(/[^\d.eE+-]/g, '') : lines
+    if (!this.isText || (!data && inputType !== 'deleteByCut')) return
+    // An edit of the user is where the focus is, and `change` comes when it leaves. The clipboard can answer after that.
+    const { _bridge: bridge } = this.ownerDocument
+    if (bridge.active !== this) this.focus({ preventScroll: true })
+    if (bridge.active === this) bridge.read()?.editText(this._id, inputType, data)
   }
 
   protected override constrain(state: ValidityState): void {
@@ -275,8 +331,12 @@ export class HTMLInputElement extends TextControl {
   declare min: string
   declare max: string
   declare step: string
+  declare accept: string
+  declare multiple: boolean
   /** Files that the user picked. */
   files: unknown[] | null = null
+  /** The dialog is open. On Windows the page below it still gets clicks. */
+  private picking = false
 
   override get type(): string {
     const type = this.getAttribute('type')?.toLowerCase() ?? ''
@@ -378,7 +438,10 @@ export class HTMLInputElement extends TextControl {
     const { type } = this
     if (type === 'file') {
       if (!platform.pickFiles) return warn('`document.platform.pickFiles` is not set')
+      if (this.picking) return
+      this.picking = true
       void asked(() => platform.pickFiles!(this)).then((files) => {
+        this.picking = false
         if (!files?.length) return void this.dispatchEvent(new Event('cancel', { bubbles: true }))
         this.files = [...files]
         this._check()
@@ -507,17 +570,20 @@ export class HTMLInputElement extends TextControl {
     this.palette?.close()
   }
   /** Enter in a text field submits the form. */
-  override _keyDefault(key: string): void {
+  override _keyDefault(key: string): boolean {
     const { form, type } = this
-    if (key === ' ' && (type === 'color' || type === 'file')) return this.showPicker()
+    if (key === ' ' && (type === 'color' || type === 'file')) {
+      this.showPicker()
+      return false
+    }
     if (type === 'number' && (key === 'ArrowUp' || key === 'ArrowDown') && this.stepSize !== null && !this.hasAttribute('readonly')) {
-      if (!this.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true }))) return
+      if (!this.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true }))) return false
       const { value } = this
       this.stepUp(key === 'ArrowUp' ? 1 : -1)
       if (this.value !== value) tellChange(this)
-      return
+      return false
     }
-    if (key !== 'Enter' || !form || (NOT_TEXT.has(this.type) && !this.checkable)) return
+    if (key !== 'Enter' || !form || (NOT_TEXT.has(this.type) && !this.checkable)) return false
     // `v-model.lazy` needs the `change` before the `submit`. The engine sends its own one too late.
     if (!this.checkable && this._commit()) this.dispatchEvent(new Event('change', { bubbles: true }))
     const { elements } = form
@@ -525,6 +591,7 @@ export class HTMLInputElement extends TextControl {
     if (button) button.click()
     // Without a button, only a form with a single text field submits.
     else if (elements.filter((control) => control instanceof HTMLInputElement && !NOT_TEXT.has(control.type)).length < 2) form.requestSubmit()
+    return false
   }
   override _matchesState(name: string): boolean {
     return name === 'checked' ? this.checkable && this.checked : super._matchesState(name)
@@ -568,8 +635,6 @@ export class HTMLTextAreaElement extends TextControl {
   set defaultValue(value: string) {
     this.textContent = value
   }
-  /** The text is the value of the native control, not a box. */
-  override _materializeChildren(): void {}
   override _childrenChanged(): void {
     if (this._id && this.own === null) this.ownerDocument._bridge.defer(this)
   }
@@ -631,6 +696,7 @@ export class HTMLSelectElement extends FormControl {
   private line: NodeId = 0
   private shown = ''
   private list: Overlay | null = null
+  private readonly words = new TypeAhead()
 
   override get type(): string {
     return this.multiple ? 'select-multiple' : 'select-one'
@@ -666,22 +732,40 @@ export class HTMLSelectElement extends FormControl {
   showPicker(): void {
     if (isDisabled(this)) throw new DOMException('The control is disabled', 'InvalidStateError')
     if (this.list) return
-    this.list = openOptions(this, () => (this.list = null))
+    const { _bridge: bridge } = this.ownerDocument
+    this.list = openOptions(this, () => {
+      this.list = null
+      bridge.checkKeys()
+    })
     this.list.show()
+    bridge.checkKeys()
+  }
+  /** The list opens when the press ends. */
+  override _takesKeys(pressed: boolean): boolean {
+    return this.list !== null || pressed
   }
   override _activate(): void {
     if (this.isConnected) this.showPicker()
   }
-  override _keyDefault(key: string): void {
-    if (key === ' ') return this.showPicker()
-    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[key]
-    if (!by || this.multiple) return
-    const { options } = this
-    let index = this.selectedIndex + by
-    while (options[index]?.disabled) index += by
-    if (!options[index]) return
-    this.selectedIndex = index
-    tellChange(this)
+  /** The keys of Chrome on Windows and Linux: arrows and letters change the value, Space, Enter, F4 and Alt with an arrow open the list. */
+  override _keyDefault(key: string, event: KeyboardEvent): boolean {
+    const arrow = key === 'ArrowDown' || key === 'ArrowUp'
+    if ((key === ' ' && !this.words.active) || key === 'Enter' || key === 'F4' || (arrow && event.altKey)) {
+      this.showPicker()
+      return true
+    }
+    if (this.multiple) return false
+    const open = this.options.filter((option) => !option.disabled && !option.parentElement?.hasAttribute('disabled'))
+    const at = open.findIndex((option) => option.selected)
+    const sideways = { ArrowRight: 'ArrowDown', ArrowLeft: 'ArrowUp' }[key]
+    let next = event.altKey || event.ctrlKey || event.metaKey ? null : stepTo(sideways ?? key, at, open.length, 3)
+    if (next === null && isLetter(event)) next = this.words.find(open.map((option) => option.label), at, key)
+    if (next === null) return false
+    if (next !== at && open[next]) {
+      open[next].selected = true
+      tellChange(this)
+    }
+    return true
   }
   /** @internal One option of a single select is always chosen, except after `selectedIndex = -1`. */
   _selectionChanged(chosen: HTMLOptionElement | null): void {
@@ -704,7 +788,8 @@ export class HTMLSelectElement extends FormControl {
     this._childrenChanged()
   }
 
-  override _materializeChildren(bridge: Bridge): void {
+  override _writeState(bridge: Bridge): void {
+    super._writeState(bridge)
     this.shown = this.text()
     this.line = bridge.allocateInner(this)
     bridge.batch.createText(this.line, this.shown)
@@ -784,6 +869,9 @@ export class HTMLFormElement extends HTMLElement {
 
 export class HTMLLabelElement extends HTMLElement {
   declare htmlFor: string
+  override get _labels(): Element | null {
+    return this.control
+  }
   get control(): FormControl | null {
     const id = this.getAttribute('for')
     const control = id === null ? this.querySelector('input,textarea,select,button') : this.ownerDocument.getElementById(id)
@@ -793,6 +881,9 @@ export class HTMLLabelElement extends HTMLElement {
     const { control } = this
     // A click on the control itself has already done its work.
     if (!control || isDisabled(control)) return
+    // The user selected some of its text. A second or third click selects too, but does its work in Chrome.
+    const selection = this.ownerDocument.getSelection()
+    if (event instanceof PointerEvent && event.pointerType === 'mouse' && event.detail === 1 && !selection.isCollapsed && selection.containsNode(this, true)) return
     // The same holds for a link or another control in the label.
     const inner = event.target instanceof Element ? event.target.closest('a[href],button,input,select,textarea,summary,label') : null
     if (inner && inner !== this) return
@@ -983,39 +1074,66 @@ class HTMLFieldSetElement extends HTMLElement {
   declare disabled: boolean
 }
 
-type HTMLElementClass = new (document: Document, tag: string) => HTMLElement
-const CLASSES = new Map<string, HTMLElementClass>([
-  ['a', HTMLAnchorElement],
+type HTMLElementMaker = ElementMaker<HTMLElement>
+const QuickHtml = quickElement(HTMLElement)
+const QuickHidden = quickElement(HiddenElement)
+/** A class with fields of its own makes its elements itself. */
+const MAKERS = new Map<string, HTMLElementMaker>([
+  ['a', quickElement(HTMLAnchorElement)],
   ['audio', HTMLAudioElement],
-  ['button', HTMLButtonElement],
-  ['details', HTMLDetailsElement],
+  ['button', quickElement(HTMLButtonElement)],
+  ['details', quickElement(HTMLDetailsElement)],
   ['dialog', HTMLDialogElement],
-  ['fieldset', HTMLFieldSetElement],
-  ['form', HTMLFormElement],
+  ['fieldset', quickElement(HTMLFieldSetElement)],
+  ['form', quickElement(HTMLFormElement)],
   ['godot-view', GodotViewElement],
-  ['head', HiddenElement],
+  ['head', QuickHidden],
   ['img', HTMLImageElement],
   ['input', HTMLInputElement],
-  ['label', HTMLLabelElement],
-  ['optgroup', HTMLOptGroupElement],
+  ['label', quickElement(HTMLLabelElement)],
+  ['optgroup', quickElement(HTMLOptGroupElement)],
   ['option', HTMLOptionElement],
-  ['progress', HTMLProgressElement],
-  ['script', HiddenElement],
+  ['progress', quickElement(HTMLProgressElement)],
+  ['script', QuickHidden],
   ['select', HTMLSelectElement],
-  ['style', HiddenElement],
-  ['summary', HTMLSummaryElement],
+  ['style', QuickHidden],
+  ['summary', quickElement(HTMLSummaryElement)],
   ['template', HTMLTemplateElement],
   ['textarea', HTMLTextAreaElement],
+  ['video', HTMLVideoElement],
 ])
+// A clone needs no look into this table.
+for (const maker of [QuickHtml, QuickSvg, ...MAKERS.values()]) Object.defineProperty(maker.prototype, '_make', { value: maker })
+
+// The usual elements without a class of their own. They work without this list too, but then `createElement` writes their names in lower case.
+const USUAL = 'article aside b br code div em footer h1 h2 h3 h4 h5 h6 header hr i li main nav ol p pre section small span strong table tbody td th thead tr ul'
+for (const tag of USUAL.split(' ')) MAKERS.set(tag, QuickHtml)
 
 export function createHtmlElement(document: Document, tag: string): HTMLElement {
-  return new (CLASSES.get(tag) ?? HTMLElement)(document, tag)
+  return new (MAKERS.get(tag) ?? QuickHtml)(document, tag)
 }
+/** For a name as a script writes it. Vue gives lower case, and `toLowerCase()` costs a tenth of an element. */
+export function createWritten(document: Document, name: string): HTMLElement {
+  const known = MAKERS.get(name)
+  return known ? new known(document, name) : createHtmlElement(document, name.toLowerCase())
+}
+
+/** Elements that are an `HTMLElement` without members of their own. Their classes are only for `instanceof`, which looks at the tag. */
+const PLAIN = { HTMLDivElement: 'div', HTMLSpanElement: 'span', HTMLParagraphElement: 'p', HTMLUListElement: 'ul', HTMLOListElement: 'ol', HTMLLIElement: 'li', HTMLHeadingElement: 'h1 h2 h3 h4 h5 h6' }
+export const plainClasses: Record<string, HTMLElementMaker> = Object.fromEntries(Object.entries(PLAIN).map(([name, tags]) => {
+  const names = tags.split(' ')
+  return [name, class extends HTMLElement {
+    static override [Symbol.hasInstance](value: unknown): boolean {
+      return value instanceof HTMLElement && names.includes(value.localName)
+    }
+  }]
+}))
 
 const mark = (key: '_hidden' | '_leaf' | '_activates' | '_hasState', ...classes: Prototype[]): void => {
   for (const entry of classes) Object.defineProperty(entry.prototype, key, { value: true })
 }
 mark('_hidden', HTMLAudioElement, HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement)
+// The text of a `<textarea>` is the value of the native control, not a box. A `<select>` writes its own line.
 mark('_leaf', HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement, HTMLSelectElement, HTMLTextAreaElement)
 mark('_activates', HTMLAnchorElement, HTMLButtonElement, HTMLInputElement, HTMLLabelElement, HTMLSelectElement, HTMLSummaryElement)
 mark('_hasState', HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLDialogElement)

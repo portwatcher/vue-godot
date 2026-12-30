@@ -4,6 +4,9 @@
 # Add-ons copied by `npm run prepare:addons`
 addons/
 
+# Written by each export
+vue_godot_update.json
+
 # Generated declarations
 typings/*.d.ts
 typings/manifest.json

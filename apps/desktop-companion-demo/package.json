@@ -7,7 +7,7 @@
   "scripts": {
     "build": "npm run build:deps && vite build -c vue/vite.config.ts",
     "build:deps": "node ../../scripts/build-app-deps.mjs",
-    "dev": "npm run build:deps && vite build --watch -c vue/vite.config.ts",
+    "dev": "npm run build:deps && vue-godot dev",
     "prepare:addons": "node scripts/prepare-addons.mjs",
     "smoke": "node scripts/smoke.mjs",
     "proof:macos": "node scripts/proof-macos.mjs",

@@ -1,7 +1,9 @@
 import {
+  computed,
   hasInjectionContext,
   inject,
-  ref,
+  shallowReactive,
+  shallowRef,
   type InjectionKey,
   type Ref,
 } from '@vue/runtime-core'
@@ -134,7 +136,8 @@ export interface ResolvedHtmlComponentStyle {
 
 const supportedStyleKeySet = new Set<string>(supportedHtmlStyleKeys)
 const warnedCssDiagnostics = new Set<string>()
-const registeredHtmlStyleSheets: HtmlStyleSheet[] = []
+// Reactive: a sheet can come after the app, with a screen that is imported later or with a change during development.
+const registeredHtmlStyleSheets = shallowReactive<HtmlStyleSheet[]>([])
 
 const htmlComponentStateNames: readonly HtmlComponentStateName[] = [
   'hover',
@@ -150,12 +153,7 @@ const htmlComponentStateNames: readonly HtmlComponentStateName[] = [
 const emptyHtmlStyleContext: HtmlStyleContext = {
   defaultStyles: 'none',
   stylesheets: [],
-  viewport: ref({
-    width: 0,
-    height: 0,
-    orientation: 'landscape',
-    bucket: 'static',
-  }),
+  viewport: createViewport({ width: 0, height: 0 }, () => []),
   mediaConditions: [],
   warnUnsupportedCss: true,
 }
@@ -415,6 +413,23 @@ function createViewportBucket(
   return viewport
 }
 
+/** The size for the media queries. Its value is a new one only when one of them has another answer, also a query that comes later. */
+function createViewport(
+  size: HtmlViewportSize,
+  conditions: () => readonly HtmlStyleMediaCondition[],
+): Ref<HtmlStyleViewport> {
+  const current = shallowRef(createViewportBucket(size, conditions()))
+  return computed({
+    get(before?: HtmlStyleViewport) {
+      const next = createViewportBucket(current.value, conditions())
+      return before?.bucket === next.bucket ? before : next
+    },
+    set(next) {
+      current.value = next
+    },
+  })
+}
+
 export function readHtmlViewportSize(): HtmlViewportSize {
   try {
     const windowSize = readVector2Size(DisplayServer.window_get_size())
@@ -443,25 +458,48 @@ export function createHtmlStyleContext(
     return options.styleContext
   }
 
-  const stylesheets = normalizeStyleSheets(options.stylesheets)
-  const registeredStylesheets =
+  const ownStylesheets = normalizeStyleSheets(options.stylesheets)
+  const stylesheets = computed(() =>
     options.includeRegisteredStylesheets === false
-      ? []
-      : registeredHtmlStyleSheets
-  const allStylesheets = [...registeredStylesheets, ...stylesheets]
-  const mediaConditions = uniqueMediaConditions(allStylesheets)
+      ? ownStylesheets
+      : [...registeredHtmlStyleSheets, ...ownStylesheets],
+  )
+  const mediaConditions = computed(() =>
+    uniqueMediaConditions(stylesheets.value),
+  )
   return {
     defaultStyles: options.defaultStyles ?? 'none',
     theme: normalizeTheme(options.theme),
-    stylesheets: allStylesheets,
-    viewport: ref(
-      createViewportBucket(
-        options.viewport ?? readHtmlViewportSize(),
-        mediaConditions,
-      ),
+    get stylesheets() {
+      return stylesheets.value
+    },
+    viewport: createViewport(
+      options.viewport ?? readHtmlViewportSize(),
+      () => mediaConditions.value,
     ),
-    mediaConditions,
+    get mediaConditions() {
+      return mediaConditions.value
+    },
     warnUnsupportedCss: options.warnUnsupportedCss !== false,
+  }
+}
+
+/** The styles of an app for a part of it with a size of its own: its media queries ask for that size. */
+export function createHtmlStyleContextForViewport(
+  context: HtmlStyleContext,
+  viewport: HtmlViewportSize,
+): HtmlStyleContext {
+  return {
+    defaultStyles: context.defaultStyles,
+    theme: context.theme,
+    warnUnsupportedCss: context.warnUnsupportedCss,
+    get stylesheets() {
+      return context.stylesheets
+    },
+    get mediaConditions() {
+      return context.mediaConditions
+    },
+    viewport: createViewport(viewport, () => context.mediaConditions),
   }
 }
 
@@ -469,10 +507,7 @@ export function refreshHtmlStyleContextViewport(
   context: HtmlStyleContext,
   viewport: HtmlViewportSize = readHtmlViewportSize(),
 ): HtmlStyleViewport {
-  const nextViewport = createViewportBucket(viewport, context.mediaConditions)
-  if (nextViewport.bucket !== context.viewport.value.bucket) {
-    context.viewport.value = nextViewport
-  }
+  context.viewport.value = createViewportBucket(viewport, context.mediaConditions)
   return context.viewport.value
 }
 

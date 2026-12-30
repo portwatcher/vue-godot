@@ -27,6 +27,7 @@ const htmlTags = [
   'progress',
   'safeareaview',
   'screen',
+  'screen3d',
   'screenstack',
   'scrollview',
   'switch',
@@ -56,6 +57,8 @@ export default defineConfig({
   ],
   define: {
     'process.env': {},
+    // scripts/export-updates.mjs builds more than one version.
+    __DEMO_VERSION__: process.env.DEMO_VERSION ?? '1',
   },
   resolve: {
     alias: { vue: '@vue/runtime-core' },

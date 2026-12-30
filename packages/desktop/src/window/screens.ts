@@ -1,7 +1,8 @@
 // Screens as Godot reports them, converted to the pure geometry types.
 import { DisplayServer } from 'godot'
-import { coordinateModelFor, pointScaleFor } from './geometry.js'
-import type { CoordinateModel, ScreenInfo } from './geometry.js'
+import type { Vector2i } from 'godot'
+import { coordinateModelFor, pointScaleFor, screenAt, windowInsets } from './geometry.js'
+import type { CoordinateModel, DesktopWindowInsets, Rect, ScreenInfo } from './geometry.js'
 
 export function displayServerName(): string {
   try {
@@ -16,14 +17,44 @@ export function canQueryWindowMinimized(): boolean {
   return server !== '' && server !== 'headless' && server !== 'Wayland'
 }
 
-export function isDisplayWindowMinimized(id: number): boolean {
-  if (id < 0 || !canQueryWindowMinimized()) return false
+/** Null when the display server does not say it. */
+function displayWindowMode(id: number): DisplayServer.WindowMode | null {
+  if (id < 0 || !canQueryWindowMinimized()) return null
   try {
-    const minimized = DisplayServer.WindowMode?.WINDOW_MODE_MINIMIZED
-    return typeof minimized === 'number' && DisplayServer.window_get_mode(id) === minimized
+    return DisplayServer.window_get_mode(id)
   } catch {
-    return false
+    return null
   }
+}
+
+export function isDisplayWindowMinimized(id: number): boolean {
+  const mode = displayWindowMode(id)
+  return mode !== null && mode === DisplayServer.WindowMode?.WINDOW_MODE_MINIMIZED
+}
+
+/** Whether the window fills its screen: maximized or full screen. */
+export function isDisplayWindowExpanded(id: number): boolean {
+  const mode = displayWindowMode(id)
+  const { WINDOW_MODE_WINDOWED: windowed, WINDOW_MODE_MINIMIZED: minimized } = DisplayServer.WindowMode ?? {}
+  return mode !== null && windowed !== undefined && mode !== windowed && mode !== minimized
+}
+
+/** What the title bar and the borders of a window take now. Null while there is no OS window, or while it is minimized. */
+export function displayWindowInsets(id: number): DesktopWindowInsets | null {
+  if (id < 0 || isDisplayWindowMinimized(id)) return null
+  const rect = (position: Vector2i, size: Vector2i): Rect => ({
+    x: Number(position.x),
+    y: Number(position.y),
+    width: Number(size.x),
+    height: Number(size.y),
+  })
+  const content = rect(DisplayServer.window_get_position(id), DisplayServer.window_get_size(id))
+  const decorated = rect(
+    DisplayServer.window_get_position_with_decorations(id),
+    DisplayServer.window_get_size_with_decorations(id),
+  )
+  const screen = screenAt(listScreens(), { x: content.x + content.width / 2, y: content.y + content.height / 2 })
+  return windowInsets(content, decorated, screen.scale, displayServerName())
 }
 
 export function coordinateModel(): CoordinateModel {

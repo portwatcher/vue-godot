@@ -110,6 +110,9 @@ jobs:
       - name: Vue Godot smoke
         run: npm run smoke:godot
 
+      - name: Updater smoke
+        run: npm run smoke --workspace=packages/updater
+
       - name: Generated project smoke
         run: npm run smoke:generated-godot
 
@@ -117,6 +120,15 @@ jobs:
         run: >-
           xvfb-run -a --server-args="-screen 0 1280x720x24"
           npm run smoke:editor-reload
+
+      # The web page needs the CSS add-on, which has no Linux library: hot-update.yml.
+      - name: Hot update smoke
+        run: npm run smoke:hot-update -- nodes html
+
+      - name: Window events
+        run: >-
+          xvfb-run -a --server-args="-screen 0 1280x720x24"
+          npm run smoke:window-events
 
       - name: Performance budgets
         run: npm run bench:performance

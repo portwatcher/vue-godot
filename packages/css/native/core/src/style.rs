@@ -4,6 +4,7 @@ use crate::atoms::{Atom, Atoms};
 use crate::container::Containment;
 use crate::counters::{self, Counters};
 use crate::background::{self, Layers};
+use crate::lists::{self, List};
 use crate::motion::Motion;
 use crate::value::*;
 use crate::vector::{Ink, Paint};
@@ -39,7 +40,7 @@ macro_rules! props {
 
 props! {
     All = "all", Display = "display", Position = "position", BoxSizing = "box-sizing", Visibility = "visibility",
-    Opacity = "opacity", ZIndex = "z-index", Order = "order", Direction = "direction",
+    Opacity = "opacity", Filter = "filter", ZIndex = "z-index", Order = "order", Direction = "direction",
     Width = "width" | "inline-size", Height = "height" | "block-size",
     MinWidth = "min-width" | "min-inline-size", MinHeight = "min-height" | "min-block-size",
     MaxWidth = "max-width" | "max-inline-size", MaxHeight = "max-height" | "max-block-size",
@@ -100,11 +101,12 @@ props! {
     OverscrollBehavior = "overscroll-behavior", OverscrollBehaviorX = "overscroll-behavior-x" | "overscroll-behavior-inline",
     OverscrollBehaviorY = "overscroll-behavior-y" | "overscroll-behavior-block",
     ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color",
-    TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break",
+    TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break", LineBreak = "line-break",
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
     TextDecorationLine = "text-decoration-line", TextDecorationColor = "text-decoration-color",
     TextDecorationThickness = "text-decoration-thickness", UnderlineOffset = "text-underline-offset", VerticalAlign = "vertical-align", Content = "content",
     CounterReset = "counter-reset", CounterIncrement = "counter-increment", CounterSet = "counter-set",
+    ListStyle = "list-style", ListStyleType = "list-style-type", ListStylePosition = "list-style-position",
     Background = "background", BackgroundColor = "background-color", BackgroundImage = "background-image",
     BackgroundPosition = "background-position", BackgroundPositionX = "background-position-x", BackgroundPositionY = "background-position-y", BackgroundSize = "background-size", BackgroundRepeat = "background-repeat",
     BackgroundClip = "background-clip" | "-webkit-background-clip",
@@ -114,8 +116,10 @@ props! {
     Fill = "fill", Stroke = "stroke", StrokeWidth = "stroke-width",
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
-    Transform = "transform", Translate = "translate", Scale = "scale", Rotate = "rotate",
-    PointerEvents = "pointer-events", ObjectFit = "object-fit", ObjectPosition = "object-position",
+    Transform = "transform", TransformOrigin = "transform-origin" | "-webkit-transform-origin", Translate = "translate", Scale = "scale", Rotate = "rotate",
+    PointerEvents = "pointer-events", UserSelect = "user-select" | "-webkit-user-select", Cursor = "cursor",
+    ScrollbarColor = "scrollbar-color", ScrollbarWidth = "scrollbar-width", ColorScheme = "color-scheme",
+    ObjectFit = "object-fit", ObjectPosition = "object-position",
     Transition = "transition", TransitionProperty = "transition-property", TransitionDuration = "transition-duration",
     TransitionDelay = "transition-delay", TransitionTiming = "transition-timing-function",
     Animation = "animation", AnimationName = "animation-name", AnimationDuration = "animation-duration",
@@ -129,8 +133,61 @@ pub enum Outer { None, Block, Inline, Contents }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align { Start, End, Center, Left, Right, Justify }
 
+impl Align {
+    /// Whether a line that is not full begins somewhere else than on the left.
+    pub fn moves(self) -> bool {
+        matches!(self, Align::Center | Align::End | Align::Right)
+    }
+
+    /// How far a line begins from the left, with this much room left.
+    pub fn shift(self, free: f32) -> f32 {
+        match self {
+            Align::Center => (free / 2.0).max(0.0),
+            Align::End | Align::Right => free.max(0.0),
+            _ => 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Case { None, Upper, Lower, Capitalize }
+
+impl Case {
+    /// `text-transform`. With `keeps_count` each letter stays one letter, because the caret of a text control counts them.
+    pub fn apply(self, text: String, keeps_count: bool) -> String {
+        let single = |c: char, mut out: std::char::ToUppercase| out.next().filter(|_| out.next().is_none()).unwrap_or(c);
+        match self {
+            Case::None => text,
+            Case::Upper if keeps_count => text.chars().map(|c| single(c, c.to_uppercase())).collect(),
+            Case::Upper => text.to_uppercase(),
+            Case::Lower if keeps_count => text.chars().map(|c| if c.to_lowercase().count() == 1 { c.to_lowercase().next().unwrap_or(c) } else { c }).collect(),
+            Case::Lower => text.to_lowercase(),
+            Case::Capitalize => {
+                let (mut start, mut out) = (true, String::with_capacity(text.len()));
+                for c in text.chars() {
+                    match begins_word(c, &mut start) {
+                        true if keeps_count => out.push(single(c, c.to_uppercase())),
+                        true => out.extend(c.to_uppercase()),
+                        false => out.push(c),
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    /// How many letters each letter becomes, without `keeps_count`.
+    pub fn widths(self, text: impl Iterator<Item = char>) -> impl Iterator<Item = usize> {
+        let mut start = true;
+        text.map(move |c| match self {
+            Case::None => 1,
+            Case::Upper => c.to_uppercase().count(),
+            Case::Lower => c.to_lowercase().count(),
+            Case::Capitalize if begins_word(c, &mut start) => c.to_uppercase().count(),
+            Case::Capitalize => 1,
+        })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VAlign { Baseline, Top, Middle, Bottom, Shift(f32) }
@@ -149,6 +206,39 @@ impl Shadow {
         self.color.a > 0.0 && [self.x, self.y, self.blur, self.spread] != [0.0; 4]
     }
 }
+
+/// Whether `capitalize` changes the letter. `start` says it for the letter after it.
+fn begins_word(c: char, start: &mut bool) -> bool {
+    let upper = *start && c.is_alphabetic();
+    *start = !c.is_alphanumeric() && c != '\'';
+    upper
+}
+
+/// The keywords of `scrollbar-width`.
+pub const BAR_WIDTHS: [&str; 3] = ["auto", "thin", "none"];
+
+/// `color-scheme`, without `only`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scheme { Normal, Light, Dark, Both }
+
+impl Scheme {
+    pub fn is_dark(self, prefers_dark: bool) -> bool {
+        self == Scheme::Dark || self == Scheme::Both && prefers_dark
+    }
+}
+
+/// The keywords of `cursor`, each with the closest `Control.CursorShape` of Godot.
+pub const CURSORS: [(&str, u8); 36] = [
+    ("auto", 0), ("default", 0), ("none", 0), ("context-menu", 0), ("help", 16), ("pointer", 2), ("progress", 5), ("wait", 4),
+    ("cell", 3), ("crosshair", 3), ("text", 1), ("vertical-text", 1), ("alias", 0), ("copy", 0), ("move", 13), ("no-drop", 8),
+    ("not-allowed", 8), ("grab", 7), ("grabbing", 6), ("e-resize", 10), ("n-resize", 9), ("ne-resize", 11), ("nw-resize", 12),
+    ("s-resize", 9), ("se-resize", 12), ("sw-resize", 11), ("w-resize", 10), ("ew-resize", 10), ("ns-resize", 9),
+    ("nesw-resize", 11), ("nwse-resize", 12), ("col-resize", 15), ("row-resize", 14), ("all-scroll", 13), ("zoom-in", 2),
+    ("zoom-out", 2),
+];
+
+/// The keywords of `user-select`. Only `none` has a meaning of its own.
+pub const USER_SELECT: [&str; 5] = ["auto", "text", "all", "contain", "none"];
 
 /// Inherited values.
 #[derive(Debug, Clone, PartialEq)]
@@ -169,16 +259,29 @@ pub struct Text {
     pub nowrap: bool,
     pub preserve: bool,
     pub breaks: WordBreak,
+    /// Bits of `host::line_break`.
+    pub line_break: u32,
     pub overflow_wrap: OverflowWrap,
     pub wrap_style: WrapStyle,
     pub visible: bool,
     pub pointer_events: bool,
+    /// Index in `CURSORS`.
+    pub cursor: u8,
+    /// Index in `USER_SELECT`.
+    pub select: u8,
     /// `None` is `auto`: the text colour.
     pub caret: Option<Rgba>,
+    /// `scrollbar-color`, the thumb and the track. As written, because `currentcolor` in it is the colour of each element that
+    /// inherits it.
+    pub bar_color: Option<Rc<[Tok; 2]>>,
+    /// Only the scroll bars look at it.
+    pub scheme: Scheme,
     /// `None` is `auto`.
     pub underline_offset: Option<f32>,
     /// The lines of this element and of those around it.
     pub lines: Option<Rc<[TextLine]>>,
+    /// `list-style`. None is a disc outside.
+    pub list: Option<Rc<List>>,
 }
 
 pub mod line {
@@ -204,6 +307,8 @@ pub struct TextLine {
     pub thickness: f32,
     /// From the baseline to the top of an underline.
     pub offset: f32,
+    /// Half of the thickness before it became whole pixels, which places a line through the text.
+    pub half: f32,
 }
 
 /// `word-break`. `BreakWord` is the old name of `overflow-wrap: anywhere`.
@@ -218,6 +323,11 @@ pub enum OverflowWrap { Normal, BreakWord, Anywhere }
 pub enum WrapStyle { Auto, Balance, Pretty }
 
 impl Text {
+    /// The user can mark it with the mouse and copy it.
+    pub fn is_selectable(&self) -> bool {
+        self.visible && USER_SELECT[usize::from(self.select)] != "none"
+    }
+
     pub fn same_layout(&self, other: &Text) -> bool {
         self.size == other.size
             && self.weight == other.weight
@@ -230,6 +340,7 @@ impl Text {
             && self.nowrap == other.nowrap
             && self.preserve == other.preserve
             && self.breaks == other.breaks
+            && self.line_break == other.line_break
             && self.overflow_wrap == other.overflow_wrap
             && self.wrap_style == other.wrap_style
             && self.family == other.family
@@ -270,6 +381,10 @@ impl Transform {
 pub struct Style {
     pub text: Text,
     pub outer: Outer,
+    /// It would be inline-level without its absolute position. That decides where it stands without `top` and `left`.
+    pub was_inline: bool,
+    /// `display: list-item`.
+    pub list_item: bool,
     pub layout: TStyle<Ident>,
     pub order: i32,
     pub z_index: Option<i32>,
@@ -289,6 +404,8 @@ pub struct Style {
     pub border_color: [Rgba; 4],
     pub border_width: [f32; 4],
     pub border_look: [LineLook; 4],
+    /// Standard deviation of `filter: blur()`. Only pictures are drawn with it.
+    pub blur: f32,
     /// `isolation: isolate`.
     pub isolates: bool,
     /// Not drawn as the system does: `appearance: none`, or a progress bar whose background or border the page sets.
@@ -301,6 +418,8 @@ pub struct Style {
     pub outline_color: Rgba,
     pub outline_offset: f32,
     pub transform: Transform,
+    /// `transform-origin`, for the four properties together.
+    pub origin: (Lp, Lp),
     pub translate: (Lp, Lp),
     pub scale: (f32, f32),
     pub rotate: f32,
@@ -318,6 +437,8 @@ pub struct Style {
     /// Axes that a finger may scroll.
     pub pan: [bool; 2],
     pub smooth_scroll: bool,
+    /// Index in `BAR_WIDTHS`.
+    pub bar_width: u8,
     /// One bit for each transform property that is not `none`: the box holds its fixed and absolute descendants.
     pub transforms: u8,
     pub fit: Fit,
@@ -362,11 +483,26 @@ pub fn calcs_of(style: &TStyle<Ident>, see: &mut impl FnMut(CalcHandle)) {
 }
 
 impl Style {
+    /// Whether the box is the containing block of the fixed and absolute boxes inside.
+    pub fn holds_fixed(&self) -> bool {
+        self.transforms != 0 || self.blur > 0.0
+    }
+
+    /// Whether a box with this style shows more than its content.
+    pub fn is_decorated(&self) -> bool {
+        self.background.a > 0.0
+            || self.layers.is_some()
+            || !self.shadows.is_empty()
+            || self.outline_on
+            || self.border_look.iter().zip(&self.border_width).any(|(look, width)| look.shows() && *width > 0.0)
+    }
+
     /// Same boxes and same text shape: a change between the two needs paint only.
     pub fn same_layout(&self, other: &Style) -> bool {
         self.outer == other.outer
+            && self.was_inline == other.was_inline
             && self.layout == other.layout
-            && (self.transforms != 0) == (other.transforms != 0)
+            && self.holds_fixed() == other.holds_fixed()
             && self.order == other.order
             && self.text.same_layout(&other.text)
             && self.floats == other.floats
@@ -431,13 +567,19 @@ pub fn initial_text() -> Text {
         nowrap: false,
         preserve: false,
         breaks: WordBreak::Normal,
+        line_break: 0,
         overflow_wrap: OverflowWrap::Normal,
         wrap_style: WrapStyle::Auto,
         visible: true,
         pointer_events: true,
+        cursor: 0,
+        select: 0,
         caret: None,
+        bar_color: None,
+        scheme: Scheme::Normal,
         underline_offset: None,
         lines: None,
+        list: None,
     }
 }
 
@@ -450,6 +592,8 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
     Style {
         text,
         outer: Outer::Inline,
+        was_inline: false,
+        list_item: false,
         layout,
         order: 0,
         z_index: None,
@@ -458,6 +602,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         border_color: [current; 4],
         border_width: [3.0; 4],
         border_look: [LineLook::None; 4],
+        blur: 0.0,
         isolates: false,
         plain: false,
         radius: [[Lp::default(); 2]; 4],
@@ -467,6 +612,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         outline_color: current,
         outline_offset: 0.0,
         transform: Transform::IDENTITY,
+        origin: (Lp { px: 0.0, pct: 50.0 }, Lp { px: 0.0, pct: 50.0 }),
         translate: (Lp::default(), Lp::default()),
         scale: (1.0, 1.0),
         rotate: 0.0,
@@ -487,6 +633,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         contain_scroll: [false; 2],
         pan: [true; 2],
         smooth_scroll: false,
+        bar_width: 0,
         transforms: 0,
         fit: Fit::Fill,
         fit_at: (Lp { px: 0.0, pct: 50.0 }, Lp { px: 0.0, pct: 50.0 }),
@@ -922,6 +1069,27 @@ fn areas(toks: &[Tok]) -> Option<GridTemplateAreas<Ident>> {
     Some(GridTemplateAreas { areas: found.into_iter().collect(), row_count: rows.len() as u16, column_count })
 }
 
+/// The blur of a `filter`. The other functions are valid, but nothing draws them.
+fn filter_blur(toks: &[Tok], u: &Units) -> Option<f32> {
+    if word(toks.first()) == "none" {
+        return Some(0.0);
+    }
+    // One blur after another is one with the sum of the variances.
+    let mut variance = 0.0;
+    for tok in toks {
+        let Tok::Func(name, args) = tok else { return None };
+        match &**name {
+            "blur" => {
+                let blur = args.first().map_or(Some(0.0), |t| px(t, u)).filter(|v| *v >= 0.0)?;
+                variance += blur * blur;
+            }
+            "brightness" | "contrast" | "drop-shadow" | "grayscale" | "hue-rotate" | "invert" | "opacity" | "saturate" | "sepia" => {}
+            _ => return None,
+        }
+    }
+    Some(variance.sqrt())
+}
+
 fn shadows(toks: &[Tok], current: Rgba, u: &Units) -> Option<Rc<[Shadow]>> {
     if word(toks.first()) == "none" {
         return Some(Rc::new([]));
@@ -1000,6 +1168,26 @@ fn transform(toks: &[Tok], u: &Units) -> Option<Transform> {
         }
     }
     Some(out)
+}
+
+/// `transform-origin`. A third value is a depth. It is read and has no effect, because a page is flat.
+fn origin(toks: &[Tok], u: &Units) -> Option<(Lp, Lp)> {
+    let (place, depth) = toks.split_at(toks.len().min(2));
+    match depth {
+        [] => {}
+        [z] if small(z, u)?.pct == 0.0 => {}
+        _ => return None,
+    }
+    let across = |t: &Tok| matches!(word(Some(t)), "left" | "right");
+    let down = |t: &Tok| matches!(word(Some(t)), "top" | "bottom");
+    if let [a, b] = place {
+        // Two words can stand in any order. With a length the first value is across.
+        let words = matches!((a, b), (Tok::Ident(_), Tok::Ident(_)));
+        if across(a) && across(b) || down(a) && down(b) || !words && (down(a) || across(b)) {
+            return None;
+        }
+    }
+    position(place, u)
 }
 
 fn family(toks: &[Tok]) -> Rc<str> {
@@ -1093,11 +1281,12 @@ fn set_white_space(text: &mut Text, value: &str) -> Option<()> {
 fn copy(s: &mut Style, from: &Style, prop: Prop) {
     macro_rules! fields { ($($($part:ident).+),*) => {{ $(s.$($part).+ = from.$($part).+.clone();)* }}; }
     match prop {
-        Prop::Display => fields!(outer, layout.display),
+        Prop::Display => fields!(outer, list_item, layout.display),
         Prop::Position => fields!(layout.position),
         Prop::BoxSizing => fields!(layout.box_sizing),
         Prop::Visibility => fields!(text.visible),
         Prop::Opacity => fields!(opacity),
+        Prop::Filter => fields!(blur),
         Prop::ZIndex => fields!(z_index),
         Prop::Isolation => fields!(isolates),
         Prop::Appearance | Prop::WebkitAppearance => fields!(plain),
@@ -1116,7 +1305,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::BorderStyle => fields!(border_look),
         Prop::BorderRadius => fields!(radius),
         Prop::Color => fields!(text.color),
-        Prop::Font => fields!(text.size, text.family, text.weight, text.italic, text.line_height),
+        Prop::Font => fields!(text.size, text.family, text.weight, text.italic, text.line_height, text.features),
         Prop::FontSize => fields!(text.size),
         Prop::FontFamily => fields!(text.family),
         Prop::FontWeight => fields!(text.weight),
@@ -1146,6 +1335,11 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
                 _ => c.set = from.set,
             });
         }
+        Prop::ListStyle => fields!(text.list),
+        Prop::ListStyleType | Prop::ListStylePosition => {
+            let from = from.text.list.as_deref().cloned().unwrap_or_default();
+            lists::change(&mut s.text.list, |l| if prop == Prop::ListStyleType { l.look = from.look } else { l.inside = from.inside });
+        }
         Prop::Background => fields!(background, layers),
         Prop::BackgroundColor => fields!(background),
         Prop::BackgroundImage | Prop::BackgroundPosition | Prop::BackgroundPositionX | Prop::BackgroundPositionY | Prop::BackgroundSize | Prop::BackgroundRepeat | Prop::BackgroundClip => fields!(layers),
@@ -1155,14 +1349,21 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::TextWrapStyle => fields!(text.wrap_style),
         Prop::OverflowWrap => fields!(text.overflow_wrap),
         Prop::WordBreak => fields!(text.breaks),
+        Prop::LineBreak => fields!(text.line_break),
         Prop::BoxShadow => fields!(shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
+        Prop::UserSelect => fields!(text.select),
+        Prop::Cursor => fields!(text.cursor),
         Prop::ObjectFit => fields!(fit),
         Prop::ObjectPosition => fields!(fit_at),
         Prop::Transition | Prop::Animation | Prop::TransitionProperty | Prop::AnimationName => fields!(motion),
         Prop::CaretColor => fields!(text.caret),
+        Prop::ScrollbarColor => fields!(text.bar_color),
+        Prop::ScrollbarWidth => fields!(bar_width),
+        Prop::ColorScheme => fields!(text.scheme),
         Prop::Transform => fields!(transform),
+        Prop::TransformOrigin => fields!(origin),
         Prop::AlignItems => fields!(layout.align_items),
         Prop::JustifyContent => fields!(layout.justify_content),
         _ => {}
@@ -1175,8 +1376,10 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
     if let (1, Tok::Ident(w)) = (toks.len(), first) {
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
-            | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak
-            | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor | Prop::UnderlineOffset);
+            | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak | Prop::LineBreak
+            | Prop::Visibility | Prop::PointerEvents | Prop::UserSelect | Prop::Cursor | Prop::CaretColor | Prop::ScrollbarColor
+            | Prop::ColorScheme | Prop::UnderlineOffset
+            | Prop::ListStyle | Prop::ListStyleType | Prop::ListStylePosition);
         match &**w {
             "inherit" => {
                 copy(s, cx.parent, prop);
@@ -1241,6 +1444,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             };
             s.outer = outer;
             s.layout.display = inner;
+            s.list_item = word(Some(first)) == "list-item";
         }
         Prop::Position => {
             s.layout.position = match word(Some(first)) {
@@ -1257,6 +1461,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::Visibility => s.text.visible = word(Some(first)) == "visible",
         Prop::Opacity => s.opacity = fraction(first, &u)?.clamp(0.0, 1.0),
+        Prop::Filter => s.blur = filter_blur(toks, &u)?,
         Prop::ZIndex => s.z_index = if word(Some(first)) == "auto" { None } else { Some(number(first, &u)? as i32) },
         Prop::Isolation => s.isolates = word(Some(first)) == "isolate",
         Prop::Appearance | Prop::WebkitAppearance => s.plain = word(Some(first)) == "none",
@@ -1395,13 +1600,16 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::FlexDirection => s.layout.flex_direction = flex_direction(word(Some(first)))?,
         Prop::FlexWrap => s.layout.flex_wrap = flex_wrap(word(Some(first)))?,
         Prop::FlexFlow => {
+            // As in every shorthand, a part that is left out goes back to its initial value.
+            let (mut direction, mut wrap) = (FlexDirection::Row, FlexWrap::NoWrap);
             for tok in toks {
                 match (flex_direction(word(Some(tok))), flex_wrap(word(Some(tok)))) {
-                    (Some(d), _) => s.layout.flex_direction = d,
-                    (_, Some(w)) => s.layout.flex_wrap = w,
+                    (Some(d), _) => direction = d,
+                    (_, Some(w)) => wrap = w,
                     _ => return None,
                 }
             }
+            (s.layout.flex_direction, s.layout.flex_wrap) = (direction, wrap);
         }
         Prop::FlexGrow => s.layout.flex_grow = number(at_least_zero(first)?, &u)?.max(0.0),
         Prop::FlexShrink => s.layout.flex_shrink = number(at_least_zero(first)?, &u)?.max(0.0),
@@ -1474,27 +1682,28 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::GridRowStart => s.layout.grid_row.start = placement(toks)?,
         Prop::GridRowEnd => s.layout.grid_row.end = placement(toks)?,
         Prop::Color => s.text.color = color(first, cx.parent.text.color, &u)?,
+        // `inherit` and `initial` never come here: `copy` has answered them.
         Prop::Font => {
+            let (mut slanted, mut heavy, mut height) = (false, 400, LineHeight::Normal);
             for (index, tok) in toks.iter().enumerate() {
                 if let Some(size) = font_size(tok, cx.parent.text.size, &u) {
-                    s.text.size = size;
                     let mut rest = index + 1;
                     if toks.get(rest) == Some(&Tok::Slash) {
-                        s.text.line_height = line_height(toks.get(rest + 1)?, &Units { em: size, ..u })?;
+                        height = line_height(toks.get(rest + 1)?, &Units { em: size, ..u })?;
                         rest += 2;
                     }
                     s.text.family = family(&toks[rest..]);
-                    break;
+                    (s.text.size, s.text.line_height, s.text.weight, s.text.italic, s.text.features) = (size, height, heavy, slanted, 0);
+                    return Some(());
                 }
                 match word(Some(tok)) {
-                    "italic" | "oblique" => s.text.italic = true,
-                    _ => {
-                        if let Some(w) = weight(tok, cx.parent.text.weight, &u) {
-                            s.text.weight = w;
-                        }
-                    }
+                    "italic" | "oblique" => slanted = true,
+                    // It stands for any of the parts before the size.
+                    "normal" => {}
+                    _ => heavy = weight(tok, cx.parent.text.weight, &u).unwrap_or(heavy),
                 }
             }
+            return None;
         }
         Prop::FontSize => s.text.size = font_size(first, cx.parent.text.size, &u)?,
         Prop::FontFamily => s.text.family = family(toks),
@@ -1557,6 +1766,17 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 _ => return None,
             }
         }
+        Prop::LineBreak => {
+            use crate::host::line_break as rule;
+            s.text.line_break = match word(Some(first)) {
+                // A break at any letter is not here yet.
+                "auto" | "anywhere" => 0,
+                "loose" => rule::LOOSE,
+                "normal" => rule::NORMAL,
+                "strict" => rule::STRICT,
+                _ => return None,
+            };
+        }
         Prop::WordBreak => {
             s.text.breaks = match word(Some(first)) {
                 "normal" | "auto-phrase" => WordBreak::Normal,
@@ -1599,6 +1819,18 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 "super" => VAlign::Shift(0.34 * u.em),
                 _ => VAlign::Shift(px(first, &u)?),
             }
+        }
+        Prop::ListStyle => {
+            let next = lists::list(toks);
+            lists::change(&mut s.text.list, |l| *l = next);
+        }
+        Prop::ListStyleType => {
+            let look = lists::look(first)?;
+            lists::change(&mut s.text.list, |l| l.look = look);
+        }
+        Prop::ListStylePosition => {
+            let inside = word(Some(first)) == "inside";
+            lists::change(&mut s.text.list, |l| l.inside = inside);
         }
         Prop::CounterReset => {
             let list = counters::list(toks, 0)?;
@@ -1690,15 +1922,17 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::BoxShadow => s.shadows = shadows(toks, current, &u)?,
         Prop::Outline => {
+            let (mut width, mut on, mut paint) = (3.0, false, current);
             for tok in toks {
                 if let Some(w) = wide(tok) {
-                    s.outline_width = w;
-                } else if let Some(on) = line_style(tok) {
-                    s.outline_on = on.shows();
+                    width = w;
+                } else if let Some(look) = line_style(tok) {
+                    on = look.shows();
                 } else {
-                    s.outline_color = color(tok, current, &u)?;
+                    paint = color(tok, current, &u)?;
                 }
             }
+            (s.outline_width, s.outline_on, s.outline_color) = (width, on, paint);
         }
         Prop::OutlineWidth => s.outline_width = wide(first)?,
         Prop::OutlineStyle => s.outline_on = line_style(first)?.shows(),
@@ -1708,6 +1942,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             s.transform = transform(toks, &u)?;
             mark(s, 1);
         }
+        Prop::TransformOrigin => s.origin = origin(toks, &u)?,
         Prop::Translate => {
             mark(s, 2);
             s.translate = if word(Some(first)) == "none" {
@@ -1756,7 +1991,38 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::ScrollBehavior => s.smooth_scroll = word(Some(first)) == "smooth",
         Prop::CaretColor => s.text.caret = if word(Some(first)) == "auto" { None } else { Some(paint(first)?) },
+        Prop::ScrollbarColor => {
+            s.text.bar_color = match toks {
+                [Tok::Ident(name)] if &**name == "auto" => None,
+                [thumb, track] => {
+                    color(thumb, current, &u)?;
+                    color(track, current, &u)?;
+                    Some(Rc::new([thumb.clone(), track.clone()]))
+                }
+                _ => return None,
+            }
+        }
+        Prop::ScrollbarWidth => s.bar_width = BAR_WIDTHS.iter().position(|known| *known == word(Some(first)))? as u8,
+        Prop::ColorScheme => {
+            let has = |name: &str| toks.iter().any(|t| word(Some(t)) == name);
+            s.text.scheme = match (has("light"), has("dark")) {
+                (true, true) => Scheme::Both,
+                (true, false) => Scheme::Light,
+                (false, true) => Scheme::Dark,
+                (false, false) => Scheme::Normal,
+            }
+        }
         Prop::PointerEvents => s.text.pointer_events = word(Some(first)) != "none",
+        Prop::UserSelect => s.text.select = USER_SELECT.iter().position(|known| *known == word(Some(first)))? as u8,
+        Prop::Cursor => {
+            // Pictures of a page are not used, only the keyword that has to follow them.
+            let mut parts: Vec<&[Tok]> = crate::value::split_commas(toks).collect();
+            let [Tok::Ident(name)] = parts.pop()? else { return None };
+            if !parts.iter().all(|p| matches!(p, [Tok::Func(..)] | [Tok::Func(..), Tok::Num(_), Tok::Num(_)])) {
+                return None;
+            }
+            s.text.cursor = CURSORS.iter().position(|(known, _)| *known == &**name)? as u8;
+        }
         Prop::ObjectFit => {
             s.fit = match word(Some(first)) {
                 "fill" => Fit::Fill,
@@ -1819,6 +2085,7 @@ pub fn finish(s: &mut Style, blockified: bool, ratio: f32) {
     s.outline_width = whole_pixels(s.outline_width, ratio);
     if s.outer == Outer::Inline && (blockified || s.layout.position.is_out_of_flow()) {
         s.outer = Outer::Block;
+        s.was_inline = !blockified;
     }
     let border = |i: usize| if s.border_look[i].shows() { s.border_width[i] } else { 0.0 };
     let from = LengthPercentage::from_length::<f32>;
@@ -1840,16 +2107,20 @@ pub fn finish(s: &mut Style, blockified: bool, ratio: f32) {
         s.text.lines = None;
     }
     if s.decoration.lines != 0 {
-        let own = own_line(s);
+        let own = own_line(s, ratio);
         s.text.lines = Some(s.text.lines.iter().flat_map(|l| l.iter()).copied().chain([own]).collect());
     }
 }
 
-fn own_line(s: &Style) -> TextLine {
-    // The automatic values of Chrome.
-    let thickness = s.decoration.thickness.unwrap_or(s.text.size / 10.0).clamp(1.0, 1.0e3);
-    let offset = s.text.underline_offset.map_or((thickness / 2.0).ceil().max(1.0), |v| v.clamp(-1.0e4, 1.0e4).round());
-    TextLine { lines: s.decoration.lines, color: s.decoration.color.unwrap_or(s.text.color), thickness, offset }
+fn own_line(s: &Style, ratio: f32) -> TextLine {
+    // As in Chrome: whole pixels of the screen, and only the automatic thickness is rounded down. The small part keeps
+    // a value that is whole already.
+    let exact = (s.decoration.thickness.unwrap_or(s.text.size / 10.0) * ratio).clamp(1.0, 1.0e4);
+    let automatic = s.decoration.thickness.is_none();
+    let thickness = if automatic { (exact + 0.001).floor() } else { exact.round() };
+    let exact = if automatic { exact } else { thickness };
+    let offset = s.text.underline_offset.map_or((exact / 2.0 - 0.001).ceil(), |v| (v * ratio).clamp(-1.0e5, 1.0e5).round());
+    TextLine { lines: s.decoration.lines, color: s.decoration.color.unwrap_or(s.text.color), thickness: thickness / ratio, offset: offset / ratio, half: exact / 2.0 / ratio }
 }
 
 /// The colour of the text moved, and that of its lines with it.
@@ -1857,9 +2128,9 @@ pub fn recolour_lines(s: &mut Style) {
     if s.decoration.lines == 0 || s.decoration.color.is_some() {
         return;
     }
-    let own = own_line(s);
+    let color = s.text.color;
     if let Some(last) = s.text.lines.as_mut().and_then(|lines| Rc::make_mut(lines).last_mut()) {
-        *last = own;
+        last.color = color;
     }
 }
 

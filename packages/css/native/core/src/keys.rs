@@ -74,6 +74,13 @@ impl Key {
         Key { key, code: code.unwrap_or_default(), repeat, modifiers, text }
     }
 
+    /// Cmd and a letter on Apple systems, Ctrl and a letter elsewhere.
+    pub fn is_command(&self) -> bool {
+        let m = self.modifiers;
+        let held = if cfg!(target_vendor = "apple") { m.meta && !m.ctrl } else { m.ctrl && !m.alt };
+        held && self.key.chars().count() == 1
+    }
+
     pub fn is_modifier(&self) -> bool {
         matches!(&*self.key, "Shift" | "Control" | "Meta" | "Alt" | "CapsLock")
     }

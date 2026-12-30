@@ -9,7 +9,7 @@ pub struct Run<'a> {
     pub size: f32,
     pub letter_spacing: f32,
     pub width: f32,
-    /// Bits of `features`, or one of `object` for an inline object.
+    /// Bits of `features`, `line_break` and `hold`, or one of `object` for an inline object.
     pub features: u32,
 }
 
@@ -30,6 +30,22 @@ pub mod features {
     pub const FRACTIONS: u32 = 32;
     pub const STACKED_FRACTIONS: u32 = 64;
     pub const ORDINAL: u32 = 128;
+}
+
+/// `line-break`, in the bits of `Run::features` after those of the font. None is `auto`.
+pub mod line_break {
+    pub const LOOSE: u32 = 256;
+    pub const NORMAL: u32 = 512;
+    pub const STRICT: u32 = 1024;
+}
+
+/// Where a text inside of another one has its own `white-space`, in the bits after those of `line_break`. An inline object
+/// has the second one too.
+pub mod hold {
+    /// No line ends in this run.
+    pub const INSIDE: u32 = 2048;
+    /// No line ends between this run and the one before it.
+    pub const BEFORE: u32 = 4096;
 }
 
 /// A part of one line that belongs to one run.
@@ -65,13 +81,16 @@ pub struct BoxPaint {
     pub spread: f32,
     /// Only the shadow of the box, with the colour in `fill`.
     pub shadow: bool,
+    /// The shadow does not show inside the box that throws it, whose top left corner is at `from`.
+    pub hollow: bool,
+    pub from: [f32; 2],
 }
 
 impl BoxPaint {
     /// A box that shows nothing yet.
     pub fn plain(size: [f32; 2]) -> BoxPaint {
         let none = Rgba::TRANSPARENT;
-        BoxPaint { x: 0.0, y: 0.0, w: size[0], h: size[1], radius: [[0.0; 2]; 4], fill: none, border: [0.0; 4], border_color: [none; 4], blur: 0.0, spread: 0.0, shadow: false }
+        BoxPaint { x: 0.0, y: 0.0, w: size[0], h: size[1], radius: [[0.0; 2]; 4], fill: none, border: [0.0; 4], border_color: [none; 4], blur: 0.0, spread: 0.0, shadow: false, hollow: false, from: [0.0; 2] }
     }
 }
 
@@ -91,6 +110,8 @@ pub struct ItemState {
     pub masked: u32,
     /// The content moves by the negative of this.
     pub scroll: [f32; 2],
+    /// 1 for an item that is in the box of `parent` and not in its content: above all of it, not moved and not cut with it.
+    pub above: u32,
 }
 
 /// What the drawing that follows belongs to.
@@ -100,6 +121,8 @@ pub mod mask {
     pub const ITEM: u32 = 1;
     /// The shape that cuts the content.
     pub const CONTENT: u32 = 2;
+    /// No mask, but the content itself: boxes that are cut off and scroll with the text.
+    pub const INSIDE: u32 = 3;
 }
 
 pub mod wrap {
@@ -148,6 +171,10 @@ pub trait Host {
     fn caret_x(&mut self, seg: u32, character: u32) -> f32;
     /// The caret position nearest to `x`, in characters.
     fn hit_char(&mut self, seg: u32, x: f32) -> u32;
+    /// The same for a part that `cut` made shorter, as if all of its `count` characters were still there.
+    fn hit_whole(&mut self, seg: u32, count: u32, x: f32) -> u32;
+    /// Left and right of the characters `start..end` of a committed part. Text in two directions can have several of them.
+    fn selection(&mut self, seg: u32, start: u32, end: u32) -> Vec<[f32; 2]>;
     /// Ends of the characters as the user sees them, or pairs of start and end of the words.
     fn breaks(&mut self, text: &str, words: bool) -> Vec<u32>;
     fn clipboard_get(&mut self) -> String;
@@ -159,6 +186,8 @@ pub trait Host {
     fn new_item(&mut self) -> u32;
     fn free_item(&mut self, item: u32);
     fn update_item(&mut self, item: u32, state: &ItemState);
+    /// Draws the item with all that is in it, or not. A new item shows.
+    fn show_item(&mut self, item: u32, shows: bool);
     fn clear_item(&mut self, item: u32);
     fn draw_box(&mut self, item: u32, paint: &BoxPaint);
     /// A filled shape with straight edges: x and y of each corner.
@@ -168,12 +197,15 @@ pub trait Host {
     /// An SVG document. With a `tone` only its alpha counts, in that colour. Its size is in pixels of the screen.
     /// One that `moves` is another one in the next frame, so it is not worth keeping.
     fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>, moves: bool);
-    /// Starts and ends the drawing of the mask of an item with `masked`: boxes, meshes and SVG documents.
+    /// Says where the next boxes, meshes and SVG documents go: to a mask of an item with `masked`, or into its content.
     fn mask(&mut self, item: u32, part: u32);
     /// A plain rectangle in the content, over what was drawn before.
     fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);
     /// A picture that the host has for a node. `part` is the visible part of it: x, y, width and height from 0 to 1.
     fn draw_picture(&mut self, item: u32, node: u32, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]);
+    /// The same picture over its own box, both blurred together. `blur` is the standard deviation. Without a picture to see,
+    /// `rect` is empty. The host never shows the sharp picture, also not while it prepares the other one.
+    fn draw_blurred(&mut self, item: u32, node: u32, blur: f32, plain: &BoxPaint, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]);
     /// The node is gone: the host forgets its picture and its control.
     fn let_go(&mut self, node: u32);
     fn draw_text(&mut self, item: u32, seg: u32, x: f32, baseline: f32, color: Rgba);

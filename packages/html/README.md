@@ -10,6 +10,14 @@ ZIP so `addons/godot_js_runtime/godot_js_runtime.gdextension` exists before laun
 
 See the repository [compatibility checklist](../../docs/compatibility.md) for current component support status, platform caveats, and known spec differences.
 
+## Installation
+
+`npx vue-godot create my-app --html` makes a project with this package set up. To add it by hand:
+
+```bash
+npm install @vue-godot/html
+```
+
 ## Motivation
 
 Vue-Godot serves two audiences:
@@ -137,7 +145,7 @@ thrown error. Data URIs appear by MIME type only.
 
 ### CSS: Godot-native container mapping (not a JS layout engine)
 
-Rather than embedding a layout engine like Yoga, we map a CSS flexbox subset to Godot's native container system. This gives us GPU-side layout computed in C++ and a scene tree that game developers can inspect in the Godot editor.
+Rather than embedding a layout engine like Yoga, we map a CSS flexbox subset to Godot's native container system. This gives us layout computed in C++ and a scene tree that game developers can inspect in the Godot editor.
 
 | CSS                                              | Godot Node                                                              |
 | ------------------------------------------------ | ----------------------------------------------------------------------- |
@@ -194,7 +202,7 @@ subset.
 </Div>
 ```
 
-This is intentionally a subset — not full CSS. We cover the 80% of layouts that real apps need (flex rows, columns, wrapping, grid) using Godot's own layout engine. If the remaining 20% becomes a bottleneck, a JS layout engine (Yoga/Taffy) can be added later without changing the component API.
+This is intentionally a subset — not full CSS. We cover the 80% of layouts that real apps need (flex rows, columns, wrapping, grid) using Godot's own layout engine. For the CSS of a web page there is a separate prototype: [`@vue-godot/dom`](../dom/README.md) on the native engine of [`@vue-godot/css`](../css/README.md). It does not use these components.
 
 Color values support hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), named CSS colors, `rgb()` / `rgba()`, and `hsl()` / `hsla()`.
 
@@ -205,7 +213,7 @@ Inline style inputs are intentionally limited to the Godot-backed subset below. 
 | Style prop                                                                                                         | Godot behavior                                                                                                                                                                                                                                      |
 | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `display`                                                                                                          | `none` maps to `visible = false`; `flex` and `grid` affect `<Div>` container selection.                                                                                                                                                             |
-| `flexDirection`                                                                                                    | Chooses row/column containers for `<Div>` and content wrappers.                                                                                                                                                                                     |
+| `flexDirection`                                                                                                    | Chooses row/column containers for `<Div>` and content wrappers. The default of a `<Div>` is `row`, or `column` with a preset of `defaultStyles`; `<Form>`, `<Label>`, `<Screen>` and `<VirtualList>` use `column`.                                  |
 | `flexWrap`                                                                                                         | Chooses flow containers for wrapping `<Div>` layouts.                                                                                                                                                                                               |
 | `justifyContent`                                                                                                   | Maps supported containers to Godot `alignment`.                                                                                                                                                                                                     |
 | `alignItems`                                                                                                       | Provides the default child cross-axis size flag in `<Div>`.                                                                                                                                                                                         |
@@ -302,9 +310,9 @@ Percent `width` and `height` values map to Godot `Control` anchors from the top-
 
 ### CSS-like themes and stylesheets
 
-`htmlPlugin` accepts an opt-in CSS-like style context. Existing
-`app.use(htmlPlugin)` behavior remains the default; no preset or stylesheet is
-registered unless you pass options.
+`htmlPlugin` accepts an opt-in CSS-like style context. Without options,
+`app.use(htmlPlugin)` uses no preset and no theme, and only the stylesheets
+that the Vite plugin below or `registerHtmlStyleSheet()` registered.
 
 ```ts
 import {
@@ -370,15 +378,32 @@ app.use(htmlPlugin, { styleContext })
 refreshHtmlStyleContextViewport(styleContext)
 ```
 
+`htmlPlugin` and `createHtmlStyleContext()` take the same options:
+
+| Option                         | Default              | Description                                                                 |
+| ------------------------------ | -------------------- | --------------------------------------------------------------------------- |
+| `defaultStyles`                | `'none'`             | Built-in preset: `'none'`, `'browser'`, or `'native-app'`                   |
+| `theme`                        | none                 | A theme from `defineHtmlTheme()`, or its definition                         |
+| `stylesheets`                  | `[]`                 | Stylesheets from `createHtmlStyleSheet()`, or CSS text                      |
+| `includeRegisteredStylesheets` | `true`               | Also uses the registered stylesheets; they come before `stylesheets`        |
+| `viewport`                     | size of the window   | The size that media queries ask for first                                   |
+| `warnUnsupportedCss`           | `true`               | Logs CSS that is not supported                                              |
+| `styleContext`                 | a new one            | A context of `createHtmlStyleContext()`; the other options are then ignored |
+
+A theme token gets the name of its path, in kebab case: `tokens.color.primary`
+is `--color-primary`, and `tokens.spacing.cardGap` is `--spacing-card-gap`.
+
 Apps built with Vite can also install the CSS collector and import global CSS
 directly:
 
 ```ts
 // vue/vite.config.ts
+import vue from '@vitejs/plugin-vue'
 import { vueGodotHtmlCss } from '@vue-godot/html/vite'
+import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [vueGodotHtmlCss(), vue()],
+  plugins: [vueGodotHtmlCss(), vue(/* see "Lowercase tag compatibility" */)],
 })
 ```
 
@@ -390,7 +415,11 @@ import './app.css'
 The Vite plugin rewrites `.css` imports into stylesheet registration modules
 and emits build-time `[vue-godot/html/css]` warnings with source file and line
 information. `.module.css` imports return a simple class-name map while still
-registering the stylesheet.
+registering the stylesheet. `vueGodotHtmlCss({ include, exclude })` takes two
+regular expressions for the paths of the `.css` files to collect.
+
+During `npm run dev` a saved style sheet changes the open app at once, and all state stays: see
+[hot update](../../docs/hot-update.md). A change of a `.module.css` file starts the components that import it again.
 
 The resolver merges styles from weakest to strongest: built-in preset,
 structured theme component defaults, registered stylesheet rules, active state
@@ -405,16 +434,30 @@ Supported selectors are intentionally small: `:root`, type selectors
 `:read-only`, and `:selected`. Unsupported selectors and at-rules emit
 deduplicated `[vue-godot/html/css]` warnings.
 
+Utility classes work when they are in a registered stylesheet, have a plain name
+(letters, digits, `-` and `_`), and use supported properties. Names such as
+`md:p-4` or `w-1/2` are not supported, so Tailwind CSS does not work here; use
+[`@vue-godot/css`](../css/README.md) for it.
+
 Stylesheet declarations use the same documented `HtmlStyle` property subset as
 inline styles. CSS variables are global theme tokens only: `:root` custom
 properties and structured theme tokens can be used through `var(--token,
-fallback)`. Browser CSSOM, computed style reads, per-node custom-property
-inheritance, and scoped SFC styles are not implemented. Global `.css` imports
-are supported through `@vue-godot/html/vite`.
+fallback)` in stylesheets, but not in inline styles or in the component styles
+of a theme. `:root` inside `@media` is not supported. Browser CSSOM, computed
+style reads, and per-node custom-property inheritance are not implemented.
+`<style>` blocks of a `.vue` file, scoped or not, are not collected: import a
+`.css` file instead.
 Supported media queries are limited to `min-width`, `max-width`, `min-height`,
 `max-height`, and `orientation`; call `refreshHtmlStyleContextViewport()` from
 a Godot resize signal when an app needs responsive class rules to re-resolve
 after the window crosses a viewport bucket.
+
+`:hover`, `:focus` and `:focus-visible` work on `<A>`, `<Button>`, `<Form>` and
+`<Pressable>`, and `:active` on all of these but `<Form>`. `:focus` of a
+`<Form>` is for the form itself, not for a field in it. Unlike in a browser,
+`:hover` ends while the mouse is over a control inside that takes the mouse,
+such as an `<Input>` in a `<Form>`. A `color` in a rule with a state changes
+the text of an `<A>` in that state.
 
 `defaultStyles` can be `'none'`, `'browser'`, or `'native-app'`. The browser
 preset provides conservative web-like defaults for migration demos. The
@@ -476,16 +519,14 @@ pipeline; it only uses `CameraServer` feeds that Godot already reports.
 
 ### Microphone capture UI non-goal
 
-`@vue-godot/html` does not provide a microphone capture component such as `<MicrophoneRecorder>` for the current beta. `<Audio>` is playback-only.
+`@vue-godot/html` does not provide a microphone capture component such as `<MicrophoneRecorder>`. `<Audio>` is playback-only.
 
-Use `navigator.mediaDevices.getUserMedia({ audio: true })` through a registered `@vue-godot/device` `MediaDevicesAdapter` when an app needs microphone input. Native plugins or app-specific adapters still own permission prompts, capture format, recording/encoding, storage, and platform resource cleanup. See `docs/permissions.md` and `docs/plugins.md` for the adapter and export setup.
+Use `navigator.mediaDevices.getUserMedia({ audio: true })` when an app needs microphone input. It needs a registered `@vue-godot/device` `MediaDevicesAdapter`: `@vue-godot/android`, `@vue-godot/ios`, and `@vue-godot/desktop` bring one, or write your own. Recording, encoding, and storage are up to the app. See [permissions](../../docs/permissions.md) and [plugins](../../docs/plugins.md) for the adapter and export setup.
 
 ### Screen-reader accessibility is unsupported
 
 `@vue-godot/html` does not expose ARIA-style labels, descriptions, roles, live
-regions, or an accessibility tree. Tooltip text is not a screen-reader semantic,
-so earlier tooltip-backed compatibility props were removed rather than presenting
-them as accessibility support.
+regions, or an accessibility tree. Tooltip text is not a screen-reader semantic.
 
 Godot has native screen-reader metadata on every `Control`
 (`accessibility_name`, `accessibility_description`, `accessibility_live`), but
@@ -497,6 +538,8 @@ TalkBack, VoiceOver, or desktop screen readers by itself.
 ### Focus Management
 
 Focusable controls (`<A>`, `<Button>`, `<Form>`, `<Input>`, `<Pressable>`, `<Select>`, `<Switch>`, and `<Textarea>`) accept `autoFocus` and `autofocus`. When enabled, the component calls Godot `grab_focus()` on the mounted backing node. Disabled controls skip auto-focus.
+
+An `<A>` takes the focus from a click, Tab and the arrow keys, as a link in a browser does, and `ui_accept` clicks it. The `LinkButton` of Godot takes it only for a screen reader; `:focus_mode="Control.FocusMode.FOCUS_ACCESSIBILITY"` on the `<A>` gives that back.
 
 The same controls also accept Godot focus graph NodePath strings: `focusNext`, `focusPrevious`, `focusNeighborLeft`, `focusNeighborTop`, `focusNeighborRight`, and `focusNeighborBottom`. These map to `focus_next`, `focus_previous`, and directional `focus_neighbor_*` props, so keyboard Tab traversal and controller/D-pad traversal can be made explicit.
 
@@ -532,7 +575,7 @@ Use explicit focus graph props for predictable traversal:
 </Button>
 ```
 
-Use Godot project input actions for shortcuts. Focused `<Pressable>` controls activate from `gui_input`; focused `<Form>` emits `submit` from `ui_accept` and optional `reset` from `ui_cancel`. For escape/back behavior, route `ui_cancel` to the current screen's `back()` handler, or handle Android/system back at the Godot project layer and call the same navigation function.
+Use Godot project input actions for shortcuts. A focused `<Pressable>`, `<Button>` or `<A>` is pressed by `ui_accept`; a focused `<Form>` emits `submit` from `ui_accept` and optional `reset` from `ui_cancel`. A key that is held does it once. In Godot 4.8 `ui_accept` is Enter and Space and `ui_cancel` is Escape; for a gamepad, add its button to `ui_accept` in the input map of the project. For escape/back behavior, route `ui_cancel` to the current screen's `back()` handler, or handle Android/system back at the Godot project layer and call the same navigation function.
 
 ```vue
 <Form :reset-on-cancel="true" @submit="save" @reset="back">
@@ -563,7 +606,7 @@ HTML-like components are Godot nodes, not browser DOM elements. The current inpu
 | `<Form>`                 | `PanelContainer` plus inner `<Div>`                                                        | `disabled`, `submitOnAccept`, `resetOnCancel`, `contentStyle`                                                   |
 | `<CameraView>`           | `TextureRect` with `CameraTexture`                                                         | `feedId`, `feedIndex`, `active`, `whichFeed`, `style`                                                           |
 | `<Canvas>`               | `Control`                                                                                  | `width`, `height`, `style`, template ref                                                                        |
-| `<Img>`                  | `TextureRect`                                                                              | `src`, `cacheKey`, `maxWidth`, `maxHeight`, `decodeFit`, `cropPosition`, `mipmaps`, `style` (`width`, `height`, `objectFit`, `objectPosition`, `display`) |
+| `<Img>`                  | `TextureRect`                                                                              | `src`, `cacheKey`, `maxWidth`, `maxHeight`, `decodeFit`, `cropPosition`, `mipmaps`, `style` (`width`, `height`, `objectFit`, `objectPosition`, `display`), `@error` |
 | `<KeyboardAvoidingView>` | `MarginContainer` / `PanelContainer`                                                       | `behavior`, `keyboardVerticalOffset`, `fallbackKeyboardHeight`, `contentStyle`                                  |
 | `<Label>`                | `Label` / inner `<Div>` wrapper                                                            | `text`, `required`, `requiredIndicator`, `contentStyle`                                                         |
 | `<Modal>`                | `Window`                                                                                   | `v-model`, `title`, `width`, `height`, `trapFocus`, `restoreFocus`                                              |
@@ -572,15 +615,16 @@ HTML-like components are Godot nodes, not browser DOM elements. The current inpu
 | `<Progress>`             | `ProgressBar`                                                                              | `value`, `min`, `max`, `indeterminate`, `showPercentage`                                                        |
 | `<SafeAreaView>`         | `MarginContainer` / `PanelContainer`                                                       | `edges`, `fallbackInsets`, `contentStyle`                                                                       |
 | `<Screen>`               | `Control` / `PanelContainer` plus inner `<Div>`                                            | `visible`, `fullRect`, `contentStyle`                                                                           |
+| `<Screen3D>`             | `MeshInstance3D` with a `SubViewport`                                                      | `resolution`, `width`, `mesh`, `target`, `transparent`, `keyboard`, `@keyboard`, template ref                   |
 | `<ScreenStack>`          | `<Screen>` plus active named slot                                                          | `v-model`, `routes`, `initialRouteName`, `contentStyle`                                                         |
 | `<ScrollView>`           | `ScrollContainer`                                                                          | `horizontal`, `vertical`, `scrollbarMode`, `contentStyle`                                                       |
 | `<VirtualList>`          | `ScrollContainer` plus spacer `Control` nodes                                              | `items`, `itemHeight`, `height`, `overscan`, slot props                                                         |
 | `<Span>`                 | `Label`                                                                                    | text content, `style`                                                                                           |
 | `<Switch>`               | `CheckButton`                                                                              | `v-model`, `label`, `disabled`, `style`                                                                         |
 | `<Button>`               | `Button`                                                                                   | `@click`, `disabled`, `style`, shared focus/touch props                                                         |
-| `<Input>`                | `LineEdit` / `CheckBox` / `HSlider`                                                        | `type`, `v-model`, `placeholder`, `readonly`, `disabled`, `label`, `name`, `value`, `min`/`max`/`step`, `style` |
+| `<Input>`                | `LineEdit` / `CheckBox` / `HSlider`                                                        | `type`, `v-model`, `placeholder`, `maxLength`, `readonly`, `disabled`, `label`, `name`, `value`, `min`/`max`/`step`, `style` |
 | `<Textarea>`             | `TextEdit`                                                                                 | `v-model`, `placeholder`, `disabled`, `readonly`, `rows`, `cols`, `style`                                       |
-| `<Select>`               | `OptionButton`                                                                             | `v-model`, `<Option value disabled selected>`, `style`, shared focus/touch props                                |
+| `<Select>`               | `OptionButton`                                                                             | `v-model`, `<Option>` children (`value`, `disabled`, `selected`), `@change` (the index), `style`, shared focus/touch props |
 | `<Video>`                | `VideoStreamPlayer`                                                                        | `src`, `autoplay`, `loop`, `muted`, `volume`, `style`, `@ended`                                                 |
 | `<Audio>`                | `AudioStreamPlayer`                                                                        | `src`, `autoplay`, `loop`, `muted`, `volume`, `@ended`                                                          |
 | `<Svg>`                  | `TextureRect` (SVG resource)                                                               | `src`, `scale`, `style`                                                                                         |
@@ -590,24 +634,28 @@ HTML-like components are Godot nodes, not browser DOM elements. The current inpu
 
 | API                                                                                                                                                                                                                                                                                                                                                       | Description                                                                                                                                                                   |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| HTML-like components (`A`, `ActivityIndicator`, `Audio`, `Button`, `CameraView`, `Canvas`, `Dialog`, `Div`, `Form`, `Img`, `Input`, `KeyboardAvoidingView`, `Label`, `Modal`, `Option`, `Overlay`, `Pressable`, `Progress`, `SafeAreaView`, `Screen`, `ScreenStack`, `ScrollView`, `Select`, `Span`, `Svg`, `Switch`, `Textarea`, `Video`, `VirtualList`) | Vue components backed by Godot nodes                                                                                                                                          |
+| HTML-like components (`A`, `ActivityIndicator`, `Audio`, `Button`, `CameraView`, `Canvas`, `Dialog`, `Div`, `Form`, `Img`, `Input`, `KeyboardAvoidingView`, `Label`, `Modal`, `Option`, `Overlay`, `Pressable`, `Progress`, `SafeAreaView`, `Screen`, `Screen3D`, `ScreenStack`, `ScrollView`, `Select`, `Span`, `Svg`, `Switch`, `Textarea`, `Video`, `VirtualList`) | Vue components backed by Godot nodes                                                                                                                                          |
 | Shared focus props (`autoFocus`, `autofocus`, `focusNext`, `focusPrevious`, `focusNeighbor*`)                                                                                                                                                                                                                                                             | Mount-time focus and explicit Godot focus graph traversal for focusable controls                                                                                              |
 | Shared touch target prop (`minTouchTarget`)                                                                                                                                                                                                                                                                                                               | Minimum Godot Control hit size for focusable controls                                                                                                                         |
-| `listCameraFeeds`, `onCameraFeedsUpdated`, `resolveCameraFeedId`, `createCameraTexture`, `deactivateCameraTexture`                                                                                                                                                                                                                                                                | Camera feed discovery, `CameraTexture` creation, and explicit feed teardown helpers for Godot `CameraServer`                                                                  |
+| `listCameraFeeds`, `onCameraFeedsUpdated`, `resolveCameraFeedId`, `createCameraTexture`, `deactivateCameraTexture`, `captureCameraImage`, `captureCameraTextureImage` | Camera feed discovery, `CameraTexture` creation, explicit feed teardown, and snapshots for Godot `CameraServer` |
 | `loadTexture`, `fetchRemoteTexture`, `createTextureFromBuffer`, `loadTextureFromBinary`, `computeBoundedDimensions`, `computeCoverCropPlan`, `configureRemoteTextureConcurrency`, `DEFAULT_MAX_CONCURRENT_REMOTE_LOADS` | Texture loading behind `<Img>` and `backgroundImage`: Godot paths, data and blob URIs, remote URLs (through the remote texture cache; `{ cacheKey, maxWidth, maxHeight, fit, cropPosition, mipmaps }`, bounded concurrency) |
+| `loadAudioStream`, `fetchRemoteAudioStream`, `createAudioStreamFromBuffer`, `loadStream`, `fetchRemoteStream`, `createStreamFromBuffer` | Loading behind `<Audio>` and `<Video>` |
+| `resolveAssetPath`, `classifySource`, `parseDataUri` | How `src` values are read: a `res://` path, a data or blob URI, or a remote URL |
 | `configureRemoteTextureCache`, `clearRemoteTextureCache`, `getRemoteTextureCacheStats`, `DEFAULT_REMOTE_TEXTURE_CACHE_LIMITS`                                                                                                                                                                                                                             | In-memory cache of decoded remote textures for one run: shared requests in flight, LRU bounds by count and bytes, clearing, counters                                          |
 | `htmlPlugin`                                                                                                                                                                                                                                                                                                                                              | Registers all HTML-like components globally in PascalCase and lowercase                                                                                                       |
-| `htmlTags`                                                                                                                                                                                                                                                                                                                                                | Lowercase tag-name list for Vue compiler `isCustomElement` configuration                                                                                                      |
+| `htmlTags` | Lowercase names of the components. `vite.config.ts` cannot import it, see [below](#lowercase-tag-compatibility-migrating-existing-spas) |
 | `registerFontFamily`, `unregisterFontFamily`, `parseFontFamilyList`                                                                                                                                                                                                                                                                                       | Registers CSS `fontFamily` names to local Godot font resources and parses CSS fallback lists                                                                                  |
+| `parseHexColor` | Reads a CSS color of any supported format as Godot `r,g,b,a` text, or gives `null` |
 | `setHtmlFontScale`, `getHtmlFontScale`                                                                                                                                                                                                                                                                                                                    | Sets or reads the process-wide multiplier applied to explicit numeric `fontSize` values                                                                                       |
 | `parseHtmlStyle`, `normalizeHtmlStyle`                                                                                                                                                                                                                                                                                                                    | Parses CSS declaration strings and normalizes object/string/array style inputs to `HtmlStyle`                                                                                 |
 | `defineHtmlTheme`, `createHtmlTheme`                                                                                                                                                                                                                                                                                                                      | Defines structured theme tokens, component defaults, and state styles for `htmlPlugin`                                                                                        |
 | `createHtmlStyleSheet`                                                                                                                                                                                                                                                                                                                                    | Parses explicit CSS-like stylesheet text with root tokens, type/class selectors, state pseudo-classes, and limited media queries                                              |
 | `registerHtmlStyleSheet`, `clearRegisteredHtmlStyleSheetsForTests`                                                                                                                                                                                                                                                                                        | Registers globally collected stylesheets before `htmlPlugin` creates a style context                                                                                          |
-| `createHtmlStyleContext`, `resolveHtmlComponentStyle`, `normalizeHtmlClassList`                                                                                                                                                                                                                                                                           | Shared resolver utilities for tests, advanced integrations, and class/style diagnostics                                                                                       |
+| `createHtmlStyleContext`, `useHtmlStyleContext`, `resolveHtmlComponentStyle`, `normalizeHtmlClassList`                                                                                                                                                                                                                                                                           | Shared resolver utilities for tests, advanced integrations, and class/style diagnostics                                                                                       |
 | `readHtmlViewportSize`, `refreshHtmlStyleContextViewport`                                                                                                                                                                                                                                                                                                 | Reads Godot window metrics and refreshes responsive stylesheet viewport buckets                                                                                               |
 | `clearHtmlCssWarningsForTests`                                                                                                                                                                                                                                                                                                                            | Clears deduplicated CSS warning state for unit tests                                                                                                                          |
 | `registerStyleKeyframes`, `unregisterStyleKeyframes`                                                                                                                                                                                                                                                                                                      | Registers Tween-backed style keyframes for `animationName` on `opacity`, `transform`, `width`, and `height`                                                                   |
+| `resolveVirtualListRange` | The rows that `<VirtualList>` renders for a scroll offset |
 | `@vue-godot/html/vite`                                                                                                                                                                                                                                                                                                                                    | Vite plugin subpath exposing `vueGodotHtmlCss()` for global CSS collection                                                                                                    |
 | `@vue-godot/html/volar-plugin`                                                                                                                                                                                                                                                                                                                            | Volar language-service plugin that makes lowercase HTML-like tags resolve to these components in the IDE                                                                      |
 
@@ -623,29 +671,43 @@ by default.
 
 Vue's compiler treats lowercase tags like `<div>` and `<img>` as native HTML elements, bypassing component resolution entirely. To make existing Vue SPAs work without renaming every tag, three things are needed:
 
-1. **Vite config** — tell Vue's compiler that HTML tags are not native (so they resolve as components):
+1. **Vite config** — tell Vue's compiler that HTML tags are not native (so they resolve as components). `vue-godot create --html` and `vue-godot integrate --html` write the whole file. The list of tags is in the config, because `@vue-godot/html` imports the `godot` module, which Node does not have:
 
 ```ts
 // vite.config.ts
 import vue from '@vitejs/plugin-vue'
-import { htmlTags } from '@vue-godot/html'
+import { vueGodotHtmlCss } from '@vue-godot/html/vite'
+import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'
+import { defineConfig } from 'vite'
 
-export default {
+// The same names as `htmlTags` of @vue-godot/html.
+const htmlTags = [
+  'a', 'activityindicator', 'audio', 'button', 'cameraview', 'canvas',
+  'dialog', 'div', 'form', 'img', 'input', 'keyboardavoidingview', 'label',
+  'modal', 'option', 'overlay', 'pressable', 'progress', 'safeareaview',
+  'screen', 'screen3d', 'screenstack', 'scrollview', 'select', 'span', 'svg',
+  'switch', 'textarea', 'video', 'virtuallist',
+]
+
+export default defineConfig({
   plugins: [
+    commonJsBundleFormat(),
+    vueGodotHtmlCss(),
     vue({
       template: {
         compilerOptions: {
           // Nothing is a native platform element in Godot.
           isNativeTag: () => false,
           // Uppercase tags are Godot nodes unless @vue-godot/html provides them.
-          isCustomElement: (tag: string) =>
+          isCustomElement: (tag) =>
             tag[0] === tag[0].toUpperCase() &&
             !htmlTags.includes(tag.toLowerCase()),
         },
       },
     }),
   ],
-}
+  // `define`, `resolve` and `build` as in the generated file
+})
 ```
 
 2. **`htmlPlugin`** — registers every component under both PascalCase and lowercase names, so `<div>` resolves to the same component as `<Div>`.
@@ -671,26 +733,7 @@ see the repository [migration guide](../../docs/migration.md). Run
 `vue-godot doctor --migration` on candidate Vue apps to triage unsupported CSS,
 DOM assumptions, and browser tag replacements.
 
-```ts
-// vite.config.ts
-import vue from '@vitejs/plugin-vue'
-import { htmlTags } from '@vue-godot/html'
-
-export default {
-  plugins: [
-    vue({
-      template: {
-        compilerOptions: {
-          isNativeTag: () => false,
-          isCustomElement: (tag: string) =>
-            tag[0] === tag[0].toUpperCase() &&
-            !htmlTags.includes(tag.toLowerCase()),
-        },
-      },
-    }),
-  ],
-}
-```
+Set up `vite.config.ts` and Volar as [above](#lowercase-tag-compatibility-migrating-existing-spas), and register the plugin:
 
 ```ts
 // main.ts
@@ -751,6 +794,10 @@ const password = ref('')
 const agreed = ref(false)
 const plan = ref('basic')
 const volume = ref(50)
+
+function save() {
+  console.log(name.value, plan.value)
+}
 </script>
 
 <template>
@@ -785,15 +832,24 @@ const volume = ref(50)
 </template>
 ```
 
+### Text fields and `v-model`
+
+`<Input>` and `<Textarea>` keep the caret, the selection, the undo history and the scroll position while a person types, and letters that come faster than the app updates are not lost.
+
+- The app can change what was typed, for example to capitals. The caret then stays at its column, or at the end if it was there.
+- When the app keeps its old value, the field still shows what was typed, as `<input>` does with Vue in a browser. Use `maxLength` for a limit.
+- `v-model.trim` and `v-model.number` change only the value of the app. The field shows the typed text until it loses the focus, so `1.` can become `1.5`.
+- A text that the app sets during a composition of the keyboard is written after it, or not at all when the composition has changed the text.
+
 ### Canvas drawing scope
 
-`<Canvas>` maps to a Godot `Control` with `width` / `height` reflected as `custom_minimum_size` and `clip_contents` enabled. For the current beta, this is the supported drawing path:
+`<Canvas>` maps to a Godot `Control` with `width` / `height` reflected as `custom_minimum_size` and `clip_contents` enabled. This is the supported drawing path:
 
 - access the underlying `Control` with a Vue template ref;
 - implement Godot-native draw behavior on that node or a custom `Control` subclass;
 - call `queue_redraw()` when reactive state changes.
 
-`canvas.getContext('2d')` is intentionally deferred. A future Canvas2D adapter should wrap Godot `CanvasItem` draw commands and define clear lifecycle ownership for retained drawing state, but that is not part of the beta surface.
+There is no `canvas.getContext('2d')`.
 
 ### ScrollView scrolling scope
 
@@ -815,6 +871,14 @@ The component supports `horizontal`, `vertical`, `scrollbarMode`, `horizontalScr
 The inner content container expands to fill the viewport on both axes while
 still growing with its children along enabled scroll axes.
 
+#### Fingers in a list
+
+In a `<ScrollView>` and a `<VirtualList>` a finger can start on a `<Pressable>`, `<Button>`, `<A>`, `<Switch>` or check box. When it moves by 8 pixels the list scrolls, and the control gives up its press: a `<Pressable>` emits `pressOut` without `press` or `longPress`. A finger that starts on a `<Select>`, a slider or a text field belongs to that control and does not scroll the list.
+
+- For this the controls in a list have `mouse_filter` `PASS`, and the list has a `scroll_deadzone` of 8. Both are normal attributes, so `:mouse_filter="Control.MouseFilter.MOUSE_FILTER_STOP"` on a control gives the old behavior back, and `:scroll_deadzone="16"` on the list takes another distance. The project setting `gui/common/default_scroll_deadzone` counts for all lists when it is more than 0.
+- A `<Pressable>` or an `<Overlay>` with `closeOnClick` around the list does not get the press of a control in it.
+- The mouse ends at the list. The touch events of a finger go on, as for a text in the list, so a game with `_unhandled_input()` can get the `InputEventScreenTouch` of a tap on a control in a list, unless a control around the list stops it.
+
 ### VirtualList large-list scope
 
 `<VirtualList>` maps to a vertical Godot `ScrollContainer`, renders only the fixed-height visible row window, and fills the rest of the scroll range with top and bottom spacer `Control` nodes:
@@ -834,7 +898,7 @@ still growing with its children along enabled scroll axes.
 </VirtualList>
 ```
 
-It supports `items` or `itemCount`, `itemHeight`, `height`, `overscan`, `scrollOffset`, `keyField`, `keyExtractor`, `scrollbarMode`, `scrollStep`, `style`, `contentStyle`, and `itemStyle`. The default slot receives `{ item, index, key, range }`. Each row takes exactly `itemHeight`: the padding, border and margin of `itemStyle` are inside that height, and a `gap` in `contentStyle` is ignored (use a margin in `itemStyle`). Choose an `itemHeight` that the content of a row fits in, because Godot never makes a control smaller than its content. The component listens to the internal vertical `ScrollBar`'s `scrolling` signal to update the rendered range and emit `scroll` plus `update:scrollOffset`.
+It supports `items` or `itemCount`, `itemHeight`, `height`, `overscan`, `scrollOffset`, `keyField`, `keyExtractor`, `scrollbarMode`, `scrollStep`, `style`, `contentStyle`, and `itemStyle`. The default slot receives `{ item, index, key, range }`. Each row takes exactly `itemHeight`: the padding, border and margin of `itemStyle` are inside that height, and a `gap` in `contentStyle` is ignored (use a margin in `itemStyle`). Choose an `itemHeight` that the content of a row fits in, because Godot never makes a control smaller than its content. The component listens to the internal vertical `ScrollBar`'s `scrolling` signal to update the rendered range and emit `scroll` plus `update:scrollOffset`. It also emits `scrollStarted` and `scrollEnded`. [Fingers](#fingers-in-a-list) scroll it as they do a `<ScrollView>`.
 
 ### Progress and loading indicators
 
@@ -885,6 +949,8 @@ It supports `active`, `size`, `fill`, and `style`. When `active` is `false`, the
 
 Checkbox inputs now also accept `label`, which maps to the underlying Godot button text.
 
+A `disabled` range does not move by mouse, wheel or keys (`HSlider.editable` is off).
+
 ### Form and label scope
 
 `<Form>` maps to a focusable Godot `PanelContainer` with an inner `<Div>` content wrapper:
@@ -904,7 +970,7 @@ Checkbox inputs now also accept `label`, which maps to the underlying Godot butt
 </Form>
 ```
 
-It supports `disabled`, `submitOnAccept`, `resetOnCancel`, `style`, and `contentStyle`. When focused, `ui_accept` emits `submit` by default. `ui_cancel` emits `reset` only when `resetOnCancel` is enabled. This is a Godot input-action mapping, not a browser DOM submit event.
+It supports `disabled`, `submitOnAccept`, `resetOnCancel`, `style`, and `contentStyle`. When focused, `ui_accept` emits `submit` by default. `ui_cancel` emits `reset` only when `resetOnCancel` is enabled. This is a Godot input-action mapping, not a browser DOM submit event: Godot gives a key only to the control with the focus, so Enter in an `<Input>` of the form does not submit it.
 
 `<Label>` maps to Godot `Label` for text-only use, or to an inner `<Div>` wrapper when it also contains controls:
 
@@ -984,9 +1050,11 @@ Routes are plain objects with `name`, optional `title`, `params`, and `meta`. Sl
 
 It supports `disabled`, `longPressDelay`, `minTouchTarget`, `style`, and default slot content. Events are `press`, `click`, `longPress`, `pressIn`, `pressOut`, `hoverIn`, `hoverOut`, `focus`, `blur`, and `stateChange`. The default slot also receives `{ hovered, pressed, focused, disabled }`.
 
+It is pressed by what presses a button in a browser: the main mouse button, a finger, Enter and Space (the action `ui_accept`). Other mouse buttons, the wheel and other keys do nothing. The release makes the `press`; there is none when the mouse leaves first, after a `longPress`, when a [list around it scrolls](#fingers-in-a-list), or when the system takes the finger away, as for a gesture of the system.
+
 ### SafeAreaView layout scope
 
-`<SafeAreaView>` reads `DisplayServer.get_display_safe_area()` and pads content away from display cutouts or unsafe edges. It uses `DisplayServer.window_get_size()` to calculate right and bottom insets, falling back to `screen_get_size()` when needed. Because Godot reports those values in physical window pixels, the component scales them into the configured project viewport before applying layout padding:
+`<SafeAreaView>` pads content away from display cutouts and other unsafe edges. Godot reports them in pixels of the window (`DisplayServer.get_display_safe_area()`), and the padding is in the units of `Control` nodes. The component converts them with the transform that the root window really has, so the padding is right for each stretch mode and aspect, with `Window.content_scale_factor`, and with stretch disabled:
 
 ```vue
 <SafeAreaView
@@ -999,13 +1067,33 @@ It supports `disabled`, `longPressDelay`, `minTouchTarget`, `style`, and default
 </SafeAreaView>
 ```
 
-It supports `edges`, `fallbackInsets`, `style`, and `contentStyle`. `style.padding*` values are added to the platform safe-area insets; `fallbackInsets` are used when safe-area metrics are unavailable or invalid.
+It supports `edges`, `fallbackInsets`, `style`, and `contentStyle`. `style.padding*` values are added to the platform safe-area insets; `fallbackInsets`, in the units of `Control` nodes, are used when Godot has no safe area, as in a headless run. In a desktop window the insets are 0, except where the window is behind a notch or a panel of the desktop.
 
-With a platform package that reports insets, such as `@vue-godot/android`, the component follows them while it is mounted instead. The bottom inset then shrinks while the keyboard covers the navigation bar.
+Without a platform package the insets are read when the component renders; set `content_scale_factor` before you mount the app. With a platform package that reports insets, such as `@vue-godot/android`, the component follows them while it is mounted. Both ways use [`@vue-godot/device/insets`](../device/README.md#browser-sessions-insets-and-back). The bottom inset then shrinks while the keyboard covers the navigation bar.
+
+### Screens in the 3D world
+
+`<Screen3D>` puts its slot on a mesh in the 3D world. The mouse, touches and keys work on it, and lists and dialogs open in it. Its parent has to be a node of a 3D scene; `position`, `rotation` and other attributes go to its `MeshInstance3D`:
+
+```vue
+<Screen3D
+  ref="terminal"
+  :resolution="[1280, 720]"
+  :width="1.6"
+  :position="place"
+  @keyboard="typing = $event"
+>
+  <Button @click="start">Start</Button>
+</Screen3D>
+```
+
+The props are the options of [`Screen3D` in `@vue-godot/browser`](../browser/README.md#screens-in-the-3d-world): `resolution`, `width`, `pixelRatio`, `mesh`, `target`, `surface`, `transparent`, `lit`, `doubleSided`, `update`, `keyboard`, `interactive`, `occlusionMask`, `occlusionMargin`, `occlusionIgnore` and `maxDistance`. The events are `@keyboard` (whether the keys are for the screen now), `@pointerenter` and `@pointerleave`. A template ref has `node`, `viewport`, `releaseKeyboard()`, `redraw()` and `toWorld(x, y)`.
+
+Media queries in it ask for its `resolution`. [The guide](../../docs/screen-3d.md) has the rules for pointers, keys and drawing.
 
 ### KeyboardAvoidingView layout scope
 
-`<KeyboardAvoidingView>` reads `DisplayServer.virtual_keyboard_get_height()` and adjusts its content when the on-screen keyboard is visible. The default `padding` behavior adds bottom padding, which works inside Godot container layouts:
+`<KeyboardAvoidingView>` adjusts its content when the on-screen keyboard is visible. Godot reports the height of the keyboard in pixels of the window (`DisplayServer.virtual_keyboard_get_height()`); the component converts it to the units of `Control` nodes, as `<SafeAreaView>` does. The default `padding` behavior adds bottom padding, which works inside Godot container layouts:
 
 ```vue
 <KeyboardAvoidingView
@@ -1021,7 +1109,7 @@ With a platform package that reports insets, such as `@vue-godot/android`, the c
 
 Without a platform package the height is read when the component renders. With one, such as `@vue-godot/android`, the component follows the keyboard in every frame of its animation. Install the platform package before the component is created.
 
-It supports `behavior` (`"padding"`, `"position"`, or `"height"`), `enabled`, `keyboardVerticalOffset`, `fallbackKeyboardHeight`, `style`, and `contentStyle`. `padding` adds the keyboard inset to `style.paddingBottom`; `position` shifts the view up with `position:y`; `height` subtracts the keyboard inset from an explicit `style.height` and falls back to padding when no height is set.
+It supports `behavior` (`"padding"`, `"position"`, or `"height"`), `enabled`, `keyboardVerticalOffset`, `fallbackKeyboardHeight`, `style`, and `contentStyle`. `padding` adds the keyboard inset to `style.paddingBottom`; `position` shifts the view up with `position:y`; `height` subtracts the keyboard inset from an explicit `style.height` and falls back to padding when no height is set. `keyboardVerticalOffset` and `fallbackKeyboardHeight` are in the units of `Control` nodes. `fallbackKeyboardHeight` is used when Godot gives no height; where there is no on-screen keyboard, as on a desktop, the height is 0.
 
 ### Modal, dialog, and overlay scope
 
@@ -1039,7 +1127,7 @@ It supports `behavior` (`"padding"`, `"position"`, or `"height"`), `enabled`, `k
 </Overlay>
 ```
 
-It supports `v-model`, `closeOnClick`, `blockInput`, `trapFocus`, `restoreFocus`, `style`, and `contentStyle`, and emits `click` and `backdropClick`. It is a Godot `Control` overlay, not a DOM portal. Focus containment uses the backdrop root as a Godot focus sentinel; provide explicit focus graph props on inner controls when a complex overlay needs custom traversal.
+It supports `v-model`, `closeOnClick`, `blockInput`, `trapFocus`, `restoreFocus`, `style`, and `contentStyle`, and emits `click` and `backdropClick`. Both come once for each press of the main mouse button or a finger, and `closeOnClick` closes it then. The mouse moving over it, other buttons, the wheel and keys do nothing; to close it with Escape, handle `ui_cancel` in the app. It is a Godot `Control` overlay, not a DOM portal. Focus containment uses the backdrop root as a Godot focus sentinel; provide explicit focus graph props on inner controls when a complex overlay needs custom traversal.
 
 `<Modal>` maps to Godot `Window` and supports `v-model`, `title`, `width`, `height`, `minWidth`, `minHeight`, `exclusive`, `transient`, `popup`, `unresizable`, `trapFocus`, `restoreFocus`, and `style`:
 
@@ -1067,84 +1155,10 @@ It supports `v-model`, `closeOnClick`, `blockInput`, `trapFocus`, `restoreFocus`
 
 Dialog and modal close requests emit `update:modelValue` with `false` plus `close`. Dialog confirmation emits `confirm`; cancellation emits `cancel`.
 
-### Global registration via plugin (new code)
-
-```ts
-import { createApp } from '@vue-godot/runtime-tscn'
-import { installBrowserAPIs } from '@vue-godot/browser'
-import { htmlPlugin } from '@vue-godot/html'
-import { Control } from 'godot'
-import Root from './App.vue'
-
-installBrowserAPIs()
-
-export default class App extends Control {
-  private app: ReturnType<typeof createApp> | null = null
-
-  _ready() {
-    this.app?.unmount()
-    const app = createApp(Root)
-    app.use(htmlPlugin)
-    app.mount(this)
-    this.app = app
-  }
-
-  _exit_tree() {
-    this.app?.unmount()
-    this.app = null
-  }
-}
-```
-
-## Status
-
-This package is in early development. Currently scaffolded:
-
-- [x] `<Div>` — layout container with style → Godot container mapping
-- [x] `<Img>` — image display with `src` → texture loading
-- [x] `<Progress>` — determinate or indeterminate progress (`ProgressBar`, range props, fill direction)
-- [x] `<ActivityIndicator>` — bar-style busy indicator (`ProgressBar` indeterminate mode)
-- [x] `<ScrollView>` — scrollable viewport (`ScrollContainer`, axis props, scrollbar modes, scroll offsets)
-- [x] `<VirtualList>` — fixed-height large-list virtualization (`ScrollContainer`, spacer controls, scroll offset updates)
-- [x] `<Overlay>` — full-parent backdrop/control layer (`PanelContainer`, `v-model`, backdrop events, focus containment)
-- [x] `<Modal>` — modal window primitive (`Window`, close requests, sizing props, focus restoration)
-- [x] `<Dialog>` — confirmation dialog (`AcceptDialog`, confirm/cancel/close events, focus restoration)
-- [x] `<Form>` — focusable form wrapper (`PanelContainer`, submit/reset input actions, content wrapper)
-- [x] `<Label>` — text or control label helper (`Label`, required indicator, text style subset)
-- [x] `<Screen>` — full-parent screen surface (`Control` / `PanelContainer`, content wrapper)
-- [x] `<ScreenStack>` — route-name screen stack container (named slots, `v-model`, back stack helpers)
-- [x] `<Pressable>` — focusable interactive wrapper (`PanelContainer`, hover/focus/press/long-press state)
-- [x] `<SafeAreaView>` — safe-area layout helper (`DisplayServer.get_display_safe_area()`, margin padding, fallback insets)
-- [x] `<KeyboardAvoidingView>` — virtual keyboard layout helper (`DisplayServer.virtual_keyboard_get_height()`, padding/position/height behavior, fallback height)
-- [x] `<CameraView>` — camera preview and snapshot helpers (`CameraServer` feed selection plus `CameraTexture`)
-- [x] `<Span>` — text display with `fontSize`, `fontFamily`, `fontWeight`, `color`, `textAlign`, `textTransform`, `overflowWrap`
-- [x] `<Switch>` — binary toggle (`CheckButton`, `v-model`, `label`, `disabled`)
-- [x] `<Button>` — click handler with `@click`, `disabled`
-- [x] `<Input>` — text, password, checkbox, radio, range inputs with `v-model`
-- [x] `<Textarea>` — multiline text (`TextEdit`, `v-model`, `placeholder`, `rows`/`cols`)
-- [x] `<Select>` / `<Option>` — dropdown (`OptionButton`, `v-model`, `<Option>` children)
-- [x] `<Canvas>` — 2D drawing surface (`Control`, `width`/`height`, template ref for draw commands; `getContext('2d')` deferred)
-- [x] `<Video>` — video playback (`VideoStreamPlayer`, `src`, `autoplay`, `loop`, `muted`, `volume`, `@ended`)
-- [x] `<Audio>` — audio playback (`AudioStreamPlayer`, `src`, `autoplay`, `loop`, `muted`, `volume`, `@ended`)
-- [x] Microphone capture UI is a non-goal for the current beta; use adapter-backed `navigator.mediaDevices.getUserMedia({ audio: true })` instead.
-- [x] `<Svg>` — SVG display (`TextureRect`, `src`, `scale` for rasterisation quality)
-- [x] `<A>` — link/anchor (`LinkButton`, `href`, `@click`)
-- [x] Theme override application (gap, padding)
-- [x] Theme override application (colors via `backgroundColor` and text `color`, bold text via `FontVariation`)
-- [x] Registered/local font family loading with fallback fonts
-- [x] Percent width/height mapping to Control anchors
-- [x] Mount-time `autoFocus` / `autofocus` on focusable controls
-- [x] Explicit focus traversal NodePath props on focusable controls
-- [x] Opt-in minimum touch target sizing on focusable controls
-- [x] Theme override application (margin wrappers plus `StyleBoxFlat` border and corner radius props)
-- [x] Texture-backed background images via `backgroundImage: url(...)`
-- [x] CSS declaration-string and array style input normalization
-- [x] Basic transform mapping (`translate`, `scale`, `rotate`)
-- [x] Tween-backed transitions and registered keyframe animations for opacity, transform, width, and height
-- [x] Size flag mapping (flex, align-self)
-- [x] Div renderer integration tests (nested fragment/array slot layouts)
-- [x] `<style>` block support is a non-goal for the current beta; use inline style objects until a CSS-to-Godot mapping exists.
-
 ## Demo Apps
 
 - `apps/html-demo` — integration demo exercising every `@vue-godot/html` component and `@vue-godot/browser` API. Lives in the monorepo root `apps/` directory.
+
+## License
+
+MIT

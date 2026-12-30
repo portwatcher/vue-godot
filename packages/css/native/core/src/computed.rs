@@ -2,8 +2,9 @@
 
 use crate::dom::{Kind, NONE};
 use crate::engine::Engine;
+use crate::lists::Look;
 use crate::motion::{Easing, Motion, Way};
-use crate::style::{LineLook, line, Align, Case, Fit, LineHeight, Lp, Outer, Prop, Style, VAlign};
+use crate::style::{LineLook, line, Align, Case, Fit, LineHeight, Lp, Outer, Prop, Scheme, Style, VAlign};
 use crate::value::{Calc, Rgba, Tok, Unit};
 use taffy::geometry::Rect;
 use taffy::style::{AlignContent, AlignItems, BoxSizing, CompactLength, Display, FlexDirection, FlexWrap, Overflow, Position};
@@ -83,6 +84,7 @@ fn display(s: &Style) -> &'static str {
         (_, Display::Flex) => if inline { "inline-flex" } else { "flex" },
         (_, Display::Grid) => if inline { "inline-grid" } else { "grid" },
         (_, Display::FlowRoot) => if inline { "inline-block" } else { "flow-root" },
+        _ if s.list_item => "list-item",
         _ => if inline { "inline" } else { "block" },
     }
 }
@@ -246,6 +248,7 @@ impl Engine {
             Prop::BoxSizing => if l.box_sizing == BoxSizing::BorderBox { "border-box".into() } else { "content-box".into() },
             Prop::Visibility => if s.text.visible { "visible".into() } else { "hidden".into() },
             Prop::Opacity => num(s.opacity),
+            Prop::Filter => if s.blur > 0.0 { format!("blur({})", px(s.blur)) } else { "none".into() },
             Prop::ZIndex => s.z_index.map_or("auto".into(), |z| z.to_string()),
             Prop::Order => s.order.to_string(),
             Prop::Direction => if l.direction == taffy::style::Direction::Rtl { "rtl".into() } else { "ltr".into() },
@@ -363,6 +366,16 @@ impl Engine {
                 if on.is_empty() { "none".into() } else { on.join(" ") }
             }
             Prop::TextDecorationColor => rgb(s.decoration.color.unwrap_or(s.text.color)),
+            Prop::ListStyleType => match s.text.list.as_deref().map_or(&Look::Disc, |l| &l.look) {
+                Look::None => "none".into(),
+                Look::Disc => "disc".into(),
+                Look::Circle => "circle".into(),
+                Look::Square => "square".into(),
+                Look::Disclosure { open } => if *open { "disclosure-open".into() } else { "disclosure-closed".into() },
+                Look::Number(name) => name.to_string(),
+                Look::Text(text) => crate::input::quoted(text),
+            },
+            Prop::ListStylePosition => if s.text.list.as_deref().is_some_and(|l| l.inside) { "inside".into() } else { "outside".into() },
             Prop::VerticalAlign => match s.vertical_align {
                 VAlign::Baseline => "baseline".into(),
                 VAlign::Top => "top".into(),
@@ -391,6 +404,10 @@ impl Engine {
                 let m = [cos * t.sx, sin * t.sx, -sin * t.sy, cos * t.sy, at(t.tx, size[0]), at(t.ty, size[1])];
                 format!("matrix({})", m.map(num).join(", "))
             }
+            Prop::TransformOrigin => match used {
+                Some(u) => format!("{} {}", px(s.origin.0.at(u.size.width)), px(s.origin.1.at(u.size.height))),
+                None => format!("{} {}", lp(s.origin.0), lp(s.origin.1)),
+            },
             Prop::Translate if s.transforms & 2 == 0 => "none".into(),
             Prop::Translate => if s.translate.1 == Lp::default() { lp(s.translate.0) } else { format!("{} {}", lp(s.translate.0), lp(s.translate.1)) },
             Prop::Scale if s.transforms & 4 == 0 => "none".into(),
@@ -398,6 +415,17 @@ impl Engine {
             Prop::Rotate if s.transforms & 8 == 0 => "none".into(),
             Prop::Rotate => format!("{}deg", num(s.rotate)),
             Prop::PointerEvents => if s.text.pointer_events { "auto".into() } else { "none".into() },
+            Prop::UserSelect => crate::style::USER_SELECT[usize::from(s.text.select)].into(),
+            Prop::Cursor => crate::style::CURSORS[usize::from(s.text.cursor)].0.into(),
+            Prop::ScrollbarColor => self.bar_colors(node).map_or("auto".into(), |[thumb, track]| format!("{} {}", rgb(thumb), rgb(track))),
+            Prop::ScrollbarWidth => crate::style::BAR_WIDTHS[usize::from(s.bar_width)].into(),
+            Prop::ColorScheme => match s.text.scheme {
+                Scheme::Normal => "normal",
+                Scheme::Light => "light",
+                Scheme::Dark => "dark",
+                Scheme::Both => "light dark",
+            }
+            .into(),
             Prop::ScrollBehavior => if s.smooth_scroll { "smooth".into() } else { "auto".into() },
             Prop::CaretColor => rgb(s.text.caret.unwrap_or(s.text.color)),
             Prop::ObjectFit => match s.fit {

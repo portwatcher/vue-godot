@@ -6,14 +6,18 @@ import type {
   FocusHostEvent,
   HostEvent,
   HostEventType,
+  MenuEdit,
   NodeId,
+  PageSelection,
   PointerHostEvent,
   Rect,
   ScrollTarget,
   TextControlState,
+  TextPlace,
   TopLayerKind,
 } from '@vue-godot/css'
 import { ChangeBatch } from '@vue-godot/css'
+import { queueTask } from './env.js'
 import { parseDeclarations } from './style.js'
 
 interface FakeNode {
@@ -54,6 +58,15 @@ class MirrorBatch extends ChangeBatch {
   private unlink(node: FakeNode): void {
     if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
     node.parent = null
+  }
+  override addElement(id: NodeId, tag: string, attributes: readonly string[], parent: NodeId, before: NodeId): void {
+    this.createElement(id, tag)
+    for (let at = 0; at < attributes.length; at += 2) this.setAttribute(id, attributes[at], attributes[at + 1])
+    if (parent) this.insert(id, parent, before)
+  }
+  override addText(id: NodeId, text: string, parent: NodeId, before: NodeId): void {
+    this.createText(id, text)
+    this.insert(id, parent, before)
   }
   override createElement(id: NodeId, tag: string): void {
     super.createElement(id, tag)
@@ -137,7 +150,12 @@ const POINTER: Omit<PointerHostEvent, 'type' | 'target'> = {
 export class FakeHost implements ElementHost {
   readonly batch = new MirrorBatch()
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
+  onWindowBlur: (() => void) | null = null
+  onWindowFocus: (() => void) | null = null
+  isWindowFocused = true
   focused: NodeId = 0
+  /** What `setKeyboardInput` got last. */
+  keyboardInput = false
   environment: Environment | null = null
   readonly rects = new Map<NodeId, Rect>()
   readonly metrics = new Map<NodeId, Partial<BoxMetrics>>()
@@ -150,12 +168,16 @@ export class FakeHost implements ElementHost {
   readonly listened = new Set<string>()
   readonly scrolls: { id: NodeId; target: ScrollTarget }[] = []
   readonly captured = new Map<number, NodeId>()
+  /** The control that `editText` changed, until its `change`. */
+  private edited: NodeId = 0
+  selection: PageSelection | null = null
   flushes = 0
   bytes = 0
 
   loadTable(): void {}
   addFont(): void {}
   warmFonts(): void {}
+  setScrollbars(): void {}
   setEnvironment(environment: Environment): void {
     this.environment = environment
   }
@@ -171,6 +193,12 @@ export class FakeHost implements ElementHost {
   getRect(id: NodeId): Rect | null {
     this.flush()
     return this.rects.get(id) ?? null
+  }
+  getRects(ids: readonly NodeId[]): Float32Array {
+    return Float32Array.from(ids.flatMap((id) => {
+      const rect = this.getRect(id)
+      return rect ? [rect.x, rect.y, rect.width, rect.height] : [-1, -1, -1, -1]
+    }))
   }
   getLineRects(id: NodeId): Rect[] {
     const rect = this.getRect(id)
@@ -208,6 +236,9 @@ export class FakeHost implements ElementHost {
     if (on) this.listened.add(`${id} ${type}`)
     else this.listened.delete(`${id} ${type}`)
   }
+  queueTask(callback: () => void): void {
+    queueTask(callback)
+  }
   setPointerCapture(id: NodeId, pointerId: number): void {
     this.captured.set(pointerId, id)
   }
@@ -218,6 +249,7 @@ export class FakeHost implements ElementHost {
     this.flush()
     if (this.focused === id || !this.batch.nodes.has(id)) return this.focused === id
     const related = this.focused
+    this.tellChange()
     this.focused = id
     if (related) this.send({ type: 'focusout', target: related, related: id })
     this.send({ type: 'focusin', target: id, related })
@@ -225,8 +257,19 @@ export class FakeHost implements ElementHost {
   }
   blur(): void {
     const target = this.focused
+    this.tellChange()
     this.focused = 0
     if (target) this.send({ type: 'focusout', target, related: 0 } satisfies FocusHostEvent)
+  }
+  /** The window gets or loses the keyboard. */
+  focusWindow(on: boolean): void {
+    if (on === this.isWindowFocused) return
+    this.isWindowFocused = on
+    if (on) this.onWindowFocus?.()
+    else this.onWindowBlur?.()
+  }
+  setKeyboardInput(on: boolean): void {
+    this.keyboardInput = on
   }
   showTopLayer(id: NodeId, kind: TopLayerKind): void {
     this.flush()
@@ -257,6 +300,66 @@ export class FakeHost implements ElementHost {
     const end = state.value?.length ?? old.selectionEnd
     this.texts.set(id, { ...old, selectionStart: end, selectionEnd: end, ...state })
   }
+  editText(id: NodeId, inputType: MenuEdit, text: string): void {
+    const attributes = this.batch.nodes.get(id)?.attributes
+    const { value, selectionStart: start, selectionEnd: end } = this.getTextState(id)
+    const cuts = inputType === 'deleteByCut'
+    if (!attributes || attributes.has('disabled') || attributes.has('readonly') || (cuts ? start === end : !text)) return
+    const event = { target: id, data: cuts ? null : text, inputType }
+    if (this.send({ ...event, type: 'beforeinput' }).prevented) return
+    // The listener can have changed the value.
+    const now = this.getTextState(id).value
+    const [before, after] = [now.slice(0, start), now.slice(end)]
+    const fits = cuts ? '' : text.slice(0, Math.max(0, Number(attributes.get('maxlength') ?? Infinity) - before.length - after.length))
+    if (!fits && start === end) return
+    const at = before.length + fits.length
+    this.setTextState(id, { value: before + fits + after, selectionStart: at, selectionEnd: at })
+    this.edited = id
+    this.send({ ...event, type: 'input', data: fits || null })
+  }
+  /** What `editText` changed counts when the focus leaves, or with Enter. */
+  private tellChange(): void {
+    const target = this.edited
+    this.edited = 0
+    if (target && target === this.focused) this.send({ type: 'change', target, data: null, inputType: '' })
+  }
+  getSelection(): PageSelection | null {
+    return this.selection
+  }
+  setSelection(selection: PageSelection | null): void {
+    this.flush()
+    this.selection = selection
+  }
+  getSelectedText(): string {
+    const { selection } = this
+    return selection ? this.textsBetween(selection.anchor, selection.focus).map(({ node, from, to }) => node.text.slice(from, to)).join('') : ''
+  }
+  /** The box of each text that a test put into `rects`. */
+  getTextRects(start: TextPlace, end: TextPlace): Rect[] {
+    this.flush()
+    return this.textsBetween(start, end).flatMap(({ node }) => this.rects.get(node.id) ?? [])
+  }
+  private textsBetween(...places: TextPlace[]): { node: FakeNode; from: number; to: number }[] {
+    const found: { node: FakeNode; from: number; to: number }[] = []
+    let passed = 0
+    const visit = (node: FakeNode): void => {
+      const here = places.filter((place) => place.node === node.id).map((place) => place.offset).sort((a, b) => a - b)
+      if (node.tag === '#text') {
+        const from = passed ? 0 : (here[0] ?? node.text.length)
+        const to = passed + here.length < 2 ? node.text.length : (here.at(-1) ?? 0)
+        passed += here.length
+        if (from < to) found.push({ node, from, to })
+        return
+      }
+      for (let index = 0; index <= node.children.length; index++) {
+        passed += here.filter((offset) => offset === index).length
+        if (index < node.children.length) visit(node.children[index])
+      }
+    }
+    const root = this.batch.nodes.get(this.batch.root)
+    if (root) visit(root)
+    return found
+  }
   dispose(): void {}
 
   // --------------------------------------------------------- for the test
@@ -272,9 +375,10 @@ export class FakeHost implements ElementHost {
     this.pointer('pointerup', target, init)
     return this.pointer('click', target, { detail: 1, ...init })
   }
-  key(target: NodeId, key: string, init: { shift?: boolean } = {}): EventAnswer {
-    const base = { target, key, code: key, repeat: false, alt: false, ctrl: false, meta: false, shift: init.shift === true }
+  key(target: NodeId, key: string, init: Partial<Record<'alt' | 'ctrl' | 'meta' | 'shift', boolean>> = {}): EventAnswer {
+    const base = { target, key, code: key, repeat: false, alt: false, ctrl: false, meta: false, shift: false, ...init }
     const answer = this.send({ ...base, type: 'keydown' })
+    if (key === 'Enter' && !answer.prevented && this.batch.nodes.get(target)?.tag === 'input') this.tellChange()
     this.send({ ...base, type: 'keyup' })
     return answer
   }

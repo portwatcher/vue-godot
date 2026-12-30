@@ -10,6 +10,9 @@ export class NullHost implements ElementHost {
     return 0
   }
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
+  onWindowBlur: (() => void) | null = null
+  onWindowFocus: (() => void) | null = null
+  readonly isWindowFocused = true
   bytes = 0
 
   flush(): void {
@@ -22,6 +25,9 @@ export class NullHost implements ElementHost {
   setEnvironment(): void {}
   getRect(_id: number): Rect | null {
     return null
+  }
+  getRects(ids: readonly number[]): Float32Array {
+    return new Float32Array(ids.length * 4).fill(-1)
   }
   getLineRects(): [] {
     return []
@@ -39,8 +45,10 @@ export class NullHost implements ElementHost {
   scrollTo(_id: number, _target: ScrollTarget): void {}
   scrollIntoView(_id: number, _options?: ScrollIntoViewOptions): void {}
   listen(_id: number, _type: HostEventType, _on: boolean): void {}
+  queueTask(): void {}
   setPointerCapture(_id: number, _pointerId: number): void {}
   releasePointerCapture(_id: number, _pointerId: number): void {}
+  setKeyboardInput(_on: boolean): void {}
   focus(_id: number, _options?: { preventScroll?: boolean; focusVisible?: boolean }): boolean {
     return false
   }
@@ -53,6 +61,7 @@ export class NullHost implements ElementHost {
     return { value: '', selectionStart: 0, selectionEnd: 0 }
   }
   setTextState(_id: number, _state: Partial<TextControlState>): void {}
+  editText(): void {}
   dispose(): void {}
 }
 

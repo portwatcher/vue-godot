@@ -691,31 +691,58 @@ fn hex(text: &str) -> Option<Rgba> {
     Some(Rgba { r: at(0)?, g: at(1)?, b: at(2)?, a: at(3).unwrap_or(1.0) })
 }
 
+/// Below this chroma a colour has no hue of its own.
+const GREY: f32 = 4e-4;
+
+/// Lightness, chroma, hue and alpha of a colour that is written or mixed in Oklch. NaN is `none`.
+type Written = [f32; 4];
+
+/// The Oklch parts of any colour. Only one that is written in Oklch can be grey and have a hue.
+fn oklch_of((color, written): (Rgba, Option<Written>)) -> Written {
+    written.unwrap_or_else(|| {
+        let [l, c, h] = lch(oklab_from(color));
+        [l, c, if c < GREY { f32::NAN } else { h }, color.a]
+    })
+}
+
+fn from_oklch(parts: Written) -> (Rgba, Option<Written>) {
+    let [l, c, h, a] = parts.map(|v| if v.is_nan() { 0.0 } else { v });
+    (oklab_to(unlch(l, c, h), a), Some(parts))
+}
+
 /// Parses a colour. `currentcolor` resolves to `current`.
 pub fn color(tok: &Tok, current: Rgba, u: &Units) -> Option<Rgba> {
+    read_color(tok, current, u).map(|(color, _)| color)
+}
+
+fn read_color(tok: &Tok, current: Rgba, u: &Units) -> Option<(Rgba, Option<Written>)> {
+    let plain = |color: Rgba| (color, None);
     match tok {
-        Tok::Hash(text) => hex(text),
+        Tok::Hash(text) => hex(text).map(plain),
         Tok::Ident(name) => match name.to_ascii_lowercase().as_str() {
-            "transparent" => Some(Rgba::TRANSPARENT),
-            "currentcolor" => Some(current),
-            other => named(other),
+            "transparent" => Some(plain(Rgba::TRANSPARENT)),
+            "currentcolor" => Some(plain(current)),
+            other => named(other).map(plain),
         },
         Tok::Func(name, args) if &**name == "color-mix" => color_mix(args, current, u),
-        Tok::Func(name, args) if &**name == "light-dark" => color(split_commas(args).next()?.first()?, current, u),
+        Tok::Func(name, args) if &**name == "light-dark" => read_color(split_commas(args).next()?.first()?, current, u),
         Tok::Func(name, args) => color_function(name, args, current, u),
         _ => None,
     }
 }
 
-fn color_function(name: &str, args: &[Tok], current: Rgba, u: &Units) -> Option<Rgba> {
+fn color_function(name: &str, args: &[Tok], current: Rgba, u: &Units) -> Option<(Rgba, Option<Written>)> {
     let mut args = args;
     let mut origin: Option<([f32; 3], f32)> = None;
     if matches!(args.first(), Some(Tok::Ident(word)) if &**word == "from") {
-        let base = color(args.get(1)?, current, u)?;
-        let lab = oklab_from(base);
+        let read = read_color(args.get(1)?, current, u)?;
+        let base = read.0;
         let channels = match name {
-            "oklch" => lch(lab),
-            "oklab" => lab,
+            "oklch" => {
+                let [l, c, h, _] = oklch_of(read);
+                [l, c, h]
+            }
+            "oklab" => oklab_from(base),
             "rgb" | "rgba" => [base.r * 255.0, base.g * 255.0, base.b * 255.0],
             _ => return None,
         };
@@ -753,7 +780,7 @@ fn color_function(name: &str, args: &[Tok], current: Rgba, u: &Units) -> Option<
                 index = 3;
                 continue;
             }
-            Tok::Ident(word) if &**word == "none" => {}
+            Tok::Ident(word) if &**word == "none" => *channels.get_mut(index)? = f32::NAN,
             _ => {
                 let whole = full.get(index)?;
                 channels[index] = match term(tok, u)? {
@@ -765,17 +792,29 @@ fn color_function(name: &str, args: &[Tok], current: Rgba, u: &Units) -> Option<
         }
         index += 1;
     }
-    let [a, b, c, alpha] = channels;
+    if name == "oklch" {
+        // `c.max(0.0)` would make a number of `none`.
+        let [l, c, h, a] = channels;
+        return Some(from_oklch([l, if c < 0.0 { 0.0 } else { c }, h, a.clamp(0.0, 1.0)]));
+    }
+    let [a, b, c, alpha] = channels.map(|v| if v.is_nan() { 0.0 } else { v });
     let alpha = alpha.clamp(0.0, 1.0);
-    Some(match name {
-        "oklch" => oklab_to(unlch(a, b.max(0.0), c), alpha),
+    let color = match name {
         "oklab" => oklab_to([a, b, c], alpha),
         "rgb" | "rgba" => Rgba { r: a / 255.0, g: b / 255.0, b: c / 255.0, a: alpha },
         _ => hsl_to(a, b, c, alpha),
-    })
+    };
+    Some((color, None))
 }
 
+/// A channel that is `none` stays so on its own, and counts as 0 in a calculation.
 fn bind_channels(tok: &Tok, names: &[&str; 3], channels: &[f32; 3], alpha: f32) -> Tok {
+    if let Tok::Ident(word) = tok {
+        if names.iter().zip(channels).any(|(name, v)| *name == &**word && v.is_nan()) {
+            return Tok::Ident("none".into());
+        }
+    }
+    let channels = &channels.map(|v| if v.is_nan() { 0.0 } else { v });
     match tok {
         Tok::Ident(word) if &**word == "alpha" => Tok::Num(alpha),
         Tok::Ident(word) => match names.iter().position(|n| *n == &**word) {
@@ -790,17 +829,17 @@ fn bind_channels(tok: &Tok, names: &[&str; 3], channels: &[f32; 3], alpha: f32) 
     }
 }
 
-fn color_mix(args: &[Tok], current: Rgba, u: &Units) -> Option<Rgba> {
+fn color_mix(args: &[Tok], current: Rgba, u: &Units) -> Option<(Rgba, Option<Written>)> {
     let mut parts = split_commas(args);
     let space = parts.next()?.iter().find_map(|t| match t {
         Tok::Ident(word) if &**word != "in" => Some(word.clone()),
         _ => None,
     })?;
-    let side = |part: &[Tok]| -> Option<(Rgba, Option<f32>)> {
+    let side = |part: &[Tok]| -> Option<((Rgba, Option<Written>), Option<f32>)> {
         let mut value = None;
         let mut share = None;
         for tok in part {
-            if let Some(c) = color(tok, current, u) {
+            if let Some(c) = read_color(tok, current, u) {
                 value = Some(c);
             } else {
                 share = Some(fraction(tok, u)?.clamp(0.0, 1.0));
@@ -822,31 +861,40 @@ fn color_mix(args: &[Tok], current: Rgba, u: &Units) -> Option<Rgba> {
     }
     let strength = total.min(1.0);
     let (wa, wb) = (pa / total, pb / total);
+    if &*space == "oklch" {
+        return Some(mix_oklch(oklch_of(a), oklch_of(b), wb, strength));
+    }
+    let (a, b) = (a.0, b.0);
     let alpha = a.a * wa + b.a * wb;
     if alpha <= 0.0 {
-        return Some(Rgba::TRANSPARENT);
+        return Some((Rgba::TRANSPARENT, None));
     }
     // Premultiplied interpolation; a transparent side gives no colour.
     let mix = |x: f32, y: f32| (x * a.a * wa + y * b.a * wb) / alpha;
     let out_alpha = alpha * strength;
-    Some(match &*space {
+    let color = match &*space {
         "srgb" => Rgba { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: out_alpha },
-        "oklch" => {
-            let (mut p, mut q) = (lch(oklab_from(a)), lch(oklab_from(b)));
-            // A colour without chroma has no hue: take the other side's.
-            if p[1] < 4e-4 { p[2] = q[2] }
-            if q[1] < 4e-4 { q[2] = p[2] }
-            let mut delta = q[2] - p[2];
-            if delta > 180.0 { delta -= 360.0 }
-            if delta < -180.0 { delta += 360.0 }
-            // Keywords such as `transparent` are not powerless in chroma or lightness.
-            oklab_to(unlch(mix(p[0], q[0]), mix(p[1], q[1]), p[2] + delta * wb), out_alpha)
-        }
         _ => {
             let (p, q) = (oklab_from(a), oklab_from(b));
             oklab_to([mix(p[0], q[0]), mix(p[1], q[1]), mix(p[2], q[2])], out_alpha)
         }
-    })
+    };
+    Some((color, None))
+}
+
+/// `t` is the share of `q`. A part that is `none` is the same as on the other side.
+fn mix_oklch(mut p: Written, mut q: Written, t: f32, strength: f32) -> (Rgba, Option<Written>) {
+    for i in 0..4 {
+        if p[i].is_nan() { p[i] = q[i] }
+        if q[i].is_nan() { q[i] = p[i] }
+    }
+    let number = |v: f32| if v.is_nan() { 0.0 } else { v };
+    let alpha = number(p[3] + (q[3] - p[3]) * t);
+    // Premultiplied, but for the hue. Without any alpha the colours count as they are.
+    let (from, to) = if alpha > 0.0 { (p[3] * (1.0 - t) / alpha, q[3] * t / alpha) } else { (1.0 - t, t) };
+    let mix = |i: usize| p[i] * from + q[i] * to;
+    let turn = (q[2] - p[2] + 180.0).rem_euclid(360.0) - 180.0;
+    from_oklch([mix(0), mix(1), (p[2] + turn * t).rem_euclid(360.0), alpha * strength])
 }
 
 /// The named colours of CSS Color 4, sorted by name.
@@ -897,4 +945,52 @@ fn named(name: &str) -> Option<Rgba> {
         b: (rgb & 255) as f32 / 255.0,
         a: 1.0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mix and its red, green, blue and alpha in Chrome 159.
+    const MIXES: [(&str, [u8; 4]); 26] = [
+        ("in oklch, oklch(0.6 0.2 260) 10%, oklch(100% 0 0 / .88)", [253, 234, 242, 227]),
+        ("in oklch, oklch(0.6 0.2 260) 10%, oklch(1 0 0)", [253, 237, 244, 255]),
+        ("in oklch, oklch(0.6 0.2 260) 10%, oklch(1 0 none)", [234, 242, 255, 255]),
+        ("in oklch, oklch(0.6 0.2 260) 10%, white", [234, 242, 255, 255]),
+        ("in oklch, oklch(0.6 0.2 260) 10%, #fff", [234, 242, 255, 255]),
+        ("in oklch, oklch(0.6 0.2 260) 10%, oklab(1 0 0)", [234, 242, 255, 255]),
+        ("in oklch, oklch(0.6 0.2 260) 10%, transparent", [46, 121, 245, 26]),
+        ("in oklch, oklch(0.6 0.2 260) 50%, oklch(0.5 0 90)", [17, 132, 110, 255]),
+        ("in oklch, oklch(0.6 0.2 260) 50%, rgb(128 128 128)", [92, 128, 188, 255]),
+        ("in oklch, oklch(0.6 0.2 260) 50%, hsl(120 0% 50%)", [92, 128, 188, 255]),
+        ("in oklch, oklch(none 0.2 260) 50%, oklch(0.5 0.1 90)", [0, 125, 94, 255]),
+        ("in oklch, oklch(0.6 none 260) 50%, oklch(0.5 0.1 90)", [17, 132, 110, 255]),
+        ("in oklch, oklch(0.6 0.2 none) 50%, oklch(0.5 0.1 90)", [147, 107, 0, 255]),
+        ("in oklch, oklch(0.6 0.2 260 / none) 50%, oklch(0.5 0.1 90 / .5)", [0, 140, 108, 128]),
+        ("in oklch, color-mix(in oklch, oklch(0.6 0.2 260), oklch(1 0 0)), oklch(1 0 90)", [254, 210, 208, 255]),
+        ("in oklch, oklch(from oklch(0.6 0.2 260) l 0 h), red", [170, 103, 175, 255]),
+        ("in oklch, oklch(from white l c h), red", [255, 161, 145, 255]),
+        ("in oklch, color-mix(in oklab, black, white), red", [181, 84, 71, 255]),
+        ("in oklch, color-mix(in oklch, black, oklch(1 0 90)), red", [171, 96, 12, 255]),
+        ("in oklch, currentcolor, red", [193, 95, 82, 255]),
+        ("in oklch, oklch(0.6 0.2 260), oklch(0.5 0.1 440)", [0, 140, 100, 255]),
+        ("in oklch, oklch(0.6 0.2 -100), oklch(0.5 0.1 700)", [128, 89, 187, 255]),
+        ("in oklch, oklch(0.6 0.00001 260), oklch(0.5 0.1 90)", [82, 123, 112, 255]),
+        ("in oklch, oklab(0.6 0.0001 0), oklch(0.5 0.1 90)", [125, 113, 80, 255]),
+        ("in oklch, oklch(0.6 0.2 260) 10%, oklch(1 0 0 / 0)", [209, 61, 145, 26]),
+        ("in oklab, oklch(0.6 0.2 260) 10%, oklch(1 0 0 / .88)", [232, 241, 255, 227]),
+    ];
+
+    #[test]
+    fn mixed_colours_are_those_of_chrome() {
+        let units = Units { em: 16.0, rem: 16.0, lh: 19.2, vw: 400.0, vh: 800.0, cw: 400.0, ch: 800.0 };
+        let grey = Rgba { r: 120.0 / 255.0, g: 120.0 / 255.0, b: 120.0 / 255.0, a: 1.0 };
+        for (mix, wanted) in MIXES {
+            let tokens = tokenize(&format!("color-mix({mix})"));
+            let found = color(&tokens[0], grey, &units).expect(mix).clamped();
+            for (mine, chrome) in [found.r, found.g, found.b, found.a].into_iter().zip(wanted) {
+                assert!((mine * 255.0 - f32::from(chrome)).abs() <= 1.5, "{mix}: {found:?} {wanted:?}");
+            }
+        }
+    }
 }

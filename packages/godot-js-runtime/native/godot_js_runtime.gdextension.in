@@ -2,7 +2,7 @@
 
 entry_symbol = "godot_js_runtime_library_init"
 compatibility_minimum = "{{GODOT_MINIMUM}}"
-reloadable = true
+reloadable = false
 
 [libraries]
 

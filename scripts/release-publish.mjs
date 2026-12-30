@@ -6,11 +6,14 @@ import {
   npmCommand,
   parseNpmJson,
   readJson,
+  readRegistryVersion,
   releasePackageConfigsInPublishOrder,
   repoRoot,
   run,
+  splitNewPackages,
   waitForRegistryVersions,
 } from './release-utils.mjs'
+import { trustCommand, untrustedPackages } from './utils/trusted-publishing.mjs'
 
 const packageConfigs = releasePackageConfigsInPublishOrder()
 
@@ -24,8 +27,14 @@ Real publishing is only supported in the GitHub Actions trusted-publishing
 environment and requires an explicit confirmation flag:
   npm run release:publish -- --yes
 
+A package that is not on npm yet is left out: npm lets a workflow publish only
+a package that exists. Before the first publish the script asks npm whether it
+lets this workflow publish every package, and stops when it refuses one.
+
 Options:
   --yes              Perform real npm publish commands.
+  --trial            Everything that --yes does up to the publish, which stays a
+                     dry-run. Only in the GitHub Actions environment, too.
   --tag <tag>        npm dist-tag to publish with. Default: latest.
   --skip-preflight   Skip the real-publish preflight gate.
   --skip-public-smoke
@@ -37,6 +46,7 @@ Options:
 function parseArgs(argv) {
   const options = {
     yes: false,
+    trial: false,
     tag: 'latest',
     skipPreflight: false,
     skipPublicSmoke: false,
@@ -52,6 +62,11 @@ function parseArgs(argv) {
 
     if (arg === '--yes') {
       options.yes = true
+      continue
+    }
+
+    if (arg === '--trial') {
+      options.trial = true
       continue
     }
 
@@ -82,6 +97,9 @@ function parseArgs(argv) {
     throw new Error(`Unknown option: ${arg}`)
   }
 
+  if (options.yes && options.trial) {
+    throw new Error('--yes and --trial exclude each other')
+  }
   return options
 }
 
@@ -91,31 +109,6 @@ function runRequired(command, commandArgs, options = {}) {
     throw new Error(formatCommandFailure(command, commandArgs, result))
   }
   return result
-}
-
-function readRegistryVersion(packageName) {
-  const result = run(npmCommand, ['view', packageName, 'version', '--json'])
-  if (result.status === 0) {
-    const parsed = parseNpmJson(result.stdout, `${packageName} npm view`)
-    return typeof parsed === 'string' ? parsed : null
-  }
-
-  if (
-    result.stderr.includes('E404') ||
-    result.stdout.includes('"code": "E404"')
-  ) {
-    return null
-  }
-
-  throw new Error(
-    [
-      `Unable to read registry version for ${packageName}`,
-      result.stdout,
-      result.stderr,
-    ]
-      .filter(Boolean)
-      .join('\n'),
-  )
 }
 
 function assertCleanWorktree() {
@@ -160,7 +153,7 @@ function packageCandidates() {
       console.log(
         `[release-publish] ${config.name}@${pkg.version} is not published yet`,
       )
-      candidates.push({ ...config, version: pkg.version })
+      candidates.push({ ...config, version: pkg.version, dependencies: pkg.dependencies, isNew: true })
       continue
     }
 
@@ -175,7 +168,7 @@ function packageCandidates() {
       console.log(
         `[release-publish] ${config.name}@${pkg.version} is newer than registry ${registryVersion}`,
       )
-      candidates.push({ ...config, version: pkg.version })
+      candidates.push({ ...config, version: pkg.version, dependencies: pkg.dependencies, isNew: false })
       continue
     }
 
@@ -185,6 +178,20 @@ function packageCandidates() {
   }
 
   return candidates
+}
+
+/** Null, or what the owner of the packages has to do before this workflow can publish them. */
+async function trustProblem(candidates) {
+  const refused = await untrustedPackages(candidates.map(({ name }) => name))
+  if (refused.length === 0) {
+    console.log(`[release-publish] npm lets this workflow publish all ${candidates.length} packages`)
+    return null
+  }
+  return [
+    'npm does not let this workflow publish these packages, so nothing was published.',
+    ...refused.map(({ name, status }) => `${name} (HTTP ${status}): its owner runs \`${trustCommand(name)}\``),
+    'npm drops such a setting when the workflow publishes nothing within 2 days. See `npm trust list <package>`.',
+  ].join('\n')
 }
 
 function publishPackage(candidate, options) {
@@ -246,29 +253,45 @@ function runPublicSmoke(cliVersion) {
   })
 }
 
-function main() {
+async function main() {
   const options = parseArgs(process.argv.slice(2))
   const dryRun = !options.yes
+  const inWorkflow = options.yes || options.trial
 
   if (dryRun) {
     console.log('[release-publish] dry-run mode; pass --yes to publish')
-  } else {
+  }
+  if (inWorkflow) {
     assertTrustedPublishingEnvironment()
     assertCleanWorktree()
-    if (!options.skipPreflight) {
-      runPreflight()
-    }
   }
 
-  const candidates = packageCandidates()
+  const all = packageCandidates()
+  const { publishable, newPackages } = splitNewPackages(all)
+  if (newPackages.length > 0) {
+    const message = `Not on npm yet, so the Publish workflow leaves them out: ${newPackages.map(({ name }) => name).join(', ')}. Their owner makes them by hand first.`
+    console.log(inWorkflow ? `::warning::${message}` : `[release-publish] ${message}`)
+  }
+  // A dry-run also shows what the new packages would contain.
+  const candidates = dryRun ? all : publishable
   if (candidates.length === 0) {
     console.log('[release-publish] nothing to publish')
     return
   }
 
+  let problem = null
+  if (inWorkflow) {
+    // Before the first publish: a refusal later would leave half of the packages published.
+    problem = await trustProblem(publishable)
+    if (problem && options.yes) throw new Error(problem)
+    if (!options.skipPreflight) runPreflight()
+  }
+
   for (const candidate of candidates) {
     publishPackage(candidate, options)
   }
+
+  if (problem) throw new Error(problem)
 
   if (dryRun) {
     console.log(
@@ -288,7 +311,7 @@ function main() {
 }
 
 try {
-  main()
+  await main()
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error))
   process.exit(1)

@@ -1,7 +1,7 @@
 {
   "name": "@vue-godot/runtime-tscn",
-  "version": "0.0.4",
-  "description": "Vue runtime renderer for Godot TSCN files",
+  "version": "0.0.6",
+  "description": "Vue runtime renderer for Godot nodes",
   "type": "module",
   "repository": {
     "type": "git",

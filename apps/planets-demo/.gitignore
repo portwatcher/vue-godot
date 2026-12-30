@@ -1,0 +1,19 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+/build/
+
+# godot-js-runtime, copied from a release or from the build in this repository
+addons/
+
+# Generated declarations and scene/resource types
+gen/
+typings/*.d.ts
+typings/manifest.json
+!typings/.gdignore
+
+# Node
+node_modules/
+
+# Build output
+dist/

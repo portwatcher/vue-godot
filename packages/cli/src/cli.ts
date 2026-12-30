@@ -20,6 +20,7 @@ function mainUsage(): never {
 Commands:
   create      Create a new Godot project with vue-godot set up and ready to go
   integrate   Scaffold a vue/ folder with Vite + Vue configs for an existing Godot project
+  dev         Update the running app after each save, with its state when Vue can keep it
   gen-types   Generate Godot and GDExtension declarations and Vue GlobalComponents types
   doctor      Check setup, packages, exports, migration risks, and plugin APIs
 
@@ -263,6 +264,7 @@ Options:
   --device-api Add a native/device adapter status helper module
   --desktop   Add @vue-godot/desktop (desktop windows, tray, sign-in) and its project settings
   --android   Add @vue-godot/android (browser sign-in, links, secure storage, insets, back) and its settings
+  --webrtc    Add @vue-godot/webrtc (RTCPeerConnection: data channels, received video and sound, a microphone)
   --migrate-runtime
               Only migrate a GodotJS 0.0.x project (addons/godotjs) to
               godot-js-runtime: settings, extension list, export presets,
@@ -284,6 +286,7 @@ function parseIntegrateArgs(argv: string[]) {
   let deviceApi = false
   let desktop = false
   let android = false
+  let webrtc = false
   let migrateRuntime = false
   let yes = false
 
@@ -297,6 +300,9 @@ function parseIntegrateArgs(argv: string[]) {
         break
       case '--android':
         android = true
+        break
+      case '--webrtc':
+        webrtc = true
         break
       case '--migrate-runtime':
         migrateRuntime = true
@@ -350,9 +356,42 @@ function parseIntegrateArgs(argv: string[]) {
     deviceApi,
     desktop,
     android,
+    webrtc,
     migrateRuntime,
     yes,
   }
+}
+
+function devUsage(): never {
+  console.error(
+    `Usage: vue-godot dev [options]
+
+Build the app for development and follow the source files. A running app shows
+each saved change without a restart. Stop it with Ctrl+C, and run "npm run build"
+before you export.
+
+Options:
+  -c, --config  The Vite config of the app. Defaults to vue/vite.config.ts
+`,
+  )
+  process.exit(1)
+}
+
+function parseDevArgs(argv: string[]) {
+  let config = 'vue/vite.config.ts'
+  for (let i = 0; i < argv.length; i++) {
+    const value = argv[i + 1]
+    if ((argv[i] === '-c' || argv[i] === '--config') && value) {
+      config = value
+      i++
+      continue
+    }
+    if (argv[i] !== '--help' && argv[i] !== '-h') {
+      console.error(`Unknown option: ${argv[i]}`)
+    }
+    devUsage()
+  }
+  return { config }
 }
 
 function doctorUsage(): never {
@@ -487,9 +526,16 @@ switch (command) {
       deviceApi: parsed.deviceApi,
       desktop: parsed.desktop,
       android: parsed.android,
+      webrtc: parsed.webrtc,
       migrateRuntime: parsed.migrateRuntime,
       yes: parsed.yes,
     })
+    break
+  }
+  case 'dev': {
+    const { config } = parseDevArgs(args.slice(1))
+    const { runDev } = await import('./dev/command.js')
+    await runDev(config)
     break
   }
   case 'doctor': {

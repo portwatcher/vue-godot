@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import test from 'node:test'
 
 import {
   compareVersions,
+  dependencyRangeErrors,
   waitForRegistryVersions,
   isFullCommitSha,
   normalizeCommitSha,
+  readRegistryVersion,
+  releasePackageConfigsInPublishOrder,
   runtimeReleaseManifestErrors,
   shellQuote,
+  splitNewPackages,
 } from '../scripts/release-utils.mjs'
+import { untrustedPackages } from '../scripts/utils/trusted-publishing.mjs'
 import {
   defaultReleaseBaseUrl,
   releaseTargets,
@@ -193,4 +199,79 @@ test('waitForRegistryVersions returns at once when everything is already there',
     sleep: () => assert.fail('no wait needed'),
   })
   assert.equal(result.waitedMs, 0)
+})
+
+function releaseManifests() {
+  return releasePackageConfigsInPublishOrder().map(({ dir }) => JSON.parse(fs.readFileSync(`${dir}/package.json`, 'utf-8')))
+}
+
+test('every public package is released, after the packages that it needs', () => {
+  const released = releaseManifests()
+  const publicNames = fs
+    .readdirSync('packages')
+    .filter((name) => fs.existsSync(`packages/${name}/package.json`))
+    .map((name) => JSON.parse(fs.readFileSync(`packages/${name}/package.json`, 'utf-8')))
+    .filter((manifest) => !manifest.private)
+    .map((manifest) => manifest.name)
+  const order = released.map((manifest) => manifest.name)
+  assert.deepEqual([...order].sort(), publicNames.sort())
+  for (const { name, dependencies = {} } of released) {
+    for (const needed of order.filter((other) => other in dependencies)) {
+      assert.ok(order.indexOf(needed) < order.indexOf(name), `${needed} must come before ${name}`)
+    }
+  }
+})
+
+test('release packages need the exact versions of each other', () => {
+  assert.deepEqual(dependencyRangeErrors(releaseManifests()), [])
+  assert.deepEqual(
+    dependencyRangeErrors([
+      { name: 'a', version: '0.0.2' },
+      { name: 'b', version: '0.0.1', dependencies: { a: '^0.0.1', other: '^9.0.0' } },
+    ]),
+    ['b dependency a: expected ^0.0.2, found ^0.0.1'],
+  )
+})
+
+test('new packages wait for their owner, and nothing that needs them is published', () => {
+  const css = { name: 'css', isNew: false }
+  const dom = { name: 'dom', isNew: true, dependencies: { css: '^0.0.2' } }
+  assert.deepEqual(splitNewPackages([css, dom]), { publishable: [css], newPackages: [dom] })
+  assert.throws(
+    () => splitNewPackages([{ ...css, isNew: true }, { ...dom, isNew: false }]),
+    /dom needs css, which is not on npm yet/,
+  )
+})
+
+test('a package with only a placeholder on npm is older than its first release', () => {
+  const answer = (status, stdout, stderr = '') => readRegistryVersion('@vue-godot/dom', () => ({ status, stdout, stderr }))
+
+  assert.equal(answer(0, '"0.0.7"\n'), '0.0.7')
+  assert.equal(answer(1, '', 'npm error code E404'), null)
+  assert.throws(() => answer(1, '', 'npm error network'), /Unable to read registry version/)
+  // npm 11 answers with nothing when no version has the tag `latest`.
+  assert.equal(compareVersions('0.0.1', answer(0, '')), 1)
+})
+
+test('npm is asked for each package whether it trusts the workflow, and no token is kept', async () => {
+  const env = { ACTIONS_ID_TOKEN_REQUEST_URL: 'https://github.test/token?version=1', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'request' }
+  const statuses = { '@vue-godot%2fcss': 404, 'vue-godot': 201 }
+  const asked = []
+  const answer = (status, value) => new Response(JSON.stringify(value), { status })
+  const request = async (url, { method = 'GET', headers }) => {
+    asked.push(`${method} ${url} ${headers.Authorization}`)
+    if (String(url).startsWith('https://github.test/')) return answer(200, { value: 'identity' })
+    return answer(statuses[String(url).split('/package/')[1]], { token: 'secret' })
+  }
+  assert.deepEqual(await untrustedPackages(['@vue-godot/css', 'vue-godot'], { request, env }), [
+    { name: '@vue-godot/css', status: 404 },
+  ])
+  const exchange = 'POST https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/'
+  assert.deepEqual(asked, [
+    'GET https://github.test/token?version=1&audience=npm%3Aregistry.npmjs.org Bearer request',
+    `${exchange}@vue-godot%2fcss Bearer identity`,
+    `${exchange}vue-godot Bearer identity`,
+  ])
+  statuses['vue-godot'] = 503
+  await assert.rejects(untrustedPackages(['vue-godot'], { request, env }), /could not say whether vue-godot trusts/)
 })

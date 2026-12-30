@@ -6,6 +6,9 @@ on:
       - '.github/workflows/desktop-native.yml'
       - 'package*.json'
       - 'packages/desktop/**'
+      - 'scripts/setup-runtime-release.mjs'
+      - 'scripts/utils/native-addon.mjs'
+      - 'scripts/utils/runtime-suite.mjs'
   push:
     branches:
       - develop
@@ -14,6 +17,9 @@ on:
       - '.github/workflows/desktop-native.yml'
       - 'package*.json'
       - 'packages/desktop/**'
+      - 'scripts/setup-runtime-release.mjs'
+      - 'scripts/utils/native-addon.mjs'
+      - 'scripts/utils/runtime-suite.mjs'
   workflow_dispatch:
 
 permissions:
@@ -71,6 +77,18 @@ jobs:
           VGD_SMOKE_SKIP_KEYCHAIN: '1'
         run: npm run smoke:native --workspace=packages/desktop
 
+      # The package in the released runtime, with real windows.
+      - name: Get the released runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/setup-runtime-release.mjs
+
+      - name: Build the packages
+        run: npx turbo run build --filter=@vue-godot/desktop --filter=@vue-godot/runtime-tscn
+
+      - name: Title bars are on the screen
+        run: npm run smoke:title-bar --workspace=packages/desktop -- --window
+
   windows-build-and-smoke:
     # Visual Studio 2022 with the x64 C++ tools and the Windows SDK.
     runs-on: windows-2022
@@ -105,7 +123,19 @@ jobs:
       - name: Stock-Godot smoke, headless and with a window
         run: npm run smoke:windows --workspace=packages/desktop -- --window
 
-  linux-stub-build:
+      # The package in the released runtime, with real windows.
+      - name: Get the released runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/setup-runtime-release.mjs
+
+      - name: Build the packages
+        run: npx turbo run build --filter=@vue-godot/desktop --filter=@vue-godot/runtime-tscn
+
+      - name: Title bars are on the screen
+        run: npm run smoke:title-bar --workspace=packages/desktop -- --window
+
+  linux-build-and-smoke:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
 
@@ -127,5 +157,24 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Build the stub add-on (typed unsupported on Linux)
-        run: npm run build:native --workspace=packages/desktop -- --target template_debug
+      - name: Install the headers of the system's libraries and a desktop for the smoke
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libpulse-dev libdbus-1-dev pkg-config xvfb xdotool openbox pulseaudio pulseaudio-utils libgl1-mesa-dri dbus
+
+      - name: Build vuegodot_desktop (x86_64, debug + release)
+        run: npm run build:native --workspace=packages/desktop
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Stock-Godot smoke with a window, real keys and a virtual microphone
+        run: |
+          cat > "$RUNNER_TEMP/session.sh" <<'END'
+          openbox &
+          pulseaudio --daemonize=no --exit-idle-time=-1 -n --load=module-native-protocol-unix &
+          sleep 3
+          npm run smoke:linux --workspace=packages/desktop -- --window --sound
+          END
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          dbus-run-session -- xvfb-run -a bash "$RUNNER_TEMP/session.sh"

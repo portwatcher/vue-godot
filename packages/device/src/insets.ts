@@ -1,6 +1,5 @@
 // System bars, display cutout and keyboard, in the units of Control nodes.
-import { DisplayServer } from 'godot'
-import type { Window } from 'godot'
+import { DisplayServer, OS } from 'godot'
 import { isInsetsAdapter } from './adapterGuards.js'
 import type {
   InsetEdges,
@@ -9,7 +8,8 @@ import type {
   SystemBarsOptions,
 } from './adapters.js'
 import { deviceCapabilities } from './registry.js'
-import { getSceneTree, scheduler } from './utils/scheduler.js'
+import { hasDisplayServerFeature } from './utils/displayServer.js'
+import { getRootWindow, scheduler } from './utils/scheduler.js'
 import { connectSignal } from './utils/signals.js'
 
 export type { InsetEdges, SystemBarsOptions } from './adapters.js'
@@ -38,6 +38,10 @@ export interface InsetsSubscription {
 
 /** A keyboard animation that has not arrived after this time counts as ended. */
 const ANIMATION_LIMIT_MS = 1000
+/** Godot has no signal for a new density of the screen, and the pixels of the window and the insets can stay the same. */
+const DENSITY_CHECK_MS = 1000
+
+const NO_EDGES: Readonly<InsetEdges> = { top: 0, right: 0, bottom: 0, left: 0 }
 
 const handlers = new Set<(insets: WindowInsets) => void>()
 let stopWatching: (() => void) | null = null
@@ -49,53 +53,83 @@ export function getRegisteredInsetsAdapter(): InsetsAdapter | null {
   return isInsetsAdapter(adapter) ? adapter : null
 }
 
-function keyboardHeight(): number {
+/** In pixels of the window: 0 without an on-screen keyboard, null when Godot gives no height. */
+function readGodotKeyboardHeight(): number | null {
   try {
-    return Math.max(0, Number(DisplayServer.virtual_keyboard_get_height()) || 0)
+    // Godot prints a warning for each question where there is no such keyboard.
+    if (!hasDisplayServerFeature(DisplayServer.Feature.FEATURE_VIRTUAL_KEYBOARD)) return 0
+    const height: unknown = DisplayServer.virtual_keyboard_get_height()
+    return typeof height === 'number' && Number.isFinite(height) ? Math.max(0, height) : null
+  } catch {
+    return null
+  }
+}
+
+function keyboardHeight(): number {
+  return readGodotKeyboardHeight() ?? 0
+}
+
+/** On iOS Godot looks at the name of the device for the DPI, and prints it each time. */
+function screenDensity(): number {
+  try {
+    const density =
+      OS.get_name() === 'iOS' ? DisplayServer.screen_get_scale() : DisplayServer.screen_get_dpi()
+    return Number(density) || 0
   } catch {
     return 0
   }
 }
 
-function readGodotInsets(): NativeWindowInsets {
-  const safeArea = { top: 0, right: 0, bottom: 0, left: 0 }
+/** Godot's safe area in pixels of the window, or null when the display server has none. */
+function readGodotSafeArea(): InsetEdges | null {
   try {
     const area = DisplayServer.get_display_safe_area()
-    const size = DisplayServer.window_get_size()
-    const origin = DisplayServer.window_get_position()
-    const left = Number(area.position.x) - Number(origin.x)
-    const top = Number(area.position.y) - Number(origin.y)
-    const width = Number(area.size.x)
-    const height = Number(area.size.y)
-    if (width > 0 && height > 0) {
-      safeArea.left = Math.max(0, left)
-      safeArea.top = Math.max(0, top)
-      safeArea.right = Math.max(0, Number(size.x) - left - width)
-      safeArea.bottom = Math.max(0, Number(size.y) - top - height)
+    if (!(Number(area.size.x) > 0 && Number(area.size.y) > 0)) return null
+    const windowPosition = DisplayServer.window_get_position()
+    const windowSize = DisplayServer.window_get_size()
+    const screenPosition = DisplayServer.screen_get_position()
+    const screenSize = DisplayServer.screen_get_size()
+    // macOS counts the area from the corner of its own screen, the other systems from the corner of the desktop.
+    const fromScreen = OS.get_name() === 'macOS'
+    const ends = (axis: 'x' | 'y'): [start: number, end: number] => {
+      const windowStart = Number(windowPosition[axis])
+      const screenStart = Number(screenPosition[axis])
+      const areaStart = Number(area.position[axis]) + (fromScreen ? screenStart : 0)
+      // The part of a desktop window that is outside its screen is not an inset.
+      const start = Math.max(windowStart, screenStart)
+      const end = Math.min(
+        windowStart + Number(windowSize[axis]),
+        screenStart + Number(screenSize[axis]),
+      )
+      return [
+        Math.max(0, areaStart - start),
+        Math.max(0, end - areaStart - Number(area.size[axis])),
+      ]
     }
+    const [left, right] = ends('x')
+    const [top, bottom] = ends('y')
+    return { top, right, bottom, left }
   } catch {
-    // No display server.
+    return null
   }
+}
+
+function readGodotInsets(): NativeWindowInsets {
   const keyboard = keyboardHeight()
   return {
     statusBar: 0,
     navigationBar: 0,
-    cutout: { top: 0, right: 0, bottom: 0, left: 0 },
-    safeArea,
+    cutout: NO_EDGES,
+    safeArea: readGodotSafeArea() ?? NO_EDGES,
     keyboardTarget: keyboard,
     keyboardVisible: keyboard > 0,
   }
 }
 
-function rootWindow(): Window | null {
-  // The root of a SceneTree is always a Window; the typings say Node.
-  return (getSceneTree()?.root as Window | undefined) ?? null
-}
-
 /** Window pixels to Control units: undoes stretch scale and letterboxing. */
 function controlUnits(): (edges: InsetEdges) => InsetEdges {
-  const root = rootWindow()
-  if (!root) return (edges) => edges
+  const root = getRootWindow()
+  if (!root) return (edges) => ({ ...edges })
   const transform = root.get_final_transform()
   const size = root.get_visible_rect().size
   const scaleX = transform.x.x || 1
@@ -121,16 +155,19 @@ function controlUnits(): (edges: InsetEdges) => InsetEdges {
 export function readInsets(): WindowInsets {
   const adapter = getRegisteredInsetsAdapter()
   const native = adapter ? adapter.readInsets() : readGodotInsets()
-  const height = adapter ? keyboardHeight() : native.keyboardTarget
+  const current = adapter ? (native.keyboardNow ?? keyboardHeight()) : native.keyboardTarget
   const now = Date.now()
   if (native.keyboardTarget !== lastTarget) {
     lastTarget = native.keyboardTarget
     animationEnd = now + ANIMATION_LIMIT_MS
   }
-  const animating = height !== native.keyboardTarget && now < animationEnd
+  const animating = current !== native.keyboardTarget && now < animationEnd
+  // Godot changes its height only while the keyboard is visible or moves. The keyboard of another app that is
+  // open when this one starts goes without an animation here, and Godot keeps its height for good.
+  const height = animating || native.keyboardTarget > 0 ? current : 0
   const convert = controlUnits()
   const only = (edge: Partial<InsetEdges>) =>
-    convert({ top: 0, right: 0, bottom: 0, left: 0, ...edge })
+    convert({ ...NO_EDGES, ...edge })
   return {
     statusBar: only({ top: native.statusBar }).top,
     navigationBar: only({ bottom: native.navigationBar }).bottom,
@@ -146,37 +183,67 @@ export function readInsets(): WindowInsets {
   }
 }
 
+/**
+ * Only the safe area of `readInsets()`. Null when there is no platform package and Godot has no safe area either, as
+ * in a headless run, so that an app can take its own values.
+ */
+export function readSafeArea(): InsetEdges | null {
+  const adapter = getRegisteredInsetsAdapter()
+  const area = adapter ? adapter.readInsets().safeArea : readGodotSafeArea()
+  return area && controlUnits()(area)
+}
+
+/**
+ * Only the height of the keyboard in `readInsets()`: 0 where there is no on-screen keyboard. Null when there is no
+ * platform package and Godot gives no height, so that an app can take its own value.
+ */
+export function readKeyboardHeight(): number | null {
+  if (getRegisteredInsetsAdapter()) return readInsets().keyboard.height
+  const height = readGodotKeyboardHeight()
+  return height === null ? null : controlUnits()({ ...NO_EDGES, bottom: height }).bottom
+}
+
 function watch(): () => void {
   let stopFrame: (() => void) | null = null
   let last = ''
+  const describe = (insets: WindowInsets) => `${screenDensity()} ${JSON.stringify(insets)}`
   const update = () => {
     stopFrame?.()
     stopFrame = null
     const insets = readInsets()
-    const text = JSON.stringify(insets)
+    const text = describe(insets)
     if (text !== last) {
       last = text
       for (const handler of [...handlers]) handler(insets)
     }
-    // Godot follows the keyboard; read it in every frame until it has arrived.
+    // Read the keyboard in every frame until it has arrived.
     if (insets.keyboard.animating && handlers.size > 0) {
       stopFrame = scheduler().nextFrame(update)
     }
   }
-  last = JSON.stringify(readInsets())
+  last = describe(readInsets())
+  let density = screenDensity()
+  const stopDensity = scheduler().every(DENSITY_CHECK_MS, () => {
+    const now = screenDensity()
+    if (now === density) return
+    density = now
+    update()
+  })
   const stopAdapter = getRegisteredInsetsAdapter()?.subscribeInsets(update)
-  const root = rootWindow()
+  const root = getRootWindow()
   const stopResize = root ? connectSignal(root.size_changed, update) : undefined
   return () => {
     stopFrame?.()
+    stopDensity()
     stopAdapter?.()
     stopResize?.()
   }
 }
 
 /**
- * Called when the insets change, and once per frame while the keyboard moves.
- * Without a platform package it is called only when the window size changes.
+ * Called when the insets change, and once per frame while the keyboard moves. Also called when the density of the
+ * screen changes (within a second), so that an app can read `DisplayServer.screen_get_dpi()` again.
+ * Without a platform package it is called only when the window size or the density changes.
  */
 export function onInsetsChange(
   handler: (insets: WindowInsets) => void,

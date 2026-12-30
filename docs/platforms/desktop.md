@@ -1,9 +1,9 @@
 # Desktop Platform Guide
 
-Use this guide with the shared [production](../production.md),
-[permissions](../permissions.md), [plugin adapter](../plugins.md), and
-[compatibility](../compatibility.md) docs when preparing Windows, macOS, or
-Linux exports.
+Use this guide with the [production guide](../../packages/cli/templates/docs/production.md)
+that the CLI puts into a new project, and the shared [permissions](../permissions.md),
+[plugin adapter](../plugins.md) and [compatibility](../compatibility.md) docs when
+preparing Windows, macOS, or Linux exports.
 
 ## Build Checklist
 
@@ -26,10 +26,10 @@ from an exported app.
 | Storage               | `localStorage` uses a Godot-backed `user://` file when available; `sessionStorage` is process-local.                      |
 | Clipboard             | Text clipboard uses `DisplayServer`; primary selection support is platform/display-server dependent.                      |
 | Networking            | `fetch()`, `WebSocket`, and reachability probes depend on network access and host firewall/proxy policy.                  |
-| External URLs         | `openExternalUrl()` delegates to Godot `OS.shell_open()`.                                                                 |
-| Window lifecycle      | `onAppLifecycleEvent()` maps supported `DisplayServer` window events such as focus, blur, close request, and DPI changes. |
+| External URLs         | `openExternalUrl()` delegates to Godot `OS.shell_open()`, which also opens files and programs: check the address first.   |
+| Window lifecycle      | `onAppLifecycleEvent()` maps the signals of the `Window` node, such as focus, blur, close request, and DPI changes.       |
 | Desktop windows, tray | `@vue-godot/desktop`: see [Desktop Layer](#desktop-layer) below.                                                        |
-| Camera and microphone | Core Godot APIs and plugins vary by platform; use adapter status checks before showing capture UI.                        |
+| Camera and microphone | `@vue-godot/desktop` records the microphone on macOS and Windows. The camera needs a plugin; check its adapter status before showing capture UI. |
 | Sensors and vibration | Handheld sensors and vibration are usually unavailable on desktop; report unsupported states instead of faking data.      |
 
 ## Desktop Layer
@@ -44,10 +44,11 @@ checks the settings below. `apps/desktop-companion-demo` is the reference app.
 
 ### Capabilities Per Platform
 
-"Add-on" means the `vuegodot_desktop` GDExtension (macOS universal and
-Windows x64); "—" means the call returns or throws a typed `unsupported-platform`
+"Add-on" means the `vuegodot_desktop` GDExtension (macOS universal,
+Windows x64 and Linux x86_64); "—" means the call returns or throws a typed `unsupported-platform`
 status. The Windows add-on is built and smoke-tested in CI (hide and show, hotkey,
-click region); its capture functions are not checked there. Linux rows and the
+click region); its capture functions are not checked there. The Linux add-on is smoke-tested in CI on
+a virtual X server with real keys and a virtual microphone. The other Linux rows and the
 Windows rows without the add-on come from Godot's sources.
 
 | Feature | macOS | Windows | Linux X11 | Linux Wayland |
@@ -59,7 +60,7 @@ Windows rows without the add-on come from Godot's sources.
 | Drag | Godot `window_start_drag` (proved) | Godot | Godot | Godot (xdg move) |
 | Click passthrough polygon | Godot, applied once per frame (proved) | Add-on, the picture is not cut (without it Godot's `SetWindowRgn`) | Godot (XShape) | Godot |
 | Tray icon + native menu | Godot (proved through Accessibility) | Godot | — | — |
-| Real hide of the main window | Add-on `orderOut:` (proved) | Add-on (without it: minimize) | Godot (minimize) | Godot (minimize) |
+| Real hide of the main window | Add-on `orderOut:` (proved) | Add-on (without it: minimize) | Add-on (without it: minimize) | Godot (minimize) |
 | All Spaces, over full-screen apps | Add-on (proved in accessory mode; a regular app's new window is placed with retries, a short accessory switch or a new native window, not proved yet, see the package README) | — | — | — |
 | Accessory mode (no Dock icon) | Add-on (proved) | — | — | — |
 | Click does not activate the app | Add-on, non-public AppKit call (proved; see [Non-Public API](#non-public-api-on-macos)) | — | — | — |
@@ -67,11 +68,13 @@ Windows rows without the add-on come from Godot's sources.
 | Launch without taking the focus | Add-on (proved; Godot's activation for starts without Launch Services skipped during the launch) | — | — | — |
 | Bring the app to the front | Add-on (proved after a loopback redirect, accessory on and off) | Godot | Godot | Limited by the compositor |
 | Launch at login | Add-on `SMAppService`, exported signed app, macOS 13+ (proved: register and unregister) | Add-on: Run key, exported app | Package: XDG autostart entry | Package: XDG autostart entry |
-| Global hotkey with press and release | Add-on, no extra permission (proved) | Add-on `RegisterHotKey` | — | — |
-| Secure storage | Add-on Keychain, asynchronous: a Keychain prompt blocks neither the main thread nor JavaScript (proved) | — | — | — |
-| Microphone permission status/request | Add-on `AVCaptureDevice` | Add-on: the system's switch, no prompt | `unknown` | `unknown` |
-| Microphone capture | Add-on | Add-on | — | — |
-| Screen capture, screen state | Add-on, macOS 14+ | Add-on, with the system's picker | — | — |
+| Global hotkey with press and release | Add-on, no extra permission (proved) | Add-on `RegisterHotKey` | Add-on `XGrabKey` | — |
+| Dialogs to pick and save files | Godot, no add-on (from its sources and unit tests, not proved with a real dialog) | Godot (same) | Godot, needs a desktop portal | Godot, needs a desktop portal |
+| Secure storage | Add-on Keychain, asynchronous: a Keychain prompt blocks neither the main thread nor JavaScript (proved); or a file | Package: a file, not encrypted (`secureStorageBackend: 'file'`) | Package: a file (same) | Package: a file (same) |
+| Microphone permission status/request | Add-on `AVCaptureDevice` | Add-on: the system's switch, no prompt | Add-on: always `granted` | Add-on: always `granted` |
+| Microphone capture | Add-on | Add-on | Add-on, PulseAudio or PipeWire | Add-on (same) |
+| Screen capture | Add-on, macOS 14+ | Add-on, with the system's picker | — | — |
+| Screen state | Add-on | Add-on | Add-on: logind, screensaver, DPMS | Add-on: logind, screensaver |
 | App Nap opt-out while windows are visible | Add-on | n/a | n/a | n/a |
 | Device name (`getDeviceName()`) | Add-on: computer name (proved) | Package: `COMPUTERNAME` | Package: `/etc/hostname`, `HOSTNAME` | Package: `/etc/hostname`, `HOSTNAME` |
 | Loopback sign-in receiver, `crypto` | Package (all platforms) | Package | Package | Package |
@@ -80,16 +83,14 @@ Windows rows without the add-on come from Godot's sources.
 
 Copy `addons/vuegodot_desktop/` into the project: unpack
 `vuegodot-desktop-v<version>.zip` from a `vuegodot_desktop-v<version>` GitHub
-release (`desktop-native-v<version>` up to 0.0.5; verify it with the release's `SHA256SUMS`), or use the repository
+release (verify it with the release's `SHA256SUMS`), or use the repository
 build. The `@vue-godot/desktop` npm package holds
 no `.gdextension`, so a `node_modules/` folder inside the Godot project never
 makes Godot load the library a second time; keep `node_modules/.gdignore`
 anyway (written by `vue-godot integrate`, checked by `vue-godot doctor`).
 
 The package reaches the add-on through the `VueGodotDesktop` singleton that
-godot-js-runtime 0.1.0 and newer export from `godot`. With GodotJS 0.0.1 (the
-runtime's earlier name) the add-on loads but counts as missing
-(`missing-plugin`), and one console warning names the required version.
+godot-js-runtime exports from `godot`.
 
 ### Project Settings
 
@@ -103,6 +104,8 @@ runtime's earlier name) the add-on loads but counts as missing
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` / `"accessory"` | Dock icon from the start or not |
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` / `false` | `false` avoids the non-public `_setPreventsActivation:` call; **required for Mac App Store builds** |
 | `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` / `false` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space |
+| `vue_godot_desktop/macos/input_before_frame` | `true` / `false` | `false`: input is not taken right before each frame, and a key can wait one frame longer |
+| `vue_godot_desktop/macos/input_ends_pause` | `true` / `false` | `false`: a key waits for the end of Godot's pause between two frames |
 
 macOS export options for desktop companions: `privacy/microphone_usage_description`
 (and `codesign/entitlements/audio_input=true` with the hardened runtime) for
@@ -147,7 +150,8 @@ still hands the focus back afterwards. Mac App Store builds must turn it off.
   policy opts out while a window is visible. A slow synchronous call on the
   main thread looks the same: the exported demo's 1 fps came from reading the
   launch-at-login status every 200 ms (100–300 ms per `SMAppService` request),
-  which the add-on now caches (see troubleshooting).
+  which the add-on now caches (see
+  [troubleshooting](../troubleshooting.md#a-background-desktop-app-runs-at-12-fps-macos)).
 - Godot draws nothing to windows that are fully covered (for example by
   Notification Center); the frame rate then drops until they are visible.
 - Godot 4.8 can crash when the editor quits after the first import that
@@ -173,6 +177,13 @@ its own viewport), and restores the cursor, the input source and the front
 app. `--app <Exported.app> --login-item` repeats it on an exported app and
 adds one launch-at-login register/unregister pair.
 
+## Web Pages In A Window
+
+[`@vue-godot/css`](../../packages/css/README.md) and [`@vue-godot/dom`](../../packages/dom/README.md) draw Vue web templates with a
+native CSS engine, the add-on `vuegodot_css`. It has libraries for macOS (universal), Windows x64 and Linux x86_64. The
+Windows library needs no Visual C++ runtime on the computer. The font of a page should come with the app: `system-ui` and other names
+of the system give another font, and so other widths, on each platform.
+
 ## macOS Sandboxing And Permissions
 
 macOS exports can be sandboxed depending on your distribution target and export
@@ -182,8 +193,9 @@ permission prompts.
 
 Godot exposes saved sandbox folder grants through `OS.get_granted_permissions()`
 where available. `@vue-godot/device/permissions` wraps that surface with
-`listGrantedPermissions()` and `revokeGrantedPermissions()`. Camera,
-microphone, location, and notification prompts still need platform-native code
+`listGrantedPermissions()` and `revokeGrantedPermissions()`. For the microphone
+use `requestMicrophonePermission()` of [`@vue-godot/desktop`](../../packages/desktop/README.md).
+Camera, location, and notification prompts still need platform-native code
 or plugin-backed adapters that document their plist keys and entitlements.
 
 ## Native Plugins

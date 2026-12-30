@@ -133,14 +133,14 @@ test('generateSource adds Node-derived GDExtension classes and signal events', (
   export class Node3D extends Node {}
   export class Control extends Node {}
   export class Button extends Control {}
-  export class NpcifyCharacter extends Node3D {}
-  export class NpcifyStore extends Object {}
+  export class AcmeCharacter extends Node3D {}
+  export class AcmeStore extends Object {}
 }
 `,
     )
     writeFile(
       path.join(tempDir, 'manifest.json'),
-      JSON.stringify({ extensionClasses: ['NpcifyCharacter', 'NpcifyStore'] }),
+      JSON.stringify({ extensionClasses: ['AcmeCharacter', 'AcmeStore'] }),
     )
 
     const source = generateSource({
@@ -148,8 +148,8 @@ test('generateSource adds Node-derived GDExtension classes and signal events', (
       outFile: path.join(tempDir, 'godot.vue-components.gen.d.ts'),
     })
     assert.match(source, /^\s+Button: new \(\)/m)
-    assert.match(source, /^\s+NpcifyCharacter: new \(\)/m)
-    assert.doesNotMatch(source, /^\s+NpcifyStore: new \(\)/m)
+    assert.match(source, /^\s+AcmeCharacter: new \(\)/m)
+    assert.doesNotMatch(source, /^\s+AcmeStore: new \(\)/m)
     assert.doesNotMatch(source, /^\s+Node3D: new \(\)/m)
     assert.match(source, /type GodotEvents<T> =/)
     assert.match(source, /`on\$\{GodotEventName<K>\}`/)
@@ -163,14 +163,14 @@ test('generateSource adds Node-derived GDExtension classes and signal events', (
       outFile: path.join(tempDir, 'godot.vue-components.gen.d.ts'),
       ancestor: 'Control',
     })
-    assert.doesNotMatch(explicit, /^\s+NpcifyCharacter: new \(\)/m)
+    assert.doesNotMatch(explicit, /^\s+AcmeCharacter: new \(\)/m)
     assert.deepEqual(
       componentClassNames({
         typingsDir: tempDir,
         outFile: '',
         ancestor: 'Node3D',
       }),
-      ['Node3D', 'NpcifyCharacter'],
+      ['AcmeCharacter', 'Node3D'],
     )
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true })

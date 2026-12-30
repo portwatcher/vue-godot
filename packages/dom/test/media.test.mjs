@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { document, ENVIRONMENT, host, inStep } from './setup.mjs'
+import { document, ENVIRONMENT, host, inStep, task } from './setup.mjs'
 
 const { body } = document
 const wait = (time = 15) => new Promise((done) => setTimeout(done, time))
@@ -147,6 +147,55 @@ test('IntersectionObserver: thresholds, root, and no work while nothing changes'
   host.getRect = getRect
 })
 
+test('IntersectionObserver: a scroll measures only what can have come or gone', async () => {
+  body.innerHTML = '<div></div>'.repeat(200)
+  host.flush()
+  const targets = [...body.children]
+  const place = (scrolled) => targets.forEach((target, index) => box(target, 0, index * 100 - scrolled, 100, 100))
+  place(0)
+  const shown = new Map()
+  const observer = new globalThis.IntersectionObserver((entries) => entries.forEach((e) => shown.set(e.target, e.isIntersecting)))
+  for (const target of targets) observer.observe(target)
+  await wait()
+  let reads = 0
+  const { getRect } = host
+  host.getRect = (id) => (reads++, getRect.call(host, id))
+  const { height } = document._window.environment
+  let scrolled = 0
+  const scroll = async (by, distance = Math.abs(by)) => {
+    place((scrolled += by))
+    host.send({ type: 'scroll', target: document.documentElement._id, distance })
+    await wait()
+    targets.forEach((target, index) => {
+      const y = index * 100 - scrolled
+      assert.equal(shown.get(target), y <= height && y + 100 >= 0, `${index} at ${y}`)
+    })
+  }
+  await scroll(20)
+  assert.ok(reads < 6, `${reads} of 200 were measured`)
+  for (let step = 0; step < 40; step++) await scroll(20)
+  assert.ok(reads < 300, `${reads} reads in 41 frames`)
+  await scroll(-scrolled)
+  // A script that scrolls is seen before the engine tells of it, and measures as little.
+  reads = 0
+  const root = document.documentElement
+  host.metrics.set(root._id, { client: { x: 0, y: 0, width: 100, height }, scrollWidth: 100, scrollHeight: 20_000 })
+  place((scrolled = 150))
+  root.scrollTop = 150
+  await wait()
+  assert.equal(shown.get(targets[0]), false)
+  assert.ok(reads > 0 && reads < 20, `${reads} of 200 were measured`)
+  root.scrollTop = 0
+  await scroll(-scrolled)
+  host.metrics.delete(root._id)
+  // Something else moved too, so no distance is known.
+  reads = 0
+  await scroll(0, Infinity)
+  assert.equal(reads, 200)
+  observer.disconnect()
+  host.getRect = getRect
+})
+
 test('ResizeObserver: an element that is inserted later, and again', async () => {
   const element = document.createElement('div')
   const seen = []
@@ -247,4 +296,24 @@ test('img: the alt text stands in for a picture that is missing', async () => {
   await wait()
   assert.equal(shown(), 'A dog')
   await inStep(assert)
+})
+
+test('new textures come a few in each frame', async () => {
+  const { perFrame } = await import('../dist/env.js')
+  let frame = null
+  const upload = perFrame(100, (callback) => (frame = callback))
+  const done = []
+  const add = (name, cost) => void upload(cost).then(() => done.push(name))
+  const next = async () => {
+    frame?.()
+    await task(0)
+    return done.splice(0).join(' ')
+  }
+  for (const [name, cost] of [['a', 40], ['b', 40], ['c', 40], ['d', 300], ['e', 10], ['f', 90]]) add(name, cost)
+  await task(0)
+  assert.equal(done.splice(0).join(' '), 'a b')
+  // One that is too large for any frame has one for itself, and nothing overtakes it.
+  assert.deepEqual([await next(), await next(), await next(), await next()], ['c', 'd', 'e f', ''])
+  add('g', 500)
+  assert.equal(await next(), 'g')
 })

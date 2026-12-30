@@ -14,7 +14,7 @@ sanitizers = [
     for sanitizer in os.environ.get("GODOT_JS_RUNTIME_SANITIZERS", "").split(",")
     if sanitizer.strip()
 ]
-unsupported_sanitizers = sorted(set(sanitizers) - {"address", "undefined"})
+unsupported_sanitizers = sorted(set(sanitizers) - {"address", "thread", "undefined"})
 if unsupported_sanitizers:
     print(
         "Unsupported godot-js-runtime sanitizer(s): "
@@ -31,7 +31,11 @@ if sanitizers:
         LINKFLAGS=[sanitizer_flag],
         # godot-cpp refuses sanitizer builds without these.
         CPPDEFINES=[
-            {"address": "ASAN_ENABLED", "undefined": "UBSAN_ENABLED"}[sanitizer]
+            {
+                "address": "ASAN_ENABLED",
+                "thread": "TSAN_ENABLED",
+                "undefined": "UBSAN_ENABLED",
+            }[sanitizer]
             for sanitizer in sanitizers
         ],
     )

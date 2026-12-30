@@ -1,4 +1,6 @@
 import { installBrowserAPIs } from '@vue-godot/browser'
+import { createDesktopFilesAdapter } from '@vue-godot/desktop'
+import { registerDeviceCapability } from '@vue-godot/device'
 import {
   Button as HtmlButton,
   createHtmlStyleSheet,
@@ -38,6 +40,8 @@ import {
 import './vite-global.css'
 
 installBrowserAPIs()
+// An app of its own calls installDesktop(), which does this and more.
+registerDeviceCapability(createDesktopFilesAdapter())
 installIntl({ locales: [en, de], defaultLocale: 'en' })
 
 const htmlDemoStyleSheet = createHtmlStyleSheet(

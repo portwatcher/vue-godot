@@ -21,6 +21,8 @@ const OP = {
 const SHARED_LENGTH = 32
 /** After so many strings the table starts again, so that it cannot grow for ever. */
 const TABLE_SIZE = 4096
+/** Whether a value goes into the table. A `style` is different each time. */
+const isShared = (name: string, value: string): boolean => name === 'class' || (name !== 'style' && value.length <= SHARED_LENGTH)
 
 /** Public id of a node. The renderer allocates them; 0 means "no node". */
 export type NodeId = number
@@ -55,6 +57,10 @@ export class ChangeBatch {
   private texts: string[] = []
   private readonly strings = new Map<string, number>()
   private isEmpty = true
+  /** The table has to start again before the next operation. */
+  private isFull = false
+  /** The number of `class`, which most elements have. -1 while the engine does not know it. */
+  private classIndex = -1
   /** Called when the first operation goes into an empty batch. */
   onFirst: (() => void) | null = null
 
@@ -68,10 +74,17 @@ export class ChangeBatch {
     this.onFirst?.()
   }
 
+  private restart(): void {
+    this.strings.clear()
+    this.isFull = false
+    this.classIndex = -1
+  }
+
   /** Teaches the engine a shared string and returns its number. */
   private define(text: string): number {
     const index = this.strings.size
     this.strings.set(text, index)
+    if (index + 1 >= TABLE_SIZE) this.isFull = true
     this.numbers.push(OP.defineString, index, text.length)
     this.texts.push(text)
     return index
@@ -79,7 +92,7 @@ export class ChangeBatch {
 
   createElement(id: NodeId, tag: string): void {
     // Numbers from before a restart of the table must not come after it, so only the start of an operation restarts it.
-    if (this.strings.size >= TABLE_SIZE) this.strings.clear()
+    if (this.isFull) this.restart()
     const index = this.strings.get(tag) ?? this.define(tag)
     this.numbers.push(OP.createElement, id, index)
     if (this.isEmpty) this.first()
@@ -122,17 +135,54 @@ export class ChangeBatch {
   /** `class`, `style`, `id`, `data-*`, `aria-*` and every other attribute. */
   setAttribute(id: NodeId, name: string, value: string | null): void {
     const { strings } = this
-    if (strings.size >= TABLE_SIZE) strings.clear()
+    if (this.isFull) this.restart()
     const index = strings.get(name) ?? this.define(name)
     if (value === null) {
       this.numbers.push(OP.removeAttribute, id, index)
-    } else if (name !== 'class' && (name === 'style' || value.length > SHARED_LENGTH)) {
-      this.numbers.push(OP.setLongAttribute, id, index, value.length)
-      this.texts.push(value)
-    } else {
+    } else if (isShared(name, value)) {
       const shared = strings.get(value) ?? this.define(value)
       this.numbers.push(OP.setAttribute, id, index, shared)
+    } else {
+      this.numbers.push(OP.setLongAttribute, id, index, value.length)
+      this.texts.push(value)
     }
+    if (this.isEmpty) this.first()
+  }
+
+  /**
+   * `createElement`, `setAttribute` for each name and value in `attributes`, and `insert`. The engine gets the same
+   * operations, but the usual element, which has a class or nothing, costs one `push` instead of three.
+   * Without a `parent` (0) the element stays detached.
+   */
+  addElement(id: NodeId, tag: string, attributes: readonly string[], parent: NodeId, before: NodeId = 0): void {
+    const { length } = attributes
+    const name = attributes[0]
+    const value = attributes[1]
+    if (length === 2 && (name === 'class' || isShared(name!, value!))) {
+      const { strings } = this
+      if (this.isFull) this.restart()
+      const kind = strings.get(tag) ?? this.define(tag)
+      let index = this.classIndex
+      if (name !== 'class') index = strings.get(name!) ?? this.define(name!)
+      else if (index < 0) index = this.classIndex = strings.get(name) ?? this.define(name)
+      const shared = strings.get(value!) ?? this.define(value!)
+      this.numbers.push(OP.createElement, id, kind, OP.setAttribute, id, index, shared, OP.insert, id, parent, before)
+    } else if (length === 0 && parent) {
+      if (this.isFull) this.restart()
+      const kind = this.strings.get(tag) ?? this.define(tag)
+      this.numbers.push(OP.createElement, id, kind, OP.insert, id, parent, before)
+    } else {
+      this.createElement(id, tag)
+      for (let at = 0; at < length; at += 2) this.setAttribute(id, attributes[at]!, attributes[at + 1]!)
+      if (parent) this.insert(id, parent, before)
+    }
+    if (this.isEmpty) this.first()
+  }
+
+  /** `createText` and `insert` in one `push`. */
+  addText(id: NodeId, text: string, parent: NodeId, before: NodeId = 0): void {
+    this.numbers.push(OP.createText, id, text.length, OP.insert, id, parent, before)
+    this.texts.push(text)
     if (this.isEmpty) this.first()
   }
 
@@ -166,7 +216,10 @@ export class ChangeBatch {
 
   /** Returns the batch and starts an empty one. */
   take(): TakenBatch {
-    const numbers = new Uint8Array(new Uint32Array(this.numbers).buffer)
+    // In QuickJS `new Uint32Array(array)` goes through an iterator, which takes five times as long as `set`.
+    const words = new Uint32Array(this.numbers.length)
+    words.set(this.numbers)
+    const numbers = new Uint8Array(words.buffer)
     const texts = safeText(this.texts.join(''))
     this.numbers = []
     this.texts = []

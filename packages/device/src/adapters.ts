@@ -71,6 +71,39 @@ export interface DeviceMediaTrack {
   getSettings?: () => DeviceMediaTrackSettings
   /** Hand the sound of an audio track to a receiver. */
   connectAudio?: (output: MicrophoneOutput) => DeviceSubscription
+  /** The pictures of a video track, for one place on the screen. */
+  openVideo?: () => DeviceVideoOutput
+  /** The sound of an audio track that Godot plays, for one player. */
+  openAudio?: () => DeviceAudioOutput
+}
+
+/** A Godot `Texture2D` or `AudioStream`, without the types of the engine. */
+export interface NativeResource {
+  get_class(): string
+  get_rid(): unknown
+}
+
+/** Free it with `close()`: a decoder works for it. */
+export interface DeviceVideoOutput {
+  /** Always the same Texture2D. Its picture changes. */
+  readonly texture: NativeResource
+  /** The size of the picture in pixels, 0 before the first one. */
+  readonly width: number
+  readonly height: number
+  /**
+   * Puts the picture for now into the texture. Call it once in each frame.
+   * False when the old one stays. With `show` false the old one stays anyway.
+   */
+  update: (show?: boolean) => boolean
+  /** Keeps the picture together with the sound of the same source. */
+  follow: (sound: DeviceAudioOutput | null) => void
+  close: () => void
+}
+
+export interface DeviceAudioOutput {
+  /** For an AudioStreamPlayer. Only the one that started last plays it. */
+  readonly stream: NativeResource
+  close: () => void
 }
 
 export interface DeviceMediaTrackSettings {
@@ -78,6 +111,8 @@ export interface DeviceMediaTrackSettings {
   channelCount?: number
   echoCancellation?: boolean
   noiseSuppression?: boolean
+  /** The open device in the list of `enumerateDevices()`. */
+  deviceId?: string
 }
 
 export interface DeviceMediaStream {
@@ -90,9 +125,23 @@ export interface DeviceMediaConstraints {
   video?: boolean | Record<string, unknown>
 }
 
+/** A device that `getUserMedia()` can open, with the names of `MediaDeviceInfo`. */
+export interface DeviceMediaDevice {
+  /** The same each time, also after a restart. */
+  deviceId: string
+  kind: 'audioinput' | 'videoinput'
+  label: string
+}
+
 export interface MediaDevicesAdapter
   extends PluginBackedDeviceAdapter<'media-devices'> {
   getUserMedia: (constraints: DeviceMediaConstraints) => Promise<DeviceMediaStream>
+  /**
+   * All devices, the standard one of each kind first. It must not ask for a
+   * permission and must not open a device. Without the permission it gives the
+   * names too: `navigator.mediaDevices` hides them from the app.
+   */
+  enumerateDevices?: () => Promise<readonly DeviceMediaDevice[]>
 }
 
 export interface NativeNotificationOptions {
@@ -202,6 +251,8 @@ export interface NativeWindowInsets {
   safeArea: InsetEdges
   /** The keyboard height at the end of the running animation. */
   keyboardTarget: number
+  /** The keyboard height in this frame. Without it, Godot's own height counts. */
+  keyboardNow?: number
   keyboardVisible: boolean
 }
 
@@ -253,7 +304,7 @@ export interface PickedFile {
   size: number
   /** Milliseconds since 1970. */
   lastModified: number
-  /** Godot's FileAccess can open it. */
+  /** Godot's FileAccess can open it. A copy for the app on Android, the file of the user itself on a desktop. */
   path: string
 }
 
@@ -427,6 +478,8 @@ export interface AppStateEvent {
 
 export interface SystemAdapter extends PluginBackedDeviceAdapter<'system'> {
   readLocales: () => string[]
+  /** The IANA name of the time zone; null where the add-on cannot tell. */
+  readTimeZone?: () => string | null
   subscribeAppState: (
     handler: (event: AppStateEvent) => void,
   ) => DeviceSubscription

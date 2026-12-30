@@ -114,7 +114,7 @@ String platform_name() { return "windows"; }
 PackedStringArray supported_features() {
 	PackedStringArray features;
 	for (const char *feature : { "real-hide", "click-region", "pointer-outside-press", "global-hotkey", "launch-at-login",
-				 "microphone-permission", "microphone-capture", "screen-state" }) {
+				 "microphone-permission", "microphone-capture", "microphone-list", "screen-state" }) {
 		features.push_back(feature);
 	}
 	if (bool(screen_capture_status()["supported"])) {

@@ -38,23 +38,23 @@ test('newPackageJson supports device-only projects', () => {
     pkg.scripts.postinstall,
     'npm run gen:types && npm run build',
   )
-  assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.2')
+  assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.4')
   assert.equal(pkg.dependencies['@vue-godot/browser'], undefined)
   assert.equal(pkg.dependencies['@vue-godot/html'], undefined)
 })
 
 test('newPackageJson keeps the backward-compatible html boolean option', () => {
   const pkg = newPackageJson('html-app', true)
-  assert.equal(pkg.dependencies['@vue-godot/browser'], '^0.0.3')
-  assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.2')
-  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.7')
+  assert.equal(pkg.dependencies['@vue-godot/browser'], '^0.0.6')
+  assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.4')
+  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.10')
 })
 
 test('newPackageJson adds router starter dependencies', () => {
   const pkg = newPackageJson('router-app', { router: true })
-  assert.equal(pkg.dependencies['@vue-godot/browser'], '^0.0.3')
-  assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.2')
-  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.7')
+  assert.equal(pkg.dependencies['@vue-godot/browser'], '^0.0.6')
+  assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.4')
+  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.10')
   assert.equal(pkg.dependencies['vue-router'], '~4.5.1')
 })
 
@@ -68,6 +68,7 @@ test('project feature flags imply html starter mode', () => {
     deviceApi: false,
     desktop: false,
     android: false,
+    webrtc: false,
   })
 })
 
@@ -81,6 +82,7 @@ test('create app profile enables html and device support', () => {
     deviceApi: false,
     desktop: false,
     android: false,
+    webrtc: false,
     htmlStarter: 'app',
   })
 })
@@ -95,6 +97,7 @@ test('create game-ui profile enables html browser support', () => {
     deviceApi: false,
     desktop: false,
     android: false,
+    webrtc: false,
     htmlStarter: 'game-ui',
   })
 })
@@ -109,6 +112,7 @@ test('create game-ui profile accepts explicit device support', () => {
     deviceApi: false,
     desktop: false,
     android: false,
+    webrtc: false,
     htmlStarter: 'game-ui',
   })
 })
@@ -123,6 +127,7 @@ test('create profiles preserve starter feature flags', () => {
     deviceApi: false,
     desktop: false,
     android: false,
+    webrtc: false,
     htmlStarter: 'app',
   })
 })
@@ -173,7 +178,7 @@ test('integrate adds @vue-godot/device without enabling html mode', async () => 
     assert.equal(pkg.scripts['gen:types'], 'vue-godot gen-types')
     assert.ok(fs.existsSync(path.join(tempDir, 'typings/.gdignore')))
     assert.ok(fs.existsSync(path.join(tempDir, 'node_modules/.gdignore')))
-    assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.2')
+    assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.4')
     assert.equal(pkg.dependencies['@vue-godot/browser'], undefined)
     assert.equal(pkg.dependencies['@vue-godot/html'], undefined)
   } finally {

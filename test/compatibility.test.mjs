@@ -283,13 +283,29 @@ test('runtime and CLI compatibility rows cover shipped integration commands', ()
   }
 })
 
+test('the CSS engine and the DOM subset are documented as prototypes', () => {
+  for (const [api, owner] of [
+    ['document, elements', 'dom'],
+    ['CSS cascade, layout, and paint', 'css'],
+  ]) {
+    const row = findRow(api, owner)
+    assert.ok(row, `Expected a row for ${api}`)
+    assert.equal(normalize(row.status), 'partial')
+  }
+  assert.match(compatibility, /`@vue-godot\/dom` are \*\*prototypes\*\*/)
+})
+
+test('WebRTC is documented as partial until it has picture and sound', () => {
+  const row = findRow('RTCPeerConnection', 'webrtc')
+  assert.ok(row)
+  assert.equal(normalize(row.status), 'partial')
+})
+
 test('skipped browser APIs stay explicitly documented as skipped', () => {
   for (const api of [
-    'DOM document',
     'Service workers',
     'Web workers',
     'IndexedDB',
-    'Browser WebRTC API',
   ]) {
     const row = findRow(api, 'browser')
     assert.ok(row, `Expected skipped browser row for ${api}`)

@@ -250,15 +250,15 @@ test('tray template option prefers exact tooltip without churn, falls back to se
   }
   try {
     const native = installNative({ set_status_indicator_template: matchExactTooltip }, [...ALL_NATIVE_FEATURES, 'tray-template-icon'])
-    const tray = createTrayIcon({ icon: 'res://tray.svg', tooltip: 'Npcify', template: true })
+    const tray = createTrayIcon({ icon: 'res://tray.svg', tooltip: 'Acme', template: true })
     assert.equal(native.called('set_status_indicator_template').length, 1)
     assert.equal(tooltipSetCalls, 0, 'unambiguous non-empty tooltip avoids churning status_indicator_set_tooltip')
     const firstCall = native.called('set_status_indicator_template')[0][1]
     assert.equal(firstCall.template, true)
-    assert.equal(firstCall.tooltip, 'Npcify')
+    assert.equal(firstCall.tooltip, 'Acme')
     assert.equal(firstCall.display_scale, 2)
     assert.deepEqual({ x: firstCall.x, y: firstCall.y, width: firstCall.width, height: firstCall.height }, { x: 1800, y: 0, width: 44, height: 44 })
-    assert.equal(state().display.indicators[tray.id].tooltip, 'Npcify')
+    assert.equal(state().display.indicators[tray.id].tooltip, 'Acme')
     assert.equal(state().display.indicators[tray.id].template, true)
 
     // Updating the icon re-applies template mode on the newly created NSImage without tooltip churn.
@@ -272,7 +272,7 @@ test('tray template option prefers exact tooltip without churn, falls back to se
     assert.equal(native.called('set_status_indicator_template').length, 3)
     assert.equal(native.called('set_status_indicator_template')[2][1].template, false)
     assert.equal(state().display.indicators[tray.id].template, false)
-    assert.equal(state().display.indicators[tray.id].tooltip, 'Npcify')
+    assert.equal(state().display.indicators[tray.id].tooltip, 'Acme')
 
     // Non-template icon update does not re-call template helper.
     tray.setIcon('res://tray.svg')
@@ -298,7 +298,7 @@ test('tray template option prefers exact tooltip without churn, falls back to se
     )
     assert.throws(() => tray.setTemplate(false), /boom/)
     assert.equal(throwingNative.called('set_status_indicator_template').length, 2)
-    assert.equal(state().display.indicators[tray.id].tooltip, 'Npcify', 'finally restores tooltip when sentinel call throws')
+    assert.equal(state().display.indicators[tray.id].tooltip, 'Acme', 'finally restores tooltip when sentinel call throws')
 
     // Re-entrant dispose() during sentinel lookup must NOT touch status_indicator_set_tooltip in finally.
     let reentrantDisposed = false
@@ -338,7 +338,7 @@ test('tray template option prefers exact tooltip without churn, falls back to se
   installManualScheduler()
   state().features = new Set(['windows', 'pc'])
   const winNative = installNative({}, [...ALL_NATIVE_FEATURES, 'tray-template-icon'])
-  const winTray = createTrayIcon({ icon: 'res://tray.svg', tooltip: 'Npcify', template: true })
+  const winTray = createTrayIcon({ icon: 'res://tray.svg', tooltip: 'Acme', template: true })
   winTray.setTemplate(true)
   assert.equal(winNative.called('set_status_indicator_template').length, 0)
   winTray.dispose()

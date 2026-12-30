@@ -36,6 +36,7 @@ const fixtureApps = [
       '@vue-godot/device',
       '@vue-godot/html',
       '@vue-godot/runtime-tscn',
+      '@vue-godot/updater',
     ],
     usesHtmlPlugin: true,
     sources: {
@@ -45,6 +46,7 @@ const fixtureApps = [
       'vue/src/screens/StorageScreen.vue': ['getSecureItem', 'removeSecureItem'],
       'vue/src/screens/InsetsScreen.vue': ['onInsetsChange', 'setSystemBars'],
       'vue/src/screens/BackScreen.vue': ['onProgress', 'leaveApp'],
+      'vue/src/screens/UpdateScreen.vue': ['updater.accepts', 'updater.download', 'updater.restart'],
     },
   },
   {
@@ -192,6 +194,42 @@ const fixtureApps = [
         'requestAnimationFrame',
         'pause',
       ],
+    },
+  },
+  {
+    id: 'screen-3d-demo',
+    entryComponent: 'App.vue',
+    requiredDependencies: [
+      '@vue-godot/browser',
+      '@vue-godot/css',
+      '@vue-godot/dom',
+      '@vue-godot/html',
+      '@vue-godot/runtime-tscn',
+      'vue',
+    ],
+    usesHtmlPlugin: true,
+    hasWebPage: true,
+    sources: {
+      'vue/src/main.ts': ["import './platform'", 'app.use(htmlPlugin', 'this.app?.unmount()'],
+      'vue/src/platform.ts': ['installBrowserAPIs()', 'installDom()'],
+      'vue/src/App.vue': ['<Screen3D', '@keyboard=', 'openPage(Television'],
+      'vue/src/Terminal.vue': ['<Input', '<Button', '<Select', '<ScrollView'],
+      'vue/src/page/television.ts': ['new PageScreen3D(', 'createWindowApp(', 'screen.dispose()'],
+      'vue/src/page/Television.vue': ['<input', '<button', '<select', '<ul', '<dialog'],
+      'vue/src/smoke.ts': ['screen-3d-demo passed'],
+    },
+  },
+  {
+    id: 'planets-demo',
+    entryComponent: 'App.vue',
+    requiredDependencies: ['@vue-godot/browser', '@vue-godot/device', '@vue-godot/html', '@vue-godot/runtime-tscn'],
+    usesHtmlPlugin: true,
+    sources: {
+      'vue/src/main.ts': ['installBrowserAPIs()', '.use(htmlPlugin', 'this.app?.unmount()'],
+      'vue/src/App.vue': ['useSafeArea()', '<Pressable', 'type="range" v-model="weight"', '<planet-circle'],
+      'vue/src/PlanetCircle.vue': ['<Camera3D', '<MeshInstance3D', 'v-for="body in bodies"'],
+      'vue/src/app.css': ['@media (orientation: landscape)'],
+      'vue/src/smoke.ts': ['planets-demo passed'],
     },
   },
   {
@@ -461,8 +499,8 @@ test('fixture app workspaces expose the regression build contract', () => {
     )
     assert.match(
       packageJson.scripts?.dev ?? '',
-      /^npm run build:deps && vite build --watch -c vue\/vite\.config\.ts$/,
-      `${fixture.id} must watch-build through its Godot Vite config`,
+      /^npm run build:deps && vue-godot dev$/,
+      `${fixture.id} must have the development server of the CLI`,
     )
     assert.match(
       packageJson.scripts?.['build:deps'] ?? '',
@@ -534,7 +572,10 @@ test('fixture app workspaces expose the regression build contract', () => {
       "import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'",
       'commonJsBundleFormat(),',
       "chunkFileNames: 'chunks/[name].js'",
-      "alias: { vue: '@vue/runtime-core' }",
+      // A web page needs the DOM part of `vue`.
+      fixture.hasWebPage
+        ? 'vue({ include: pages })'
+        : "alias: { vue: '@vue/runtime-core' }",
     ]) {
       assertIncludes(viteConfig, marker, viteConfigPath)
     }

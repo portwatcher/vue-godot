@@ -43,7 +43,7 @@ the fixture app coverage. It must demonstrate:
 
 Before changing the serious demo coverage:
 
-- add both apps to the root README examples table
+- add both apps to the example list of the root README
 - keep each app's package scripts compatible with the fixture app build contract
 - include both apps in `test/fixture-apps.test.mjs`
 - run `npm run check:serious-examples`, which is also part of `npm run check`
@@ -59,7 +59,8 @@ Before changing the serious demo coverage:
 survives the end of the process, Keystore storage, live insets and the back gesture.
 A `vgdemo://run/<screen>/<action>` link does what a button does, and
 `npm run proof:android` uses that to check an exported APK. Its sign-in page is a
-local test page. See the [Android guide](platforms/android.md#android-layer).
+local test page. See the [Android guide](platforms/android.md#android-layer). Its Update
+screen replaces the scripts of the app with a signed pack; see [In-app updates](in-app-updates.md).
 
 ## Desktop Companion Demo
 
@@ -78,3 +79,30 @@ its test bed. It has no service code and no network access. It demonstrates:
   microphone permission, frame cap and idle mode
 - `npm run smoke` (headless), `npm run proof:macos` (real windows) and
   `npm run export:macos` (exported, signed app)
+
+## 3D Screen Demo
+
+`apps/screen-3d-demo` is a room with two [screens in the 3D world](screen-3d.md): a
+terminal of `@vue-godot/html` components and a curved television with a web page of
+`@vue-godot/dom`. It demonstrates:
+
+- a button, a text field, a list that scrolls and a select on each screen, and a
+  dialog on the television, with one state for both screens and the lamp
+- keys that belong to a screen while the player types, and to the game otherwise
+- a free mouse, and the first person with a captured mouse
+- `npm run smoke` (both screens with real input events, no window) and
+  `npm run bench` (the time of a frame with 0, 1, 4 and 9 screens)
+
+The smoke run of all demos has no add-on of `@vue-godot/css`: there the television
+stays empty.
+
+## Planets Demo
+
+`apps/planets-demo` is the app in the picture at the top of the root README. It demonstrates:
+
+- one component for Windows, macOS, Android and iOS: a phone gets one column, a window gets two,
+  with a media query in a style sheet
+- a 3D scene of Godot nodes in a Vue template, behind an interface of `@vue-godot/html`
+- `v-model` on a slider, lists, computed values, and a dark and a light look
+- a tour with real input events, which `npm run smoke:godot` checks, and which the script of the
+  picture records on each system

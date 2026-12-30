@@ -1,5 +1,6 @@
 const GODOT_MOCK_URL = 'mock:godot'
 const BROWSER_MOCK_URL = 'mock:vue-godot-browser'
+const SCREEN_3D_MOCK_URL = 'mock:vue-godot-screen-3d'
 
 export function resolve(specifier, context, nextResolve) {
   if (specifier === 'godot') {
@@ -7,6 +8,9 @@ export function resolve(specifier, context, nextResolve) {
   }
   if (specifier === '@vue-godot/browser') {
     return { url: BROWSER_MOCK_URL, shortCircuit: true }
+  }
+  if (specifier === '@vue-godot/browser/screen-3d') {
+    return { url: SCREEN_3D_MOCK_URL, shortCircuit: true }
   }
   return nextResolve(specifier, context)
 }
@@ -89,6 +93,90 @@ export function load(url, context, nextLoad) {
             this.__kind = 'button-group'
             this.allow_unpress = false
           }
+        }
+
+        export class CanvasItem {
+          static is_instance() {
+            return false
+          }
+        }
+
+        export class Control extends CanvasItem {}
+
+        export class ProjectSettings {
+          static get_setting(name, fallback) {
+            return globalThis.__godotProjectSettings?.[name] ?? fallback
+          }
+        }
+
+        // As in Godot, only the action event has the name of an action.
+        const ACTION_KEYS = { ui_accept: [4194309, 32], ui_cancel: [4194305] }
+
+        export class InputEvent {
+          static DEVICE_ID_EMULATION = -1
+
+          static is_instance(value) {
+            return value instanceof this
+          }
+
+          device = 0
+          pressed = false
+          meta = new Map()
+
+          has_meta(name) {
+            return this.meta.has(name)
+          }
+
+          set_meta(name, value) {
+            this.meta.set(name, value)
+          }
+
+          is_action() {
+            return false
+          }
+
+          is_action_pressed(action, allowEcho = false) {
+            return this.is_action(action) && this.pressed && (allowEcho || !this.echo)
+          }
+
+          is_action_released(action) {
+            return this.is_action(action) && !this.pressed
+          }
+        }
+
+        export class InputEventAction extends InputEvent {
+          action = ''
+
+          is_action(action) {
+            return this.action === action
+          }
+        }
+
+        export class InputEventKey extends InputEvent {
+          keycode = 0
+          echo = false
+
+          is_action(action) {
+            return ACTION_KEYS[action]?.includes(this.keycode) === true
+          }
+        }
+
+        export class InputEventMouseMotion extends InputEvent {}
+
+        export class InputEventMouseButton extends InputEvent {
+          button_index = 0
+          canceled = false
+        }
+
+        export class InputEventScreenTouch extends InputEvent {
+          index = 0
+          canceled = false
+        }
+
+        export const MouseButton = {
+          MOUSE_BUTTON_LEFT: 1,
+          MOUSE_BUTTON_RIGHT: 2,
+          MOUSE_BUTTON_WHEEL_UP: 4,
         }
 
         export class Callable {
@@ -249,15 +337,43 @@ export function load(url, context, nextLoad) {
           return globalThis[key]
         }
 
-        export class SceneTree {}
+        export class SceneTree {
+          constructor(root) {
+            this.root = root
+          }
+        }
 
         export class Engine {
           static get_main_loop() {
-            return null
+            const root = globalThis.__vueGodotHtmlMockRootWindow
+            return root ? new SceneTree(root) : null
+          }
+        }
+
+        export class OS {
+          static get_name() {
+            return 'Linux'
           }
         }
 
         export class DisplayServer {
+          static Feature = { FEATURE_VIRTUAL_KEYBOARD: 6 }
+
+          static has_feature(feature) {
+            return (
+              feature === DisplayServer.Feature.FEATURE_VIRTUAL_KEYBOARD &&
+              !mockDisplayServerState().desktop
+            )
+          }
+
+          static window_get_position() {
+            return { x: 0, y: 0 }
+          }
+
+          static screen_get_position() {
+            return { x: 0, y: 0 }
+          }
+
           static get_display_safe_area() {
             return mockDisplayServerState().safeArea
           }
@@ -272,12 +388,6 @@ export function load(url, context, nextLoad) {
 
           static virtual_keyboard_get_height() {
             return mockDisplayServerState().virtualKeyboardHeight
-          }
-        }
-
-        export class ProjectSettings {
-          static get_setting(name) {
-            return globalThis.__vueGodotHtmlMockProjectSettings?.[name] ?? 1000
           }
         }
 
@@ -564,6 +674,15 @@ export function load(url, context, nextLoad) {
           }
         }
       `,
+    }
+  }
+
+  // `test/runtime/screen-3d.suite.ts` runs the real one in Godot.
+  if (url === SCREEN_3D_MOCK_URL) {
+    return {
+      format: 'module',
+      shortCircuit: true,
+      source: 'export class Screen3D {}',
     }
   }
 

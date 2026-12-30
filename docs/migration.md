@@ -5,6 +5,13 @@ Native. Migration works best when you keep Vue's component and state model but
 move platform assumptions to Godot nodes, `@vue-godot/html` components, and
 explicit `@vue-godot/device` adapters.
 
+This guide covers the stable way: Godot nodes and `@vue-godot/html`. There is a
+second way for web apps, still a **prototype**: `@vue-godot/dom` keeps the web
+templates, the CSS (also Tailwind and `<style scoped>`) and small DOM code, and
+draws them with a native CSS engine. It has libraries for macOS, Windows x64,
+Android and iOS, and it has known gaps; read the [DOM subset](./dom.md) and the
+[CSS engine](./css-engine.md) before you choose it.
+
 Use this guide with:
 
 - [runtime renderer support](./runtime.md)
@@ -19,7 +26,8 @@ Use this guide with:
   native runtime.
 - Vue owns component composition, reactivity, props, slots, and app state.
 - Browser DOM APIs such as `document`, `HTMLElement`, CSSOM, selectors, DOM
-  events, and browser form serialization are not available.
+  events, and browser form serialization are not available, unless the app uses
+  the `@vue-godot/dom` prototype, which has a subset of them.
 - Browser-like APIs exist only where `@vue-godot/browser` implements them.
 - Native/mobile APIs exist only through Godot surfaces or registered
   `@vue-godot/device` adapters.
@@ -29,6 +37,10 @@ Use this guide with:
 Start with the compatibility matrix before assuming a web or native API exists.
 
 ## Vue SPA To Vue Godot
+
+The steps below are for `@vue-godot/html`. With the `@vue-godot/dom` prototype,
+start at its [quick start](../packages/dom/README.md#quick-start) instead: the
+templates and the final CSS stay, and most of the redesign below is not needed.
 
 Use `@vue-godot/html` when migrating an existing Vue SPA. It provides familiar
 components such as `<Div>`, `<Span>`, `<Button>`, `<Input>`, `<Img>`,
@@ -60,8 +72,9 @@ npx vue-godot integrate --html
 8. Extract the godot-js-runtime release ZIP at the project root, run `npm run build` and
    `npm run check:exports`, then test in an official Godot editor.
 
-See the `@vue-godot/html` README's lowercase tag migration section for the
-exact `isNativeTag`, `isCustomElement`, `htmlPlugin`, and Volar setup.
+See the [lowercase tag section](../packages/html/README.md#lowercase-tag-compatibility-migrating-existing-spas)
+of the `@vue-godot/html` README for the exact `isNativeTag`, `isCustomElement`,
+`htmlPlugin`, and Volar setup.
 
 ### Migration Audit
 
@@ -84,6 +97,13 @@ tags such as `<div>`, `<button>`, `<input>`, and `<img>`. It is a triage tool,
 not a runtime guarantee; validate the migrated app in the Godot editor and on
 target devices.
 
+It does not see everything. These parts of a web app are bad candidates for
+`@vue-godot/html`, also when the audit finds little in them:
+
+- editors with `contenteditable`
+- data grids that measure the DOM
+- libraries that draw maps or charts into a DOM, SVG or canvas element
+
 ### What Usually Ports Cleanly
 
 | Vue web pattern                           | Vue Godot approach                                                                                                 |
@@ -96,6 +116,8 @@ target devices.
 | Asset components                          | Use `res://`, relative project paths, `user://`, blob/data URLs, or remote URLs where the component supports them. |
 
 ### What Needs Redesign
+
+With `@vue-godot/html`:
 
 | Browser assumption                                        | Replacement                                                                                                                                                                                                                                                                             |
 | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -131,7 +153,8 @@ Useful mental mappings:
 
 Key differences:
 
-- Layout maps to Godot containers and `Control` sizing flags, not Yoga.
+- Layout maps to Godot containers and `Control` sizing flags, not Yoga. Only the
+  CSS engine prototype has its own layout engine (Taffy).
 - There is no React Native bridge or Metro bundler; Vite emits `dist/app.js`.
 - Device APIs are explicit adapters, not auto-linked packages.
 - Godot resources use `res://` and `user://` paths.

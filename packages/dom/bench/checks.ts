@@ -118,6 +118,25 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   const [disk] = (await show(`<img class="h-64 w-48" src="${address}/big-1536x2048.png">`)) as [HTMLImageElement]
   await until(() => disk.complete)
   equal('img: from the disk, in another size', (host.textures.get(disk._id) as Texture2D | undefined)?.get_width(), 192)
+  // A picture that is drawn at less than half of its size has jagged edges.
+  const vector = (size: number): string => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${size / 2}"/></svg>`)}`
+  const widths = async (src: string, ...sizes: number[]): Promise<number[]> => {
+    const found: number[] = []
+    for (const size of sizes) {
+      const [image] = (await show(`<img style="width:${size}px" src="${src}">`)) as [HTMLImageElement]
+      await until(() => image.complete)
+      found.push((host.textures.get(image._id) as Texture2D | undefined)?.get_width() ?? 0)
+    }
+    return found
+  }
+  equal('img: large, small and large again', await widths(vector(1024), 300, 28, 300), [512, 32, 512])
+  equal('img: a small vector picture that grows', await widths(vector(24), 24, 300), [24, 384])
+  const blob = URL.createObjectURL(new Blob([decodeURIComponent(vector(1024).split(',')[1])]))
+  const before = await widths(blob, 300)
+  URL.revokeObjectURL(blob)
+  equal('img: large, then small, when the address is gone', [...before, ...(await widths(blob, 28))], [512, 512])
+  equal('img: large, then small, from the disk', await widths(`${address}/big-1536x2048.png`, 200, 40), [384, 48])
+  equal('img: large, then small, without a second download', await widths(`${address}/fresh-400x400.png`, 200, 40), [200, 200])
 
   equal('pictures: the cache removes its old file, not a file of the app', [FileAccess.file_exists(ownFile), FileAccess.file_exists(oldPicture)], [true, false])
 

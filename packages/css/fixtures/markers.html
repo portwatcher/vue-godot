@@ -1,0 +1,16 @@
+<!-- The triangle of a summary, and rules for ::marker. -->
+<main class="flex flex-col gap-2 bg-base-100 p-4 text-base leading-7">
+  <details><summary>closed</summary></details>
+  <details open><summary>open</summary><p>shown</p></details>
+  <details open class="text-2xl text-red-700"><summary class="font-bold">big and red</summary><p>shown</p></details>
+  <details><summary class="text-xs">small, with a text that is long enough to go on in the second line of this summary</summary></details>
+  <details><summary class="list-none">no marker</summary></details>
+  <details><summary class="flex">a flex box has none</summary></details>
+  <details><summary class="list-outside ps-6">outside</summary></details>
+  <details><summary class="marker:text-green-600">green</summary></details>
+  <ul class="list-disc ps-5 marker:text-red-600"><li>red disc</li><li class="text-blue-600">blue text</li></ul>
+  <ol class="list-decimal ps-8 marker:text-green-600"><li>first</li><li class="marker:text-blue-600 marker:font-bold">second</li></ol>
+  <ul class="list-inside list-disc marker:text-red-600"><li>red disc inside</li></ul>
+  <ol class="list-inside list-decimal marker:text-xs marker:text-red-600"><li>small number inside</li></ol>
+  <ul class="ps-5 marker:text-2xl marker:text-red-600" style="list-style: '- '"><li>a big text</li></ul>
+</main>

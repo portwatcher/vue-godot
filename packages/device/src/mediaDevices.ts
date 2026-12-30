@@ -1,10 +1,12 @@
 import {
   createDeviceCapabilityError,
   isDeviceCapabilityError,
+  isDeviceConstraintError,
   type DeviceCapabilityError,
 } from './errors.js'
 import type {
   DeviceMediaConstraints,
+  DeviceMediaDevice,
   DeviceMediaStream,
   DeviceMediaTrack,
   MediaDevicesAdapter,
@@ -33,6 +35,8 @@ export interface NativeMediaDevicesPlugin {
   getUserMedia: (
     constraints: DeviceMediaConstraints,
   ) => NativeMediaDeviceStream | Promise<NativeMediaDeviceStream>
+  /** See `MediaDevicesAdapter.enumerateDevices`: no question to the user and no open device. */
+  enumerateDevices?: () => readonly DeviceMediaDevice[] | Promise<readonly DeviceMediaDevice[]>
 }
 
 export interface NativeMediaDevicesAdapterOptions {
@@ -195,7 +199,7 @@ export function createMediaDevicesAdapter(
   const pluginName =
     options.pluginName ?? plugin.pluginName ?? 'native-media-devices-plugin'
 
-  return {
+  const adapter: NativeMediaDevicesAdapter = {
     capability: 'media-devices',
     pluginName,
     getStatus() {
@@ -206,8 +210,13 @@ export function createMediaDevicesAdapter(
         assertSupported(await readStatus(plugin, options, pluginName))
         return normalizeMediaDeviceStream(await plugin.getUserMedia(constraints))
       } catch (error) {
+        if (isDeviceConstraintError(error)) throw error
         throw normalizeUnknownPluginError(error)
       }
     },
   }
+  if (plugin.enumerateDevices) {
+    adapter.enumerateDevices = async () => (await plugin.enumerateDevices?.()) ?? []
+  }
+  return adapter
 }

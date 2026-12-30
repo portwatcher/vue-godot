@@ -2,13 +2,9 @@
 // (addon/vuegodot_android/plugin.gd) writes them into the manifest.
 import { ProjectSettings } from 'godot'
 import { packedStringArrayToStrings } from '@vue-godot/device'
+import type { DeepLinkSettings, MobileService } from '@vue-godot/device/mobile'
 
-export interface DeepLinkSettings {
-  /** Custom schemes, without "://". */
-  schemes: string[]
-  /** Hosts of https App Links, each with an optional path prefix. */
-  hosts: string[]
-}
+const LINKS = 'vue_godot_android/deep_links'
 
 function readStrings(name: string): string[] {
   const value: unknown = ProjectSettings.get_setting(name)
@@ -16,35 +12,15 @@ function readStrings(name: string): string[] {
 }
 
 export function readDeepLinkSettings(): DeepLinkSettings {
-  return {
-    schemes: readStrings('vue_godot_android/deep_links/schemes'),
-    hosts: readStrings('vue_godot_android/deep_links/hosts'),
-  }
+  return { schemes: readStrings(`${LINKS}/schemes`), hosts: readStrings(`${LINKS}/hosts`) }
 }
 
-/** Can Android open the app with an address that starts with `prefix`? */
-export function isDeepLinkConfigured(prefix: string, settings: DeepLinkSettings): boolean {
-  const parts = /^([a-z][a-z0-9+.-]*):(?:\/\/([^/?#]*))?([^?#]*)/i.exec(prefix)
-  if (!parts) return false
-  const scheme = parts[1].toLowerCase()
-  if (settings.schemes.includes(scheme)) return true
-  if (scheme !== 'https') return false
-  const host = (parts[2] ?? '').toLowerCase()
-  return settings.hosts.some((entry) => {
-    const slash = entry.indexOf('/')
-    const entryHost = slash < 0 ? entry : entry.slice(0, slash)
-    const entryPath = slash < 0 ? '' : entry.slice(slash)
-    return entryHost === host && parts[3].startsWith(entryPath)
-  })
-}
+export const DEEP_LINK_HELP = `set ${LINKS}/schemes or ${LINKS}/hosts`
 
-/** Services that are off until the project turns them on. */
-export type AndroidService = 'microphone' | 'network_state' | 'notifications'
-
-export function serviceSetting(service: AndroidService): string {
+export function serviceSetting(service: MobileService): string {
   return `vue_godot_android/services/${service}`
 }
 
-export function isServiceOn(service: AndroidService): boolean {
+export function isServiceOn(service: MobileService): boolean {
   return ProjectSettings.get_setting(serviceSetting(service)) === true
 }

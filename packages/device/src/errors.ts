@@ -59,3 +59,20 @@ export function createDeviceCapabilityError(
 ) {
   return new DeviceCapabilityError(code, capability, options)
 }
+
+/** No device fits what the app asked for, e.g. `deviceId: { exact }`. `getUserMedia()` makes an `OverconstrainedError` of it. */
+export class DeviceConstraintError extends Error {
+  constructor(
+    /** The name of the constraint, such as `deviceId`. */
+    readonly constraint: string,
+    message = '',
+  ) {
+    super(message)
+    this.name = 'DeviceConstraintError'
+    Object.setPrototypeOf(this, DeviceConstraintError.prototype)
+  }
+}
+
+export function isDeviceConstraintError(value: unknown): value is DeviceConstraintError {
+  return value instanceof DeviceConstraintError
+}

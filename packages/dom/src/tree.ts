@@ -1,10 +1,11 @@
 import type { BoxMetrics } from '@vue-godot/css'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
-import { defineHandlers, type Event, EventTarget, PointerEvent } from './events.js'
+import { defineHandlers, type Event, EventTarget, type KeyboardEvent, PointerEvent } from './events.js'
 import { parseHtml, serializeChildren, serializeNode } from './html.js'
-import { createDataset, DOMTokenList } from './lists.js'
+import { createDataset, DOMTokenList, words } from './lists.js'
 import { mutations } from './mutations.js'
+import { moveIntersections } from './observers.js'
 import { DOMRect } from './rect.js'
 import { escapeCss, matchesAny, parseSelectors } from './selectors.js'
 import { CSSStyleDeclaration } from './style.js'
@@ -20,13 +21,27 @@ export class DOMException extends Error {
   }
 }
 
-const [ELEMENT, TEXT, COMMENT, FRAGMENT] = [1, 3, 8, 11]
+export const [ELEMENT, TEXT, COMMENT, FRAGMENT] = [1, 3, 8, 11]
 /** A value and not a getter, because every insert reads it. */
 export function setNodeType(owner: { prototype: Node }, value: number): void {
   Object.defineProperty(owner.prototype, 'nodeType', { value })
 }
 
 export type Child = Node | string
+
+/**
+ * A constructor for what `new Class()` makes, without one `super()` call for each class above it: a mount makes a
+ * thousand nodes. `fill` sets the fields of those classes, in the same order. So it fits only a class that adds no
+ * fields. A test compares the objects of both.
+ */
+function quick<Made extends Node, Given extends unknown[]>(
+  { prototype }: { prototype: Made },
+  fill: (this: never, ...given: Given) => void,
+): new (...given: Given) => Made {
+  fill.prototype = prototype
+  return fill as unknown as new (...given: Given) => Made
+}
+type Writable<T> = { -readonly [Key in keyof T]: T[Key] }
 
 export abstract class Node extends EventTarget {
   static readonly ELEMENT_NODE = 1
@@ -146,14 +161,34 @@ export abstract class Node extends EventTarget {
   override _listenerAdded(type: string): void {
     this.ownerDocument._bridge.want(type)
   }
-  /** @internal Writes the node and everything below it to the engine. */
-  abstract _materialize(bridge: Bridge, parent: number, before: number): void
+  /** @internal The engine dropped the node. Only for classes that have to do something then. */
+  _released?(): void
 }
 Node.prototype.firstChild = null
 Node.prototype.lastChild = null
 
+/** Gives a node without a parent, and everything below it, to another document. The engine of the old one drops it. */
+export function adopt(node: Node, document: Document): void {
+  const { _bridge: from } = node.ownerDocument
+  if (node._id) {
+    from.destroy(node)
+    // A Godot control has to leave the old surface before the new one takes it.
+    from.host?.flush()
+  }
+  const { _bridge: to } = document
+  const visit = (entry: Node): void => {
+    ;(entry as { ownerDocument: Document }).ownerDocument = document
+    for (const { type } of entry._listeners ?? []) to.want(type)
+    for (let child = entry.firstChild; child; child = child.nextSibling) visit(child)
+    const content = entry instanceof Element ? entry._contentRoot() : entry
+    if (content !== entry) visit(content)
+  }
+  visit(node)
+  moveIntersections(from, to)
+}
+
 function toNode(document: Document, child: Child): Node {
-  return typeof child === 'string' ? new Text(document, child) : child
+  return typeof child === 'string' ? new QuickText(document, child) : child
 }
 
 export abstract class CharacterData extends Node {
@@ -197,13 +232,7 @@ export class Text extends CharacterData {
     return '#text'
   }
   cloneNode(): Text {
-    return new Text(this.ownerDocument, this._data)
-  }
-  _materialize(bridge: Bridge, parent: number, before: number): void {
-    const id = bridge.allocate(this)
-    const { batch } = bridge
-    batch.createText(id, this._data)
-    batch.insert(id, parent, before)
+    return new QuickText(this.ownerDocument, this._data)
   }
 }
 
@@ -213,17 +242,24 @@ export class Comment extends CharacterData {
     return '#comment'
   }
   cloneNode(): Comment {
-    return new Comment(this.ownerDocument, this._data)
-  }
-  _materialize(bridge: Bridge, parent: number, before: number): void {
-    const id = bridge.allocate(this)
-    bridge.batch.createComment(id)
-    bridge.batch.insert(id, parent, before)
+    return new QuickComment(this.ownerDocument, this._data)
   }
 }
 
+const quickData = <Made extends CharacterData>(Class: { prototype: Made }) =>
+  quick(Class, function (this: Writable<CharacterData>, ownerDocument: Document, data: string) {
+    this.parentNode = null
+    this.previousSibling = null
+    this.nextSibling = null
+    this._id = 0
+    this.ownerDocument = ownerDocument
+    this._data = data
+  })
+export const QuickText = quickData(Text)
+export const QuickComment = quickData(Comment)
+
 export abstract class ParentNode extends Node {
-  /** @internal The children never go to the engine: `<select>`, `<textarea>`, `<template>`. */
+  /** @internal The children never go to the engine: `<select>`, `<textarea>`, `<template>`, `<iframe>`. */
   declare _leaf: boolean
   constructor(ownerDocument: Document) {
     super(ownerDocument)
@@ -247,6 +283,7 @@ export abstract class ParentNode extends Node {
     const next = before === (child as Node) ? child.nextSibling : before
     const old = child.parentNode
     if (old) unlink(old, child)
+    if (child.ownerDocument !== this.ownerDocument) this._takeOver(child)
 
     const previous = next ? next.previousSibling : this.lastChild
     child.parentNode = this
@@ -261,18 +298,18 @@ export abstract class ParentNode extends Node {
       let following = next
       // The engine does not know every node, for example `<template>`.
       while (following && !following._id) following = following.nextSibling
-      const bridge = this.ownerDocument._bridge
-      if (child._id) bridge.batch.insert(child._id, this._id, following ? following._id : 0)
-      else child._materialize(bridge, this._id, following ? following._id : 0)
+      this.ownerDocument._bridge.write(child, this._id, following ? following._id : 0)
     } else if (child._id) {
       // Moved out of the document but kept, as `<KeepAlive>` does.
-      if (this._leaf) this.ownerDocument._bridge.destroy(child)
-      else this.ownerDocument._bridge.detachNode(child)
+      const above = old instanceof Element ? old : null
+      if (this._leaf) this.ownerDocument._bridge.destroy(child, above)
+      else this.ownerDocument._bridge.detachNode(child, above)
     }
     if (mutations.active) {
       if (old) mutations.record({ type: 'childList', target: old, removedNodes: [child] })
       mutations.record({ type: 'childList', target: this, addedNodes: [child] })
     }
+    if (old && old !== this) old._childrenChanged?.()
     this._childrenChanged?.()
     return child
   }
@@ -280,12 +317,16 @@ export abstract class ParentNode extends Node {
   override removeChild<T extends Node>(child: T): T {
     if (child.parentNode !== this) throw new DOMException('The node is not a child of this node', 'NotFoundError')
     unlink(this, child)
-    if (child._id) this.ownerDocument._bridge.destroy(child)
+    if (child._id) this.ownerDocument._bridge.destroy(child, this instanceof Element ? this : null)
     if (mutations.active) mutations.record({ type: 'childList', target: this, removedNodes: [child] })
     this._childrenChanged?.()
     return child
   }
 
+  /** @internal A new child belongs to another document. */
+  _takeOver(child: Node): void {
+    adopt(child, this.ownerDocument)
+  }
   /** @internal For elements whose state depends on their children. */
   _childrenChanged?(): void
 
@@ -336,7 +377,7 @@ export abstract class ParentNode extends Node {
     }
     while (this.lastChild) this.removeChild(this.lastChild)
     if (!text) return
-    const child = new Text(this.ownerDocument, text)
+    const child = new QuickText(this.ownerDocument, text)
     if (mutations.active || this._id) this.insertBefore(child, null)
     else {
       // The first text of a detached element, which every mount writes: no move, no reference node.
@@ -374,18 +415,22 @@ export abstract class ParentNode extends Node {
     return this.querySelectorAll(name)
   }
   getElementsByClassName(names: string): Element[] {
-    return this.querySelectorAll(names.trim().split(/\s+/).map((name) => `.${escapeCss(name)}`).join(''))
+    return this.querySelectorAll(words(names).map((name) => `.${escapeCss(name)}`).join(''))
   }
 
-  /** @internal */
-  _materializeChildren(bridge: Bridge): void {
-    for (let child = this.firstChild; child; child = child.nextSibling) {
-      if (child._id) bridge.batch.insert(child._id, this._id)
-      else child._materialize(bridge, this._id, 0)
-    }
-  }
+  /** `into` is new: in no tree and unknown to the engine and to observers. So this only sets the links. */
   protected cloneChildren(into: ParentNode): void {
-    for (let child = this.firstChild; child; child = child.nextSibling) into.insertBefore(child.cloneNode(true), null)
+    let last: Node | null = null
+    for (let child = this.firstChild; child; child = child.nextSibling) {
+      const clone = child.cloneNode(true)
+      clone.parentNode = into
+      clone.previousSibling = last
+      if (last) last.nextSibling = clone
+      else into.firstChild = clone
+      last = clone
+    }
+    into.lastChild = last
+    if (last) into._childrenChanged?.()
   }
 }
 
@@ -412,8 +457,10 @@ export class DocumentFragment extends ParentNode {
     if (deep) this.cloneChildren(clone)
     return clone
   }
-  _materialize(): void {}
 }
+
+/** For `instanceof` in libraries, such as `v-model` of Vue. There are no shadow trees, so nothing makes one. */
+export class ShadowRoot extends DocumentFragment {}
 
 setNodeType(DocumentFragment, FRAGMENT)
 
@@ -433,13 +480,15 @@ export interface ScrollOptions {
   behavior?: 'auto' | 'instant' | 'smooth'
 }
 
-/** The attributes of an element without any. Nobody writes into it. */
-const NONE: string[] = []
+/** Clones have the list of their source until one of them writes: a shared list is copied first. */
+type AttributeList = string[] & { shared?: boolean }
+/** The attributes of an element without any. */
+const NONE: AttributeList = Object.assign([], { shared: true })
 
 export class Element extends ParentNode {
   readonly localName: string
   /** @internal Name, value, name, value … in the order in which they were set. */
-  _attributes: string[]
+  _attributes: AttributeList
   // Rare members live on the prototype until something writes them.
   declare namespaceURI: string
   /** @internal */ declare _style: CSSStyleDeclaration | null
@@ -453,11 +502,15 @@ export class Element extends ParentNode {
   declare _observed: boolean
   /** @internal The subclass has state for the engine that is not an attribute. */
   declare readonly _hasState: boolean
+  /** @internal Makes a clone. On the prototype of each class that `document` makes elements of, so an element of another namespace has none. */
+  declare readonly _make?: ElementMaker<Element>
 
   constructor(ownerDocument: Document, localName: string) {
     super(ownerDocument)
     this.localName = localName
     this._attributes = NONE
+    // Its content is for browsers that cannot show frames, so nobody sees it.
+    if (localName === 'iframe') this._leaf = true
   }
 
   declare readonly nodeType: number
@@ -476,6 +529,10 @@ export class Element extends ParentNode {
     const list = this._attributes
     for (let index = 0; index < list.length; index += 2) if (list[index] === name) return index
     return -1
+  }
+  /** The list, for a write into it. */
+  private ownAttributes(): string[] {
+    return this._attributes.shared ? (this._attributes = this._attributes.slice()) : this._attributes
   }
   private attributeName(name: string): string {
     return this.namespaceURI === HTML_NS ? name.toLowerCase() : name
@@ -501,10 +558,10 @@ export class Element extends ParentNode {
     if (this._attributes === NONE) this._attributes = [name, value]
     else {
       const at = this.attributeIndex(name)
-      if (at < 0) this._attributes.push(name, value)
+      if (at < 0) this.ownAttributes().push(name, value)
       else {
         old = this._attributes[at + 1]
-        this._attributes[at + 1] = value
+        if (old !== value) this.ownAttributes()[at + 1] = value
       }
     }
     if (this._id && old !== value) this.ownerDocument._bridge.batch.setAttribute(this._id, name, value)
@@ -519,7 +576,7 @@ export class Element extends ParentNode {
     }
     const at = this.attributeIndex(key)
     if (at < 0) return
-    const [, old] = this._attributes.splice(at, 2)
+    const [, old] = this.ownAttributes().splice(at, 2)
     if (this._id) this.ownerDocument._bridge.batch.setAttribute(this._id, key, null)
     this._attributeChanged?.(key, old, null)
     if (mutations.active) mutations.record({ type: 'attributes', target: this, attributeName: key, oldValue: old })
@@ -585,7 +642,7 @@ export class Element extends ParentNode {
   _styleChanged(): void {
     this._styleDirty = true
     // Keeps the place of the attribute in `outerHTML`.
-    if (!this._id && this.attributeIndex('style') < 0) this._attributes = [...this._attributes, 'style', '']
+    if (!this._id && this.attributeIndex('style') < 0) this.ownAttributes().push('style', '')
     if (this._id) this.ownerDocument._bridge.defer(this)
   }
   /** @internal Several `style.x = …` in a row become one attribute. */
@@ -643,43 +700,31 @@ export class Element extends ParentNode {
     if (name === 'focus') return active === this
     if (name === 'focus-within') return this.contains(active)
     if (name === 'open') return this.hasAttribute('open')
+    if (name === 'hover') return this.ownerDocument._bridge.isOver(this)
+    if (name === 'active') return this.ownerDocument._bridge.isPressed(this)
     return false
   }
 
   cloneNode(deep = false): Element {
     if (this._styleDirty) this._writeStyle()
-    const clone = this.ownerDocument.createElementNS(this.namespaceURI, this.localName)
-    clone._attributes = this._attributes.slice()
-    this._cloneInto(clone)
-    if (deep) this.cloneChildren(clone)
+    const { _make, ownerDocument, localName } = this
+    const clone = _make ? new _make(ownerDocument, localName) : ownerDocument.createElementNS(this.namespaceURI, localName)
+    this._attributes.shared = true
+    clone._attributes = this._attributes
+    this._cloneInto?.(clone)
+    if (deep && this.firstChild) this.cloneChildren(clone)
     return clone
   }
   /** @internal Where HTML text puts the children; `<template>` has its own fragment. */
   _contentRoot(): ParentNode {
     return this
   }
-  /** @internal */
-  _cloneInto(_clone: Element): void {}
+  /** @internal For elements with a state that is not an attribute. */
+  _cloneInto?(clone: Element): void
 
   // -------------------------------------------------------------- engine
-  _materialize(bridge: Bridge, parent: number, before: number): void {
-    if (this._hidden) return
-    if (this._styleDirty) this._writeStyle()
-    const id = bridge.allocate(this)
-    const { batch } = bridge
-    batch.createElement(id, this.localName)
-    const list = this._attributes
-    for (let index = 0; index < list.length; index += 2) batch.setAttribute(id, list[index], list[index + 1])
-    // `<html>` has no parent in the engine.
-    if (parent) batch.insert(id, parent, before)
-    if (this._hasState) this._writeState(bridge)
-    if (this._observed) bridge.watchSize(this)
-    if (this.firstChild) this._materializeChildren(bridge)
-  }
-  /** @internal */
+  /** @internal The element is new in the engine. Only for classes with `_hasState`. */
   _writeState(_bridge: Bridge): void {}
-  /** @internal The engine dropped the element. */
-  _released(): void {}
   /** @internal Direct calls that need the id in the engine; runs after the batch. */
   _settle(_bridge: Bridge): void {}
   /** @internal Checkboxes change before their listeners run. Returns the way back. */
@@ -692,8 +737,34 @@ export class Element extends ParentNode {
   _commit(): boolean {
     return true
   }
-  /** @internal Default action of a key that no listener prevented. */
-  _keyDefault(_key: string): void {}
+  /** @internal The user changed the text and no `change` event told that yet. It counts as told now. */
+  _commitText(): boolean {
+    return false
+  }
+  /** @internal The control of a `<label>`. */
+  get _labels(): Element | null {
+    return null
+  }
+  /** @internal Default action of `contextmenu` with a mouse or a key, at a place of the window. False without a menu of its own. */
+  _contextMenu(_x: number, _y: number): boolean {
+    return false
+  }
+  /** @internal Before the right button goes down: gives the function that brings back a selection below it. */
+  _keepSelection(): (() => void) | null {
+    return null
+  }
+  /**
+   * @internal Whether the user goes on with the keys while this element has the focus. A window that takes the keyboard only on demand
+   * takes it then. Buttons, links, check boxes and sliders are done with the mouse, so they leave it to the other app. `pressed` is
+   * whether the user holds the element down.
+   */
+  _takesKeys(_pressed: boolean): boolean {
+    return /^(listbox|option|textbox|searchbox|spinbutton)$/.test(this.getAttribute('role') ?? '')
+  }
+  /** @internal Default action of a key that no listener prevented. True when the engine must not scroll or move the focus with it. */
+  _keyDefault(_key: string, _event: KeyboardEvent): boolean {
+    return false
+  }
   /** @internal Default action of a click, after all listeners. */
   _activate(_event: Event): void {}
   /** @internal The user wants to close this entry of the top layer. */
@@ -761,11 +832,8 @@ export class Element extends ParentNode {
   scrollTo(target: ScrollOptions | number, top?: number): void {
     if (!this._id) return
     const options = typeof target === 'number' ? { left: target, top } : target
-    this.ownerDocument._bridge.read()?.scrollTo(this._id, {
-      left: options.left,
-      top: options.top,
-      behavior: options.behavior === 'smooth' ? 'smooth' : 'instant',
-    })
+    const { left, behavior } = options
+    this.ownerDocument._bridge.scroll([this], (host) => host.scrollTo(this._id, { left, top: options.top, behavior: behavior === 'smooth' ? 'smooth' : 'instant' }))
   }
   scrollBy(target: ScrollOptions | number, top?: number): void {
     const options = typeof target === 'number' ? { left: target, top } : target
@@ -775,11 +843,18 @@ export class Element extends ParentNode {
   scrollIntoView(options?: boolean | { block?: 'start' | 'center' | 'end' | 'nearest'; inline?: 'start' | 'center' | 'end' | 'nearest'; behavior?: string }): void {
     if (!this._id) return
     const own = typeof options === 'object' ? options : { block: options === false ? ('end' as const) : ('start' as const) }
-    this.ownerDocument._bridge.read()?.scrollIntoView(this._id, {
+    this.ownerDocument._bridge.scroll(this._ancestors(), (host) => host.scrollIntoView(this._id, {
       block: own.block ?? 'start',
       inline: own.inline ?? 'nearest',
       behavior: own.behavior === 'smooth' ? 'smooth' : 'instant',
-    })
+    }))
+  }
+
+  /** @internal The boxes that can scroll to show this one. */
+  _ancestors(): Element[] {
+    const list: Element[] = []
+    for (let up = this.parentElement; up; up = up.parentElement) list.push(up)
+    return list
   }
 
   // ------------------------------------------------------------- pointer
@@ -802,12 +877,15 @@ Object.assign(Element.prototype, {
   _activates: false,
   _observed: false,
   _hasState: false,
+  // A page that goes asks each node, and does not have to look further up for the answer.
+  _released: undefined,
 })
+CharacterData.prototype._released = undefined
 
 defineHandlers(
   Element.prototype,
-  'abort beforeinput blur cancel change click close contextmenu dblclick error focus input invalid keydown keyup load ' +
-    'pointercancel pointerdown pointerenter pointerleave pointermove pointerup reset scroll submit toggle transitionend wheel',
+  'abort beforeinput blur cancel change click close contextmenu copy dblclick error focus input invalid keydown keyup load pointercancel ' +
+    'pointerdown pointerenter pointerleave pointermove pointerup reset scroll selectionchange selectstart submit toggle transitionend wheel',
 )
 
 export class SVGElement extends Element {
@@ -832,7 +910,7 @@ export class HTMLElement extends Element {
     this.textContent = value
   }
   focus(options: { preventScroll?: boolean; focusVisible?: boolean } = {}): void {
-    if (this._id) this.ownerDocument._bridge.read()?.focus(this._id, options)
+    if (this._id) this.ownerDocument._bridge.scroll(options.preventScroll ? [] : this._ancestors(), (host) => host.focus(this._id, options))
   }
   blur(): void {
     if (this.ownerDocument.activeElement === this) this.ownerDocument._bridge.read()?.blur()
@@ -857,3 +935,18 @@ export class HTMLElement extends Element {
   }
 }
 
+export type ElementMaker<Made extends Element> = new (ownerDocument: Document, localName: string) => Made
+export const quickElement = <Made extends Element>(Class: { prototype: Made }): ElementMaker<Made> =>
+  quick(Class, function (this: Writable<Element>, ownerDocument: Document, localName: string) {
+    this.parentNode = null
+    this.previousSibling = null
+    this.nextSibling = null
+    this._id = 0
+    this.ownerDocument = ownerDocument
+    this.firstChild = null
+    this.lastChild = null
+    this.localName = localName
+    this._attributes = NONE
+    if (localName === 'iframe') this._leaf = true
+  })
+export const QuickSvg = quickElement(SVGElement)

@@ -486,8 +486,45 @@ struct GodotBinding::Impl {
 		std::shared_ptr<CallbackRoot> root;
 	};
 
+	// Callables whose last copy went away on another thread. Only the owner
+	// thread may free their JavaScript values. Each root shares this list, so a
+	// Callable can outlive the binding.
+	struct ReleasedElsewhere {
+		std::mutex mutex;
+		std::vector<std::shared_ptr<CallbackRoot>> roots;
+		std::atomic_bool any = false;
+		bool closed = false;
+
+		void add(std::shared_ptr<CallbackRoot> root) {
+			std::lock_guard<std::mutex> lock(mutex);
+			if (!closed) {
+				roots.push_back(std::move(root));
+				any.store(true, std::memory_order_release);
+			}
+		}
+
+		std::vector<std::shared_ptr<CallbackRoot>> take() {
+			std::vector<std::shared_ptr<CallbackRoot>> taken;
+			if (any.load(std::memory_order_acquire)) {
+				std::lock_guard<std::mutex> lock(mutex);
+				taken.swap(roots);
+				any.store(false, std::memory_order_release);
+			}
+			return taken;
+		}
+
+		// The roots refer to this list: without this they keep each other.
+		void close() {
+			std::lock_guard<std::mutex> lock(mutex);
+			closed = true;
+			roots.clear();
+		}
+	};
+
 	struct CallbackRoot {
 		Impl *binding = nullptr;
+		std::shared_ptr<ReleasedElsewhere> released_elsewhere;
+		std::thread::id owner_thread;
 		JSValue target = JS_UNDEFINED;
 		JSValue function = JS_UNDEFINED;
 		std::uint64_t serial = 0;
@@ -590,6 +627,8 @@ struct GodotBinding::Impl {
 	std::vector<DeferredObjectEntry> deferred_object_entries;
 	std::vector<std::weak_ptr<CallbackRoot>> callback_roots;
 	std::vector<std::shared_ptr<CallbackRoot>> deferred_callback_releases;
+	std::shared_ptr<ReleasedElsewhere> released_elsewhere =
+			std::make_shared<ReleasedElsewhere>();
 	std::size_t container_wrappers_prune_size = 64U;
 	std::size_t callback_roots_prune_size = 64U;
 	std::vector<SignalConnection> signal_connections;
@@ -1488,6 +1527,8 @@ struct GodotBinding::Impl {
 		}
 		auto root = std::make_shared<CallbackRoot>();
 		root->binding = this;
+		root->released_elsewhere = released_elsewhere;
+		root->owner_thread = owner_thread;
 		root->target = JS_DupValue(conversion_context, target);
 		root->function = JS_DupValue(conversion_context, function);
 		root->serial = next_callback_serial.fetch_add(1, std::memory_order_relaxed);
@@ -6295,6 +6336,9 @@ struct GodotBinding::Impl {
 		if (context == nullptr) {
 			return;
 		}
+		for (std::shared_ptr<CallbackRoot> &root : released_elsewhere->take()) {
+			deferred_callback_releases.push_back(std::move(root));
+		}
 		while (!deferred_object_entries.empty() || !deferred_callback_releases.empty()) {
 			// Freeing runs more finalizers, which add to the lists.
 			const std::vector<DeferredObjectEntry> entries = std::move(deferred_object_entries);
@@ -6394,6 +6438,7 @@ struct GodotBinding::Impl {
 			root->release(shutdown_context);
 		}
 		deferred_callback_releases.clear();
+		released_elsewhere->close();
 		for (auto &entry : object_wrappers) {
 			JS_FreeValue(shutdown_context, entry.second.weak_reference);
 		}
@@ -6449,7 +6494,13 @@ std::unordered_map<JSContext *, GodotBinding::Impl *>
 std::atomic_uint64_t GodotBinding::Impl::context_bindings_generation = 1;
 
 GodotBinding::Impl::JavaScriptCallable::~JavaScriptCallable() {
-	if (root != nullptr && root->binding != nullptr) {
+	if (root == nullptr) {
+		return;
+	}
+	if (std::this_thread::get_id() != root->owner_thread) {
+		const std::shared_ptr<ReleasedElsewhere> released = root->released_elsewhere;
+		released->add(std::move(root));
+	} else if (root->binding != nullptr) {
 		root->binding->callback_destroyed(root);
 	}
 }

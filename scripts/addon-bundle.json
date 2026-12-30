@@ -1,0 +1,11 @@
+{
+  "version": "0.1.0",
+  "addons": {
+    "godot_js_runtime": "godot-js-runtime-v0.4.1-godot-4.8",
+    "vuegodot_android": "vuegodot_android-v0.0.5",
+    "vuegodot_css": "vuegodot_css-v0.0.19",
+    "vuegodot_desktop": "vuegodot_desktop-v0.0.9",
+    "vuegodot_ios": "vuegodot_ios-v0.0.2",
+    "vuegodot_webrtc": "vuegodot_webrtc-v0.0.2"
+  }
+}

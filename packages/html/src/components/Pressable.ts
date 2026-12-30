@@ -6,7 +6,8 @@ import {
 } from '../utils/backgroundStyle.js'
 import { useBackgroundTexture } from '../utils/backgroundTexture.js'
 import { applyCommonControlStyleProps } from '../utils/controlStyle.js'
-import { FocusMode, readPressedState } from '../utils/controlInput.js'
+import { FocusMode, MouseFilter, readButtonPress } from '../utils/controlInput.js'
+import { useScrollAreaPress } from '../utils/scrollArea.js'
 import {
   applyAutoFocusProp,
   applyFocusTraversalProps,
@@ -25,11 +26,6 @@ export interface PressableState {
   focused: boolean
   disabled: boolean
 }
-
-const MouseFilter = {
-  STOP: 0,
-  IGNORE: 2,
-} as const
 
 const DEFAULT_LONG_PRESS_DELAY = 500
 
@@ -144,6 +140,8 @@ export const Pressable = defineComponent({
       }
     }
 
+    const list = useScrollAreaPress(() => endPress(undefined, false))
+
     function setHovered(value: boolean): void {
       if (props.disabled === true || hovered.value === value) {
         return
@@ -166,7 +164,7 @@ export const Pressable = defineComponent({
       const nodeProps: Record<string, unknown> = {
         focus_mode: props.disabled === true ? FocusMode.NONE : FocusMode.ALL,
         mouse_filter:
-          props.disabled === true ? MouseFilter.IGNORE : MouseFilter.STOP,
+          props.disabled === true ? MouseFilter.IGNORE : list.mouseFilter,
         onMouseEntered: () => {
           setHovered(true)
         },
@@ -185,11 +183,12 @@ export const Pressable = defineComponent({
           if (props.disabled === true) {
             return
           }
-          const pressedState = readPressedState(event)
-          if (pressedState === true) {
+          const input = readButtonPress(event)
+          list.take(event)
+          if (input === 'press') {
             beginPress(event)
-          } else if (pressedState === false) {
-            endPress(event, true)
+          } else if (input) {
+            endPress(event, input === 'release')
           }
         },
       }

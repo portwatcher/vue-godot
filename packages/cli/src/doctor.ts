@@ -1,7 +1,9 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { diagnoseAndroidProject } from './android.js'
+import { androidServicePermissions, diagnoseAndroidProject } from './android.js'
 import { diagnoseDesktopProject } from './desktop.js'
+import { STUB_MARK } from './dev/protocol.js'
+import { addonLibraries, hasOptionText, parseExportPresets } from './godotConfig.js'
 
 import {
   legacyRuntimeAddonDir,
@@ -9,6 +11,7 @@ import {
   runtimeAddonDir,
   runtimeAddonState,
 } from './runtime-addon.js'
+import { diagnoseWebrtcProject } from './webrtc.js'
 
 export type DoctorStatus = 'ok' | 'warning' | 'error'
 
@@ -41,12 +44,18 @@ interface AndroidRequirement {
   markers: string[]
 }
 
+interface IosRequirement {
+  plistKey: string
+  /** The option of an iOS preset that Godot writes into the key. Without one the app adds the key itself. */
+  option?: string
+}
+
 interface FeatureRule {
   id: string
   label: string
   patterns: RegExp[]
   android: AndroidRequirement[]
-  ios: string[]
+  ios: IosRequirement[]
 }
 
 interface PackageRequirement {
@@ -66,7 +75,8 @@ interface MigrationFinding {
   suggestion: string
 }
 
-const MIN_NODE_MAJOR = 18
+// The version in "engines" of the package.json of the repository.
+const MIN_NODE_MAJOR = 20
 
 const TEXT_EXTENSIONS = new Set([
   '.js',
@@ -176,13 +186,27 @@ const SUPPORTED_SELECTOR_PSEUDO_CLASSES = new Set([
   'selected',
 ])
 
+// `video` in the constraints that are written at a getUserMedia() call.
+const VIDEO = String.raw`\bvideo\b(?!\s*:\s*false\b)`
+
+/** A getUserMedia() call that opens the camera. */
+const CAMERA_STREAM = new RegExp(
+  String.raw`\bgetUserMedia\s*\(\s*\{(?:[^{}]|\{[^{}]*\})*?${VIDEO}`,
+)
+
+/** The same, and a call whose constraints are written somewhere else. */
+const POSSIBLE_CAMERA_STREAM = new RegExp(
+  String.raw`\bgetUserMedia\s*\((?!\s*\{(?:(?!${VIDEO})[^{}]|\{[^{}]*\})*\}\s*\))`,
+)
+
 const EXPORT_FEATURE_RULES: FeatureRule[] = [
   {
     id: 'network',
-    label: 'network requests, WebSocket, or reachability probes',
+    label: 'network requests, WebSocket, WebRTC, or reachability probes',
     patterns: [
       /\bfetch\s*\(/,
       /\bWebSocket\b/,
+      /\bRTCPeerConnection\b/,
       /\bcheckNetworkReachability\b/,
       /\bconfigureNetworkReachability\b/,
     ],
@@ -230,13 +254,13 @@ const EXPORT_FEATURE_RULES: FeatureRule[] = [
         ],
       },
     ],
-    ios: ['NSLocationWhenInUseUsageDescription'],
+    ios: [{ plistKey: 'NSLocationWhenInUseUsageDescription' }],
   },
   {
     id: 'camera',
     label: 'camera capture',
     patterns: [
-      /\bgetUserMedia\s*\(/,
+      POSSIBLE_CAMERA_STREAM,
       /\bCameraView\b/,
       /capability\s*:\s*['"]camera['"]/,
       /capability\s*:\s*['"]media-devices['"]/,
@@ -247,7 +271,12 @@ const EXPORT_FEATURE_RULES: FeatureRule[] = [
         markers: ['android.permission.CAMERA', 'permissions/camera=true'],
       },
     ],
-    ios: ['NSCameraUsageDescription'],
+    ios: [
+      {
+        plistKey: 'NSCameraUsageDescription',
+        option: 'privacy/camera_usage_description',
+      },
+    ],
   },
   {
     id: 'microphone',
@@ -267,7 +296,12 @@ const EXPORT_FEATURE_RULES: FeatureRule[] = [
         ],
       },
     ],
-    ios: ['NSMicrophoneUsageDescription'],
+    ios: [
+      {
+        plistKey: 'NSMicrophoneUsageDescription',
+        option: 'privacy/microphone_usage_description',
+      },
+    ],
   },
   {
     id: 'notifications',
@@ -292,6 +326,15 @@ const PLUGIN_BACKED_FEATURES = new Map([
   ['microphone', 'MediaDevicesAdapter or microphone plugin'],
   ['notifications', 'NotificationAdapter'],
 ])
+
+/** The plugin-backed features whose adapters an install function of a platform package registers. */
+const PLATFORM_ADAPTERS = [
+  {
+    call: /\binstall(?:Android|Ios)\s*\(/,
+    features: ['camera', 'microphone', 'notifications'],
+  },
+  { call: /\binstallDesktop\s*\(/, features: ['microphone'] },
+]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -774,13 +817,37 @@ function scanVueSourcesForMigration(
 
 function findMissingRequirements(
   exportPresets: string,
+  addedPermissions: string[],
   requirements: AndroidRequirement[],
 ): string[] {
   return requirements
     .filter((requirement) =>
-      requirement.markers.every((marker) => !exportPresets.includes(marker)),
+      requirement.markers.every(
+        (marker) =>
+          !exportPresets.includes(marker) && !addedPermissions.includes(marker),
+      ),
     )
     .map((requirement) => requirement.label)
+}
+
+function findMissingPlistKeys(
+  exportPresets: string,
+  requirements: IosRequirement[],
+): string[] {
+  const iosPresets = parseExportPresets(exportPresets).filter(
+    (preset) => preset.platform === 'iOS',
+  )
+  const isFilled = (option: string) =>
+    iosPresets.length > 0 &&
+    iosPresets.every((preset) => hasOptionText(preset, option))
+  return requirements
+    .filter(
+      ({ plistKey, option }) =>
+        !exportPresets.includes(plistKey) && !(option && isFilled(option)),
+    )
+    .map(({ plistKey, option }) =>
+      option ? `${plistKey} (${option})` : plistKey,
+    )
 }
 
 function diagnoseNode(checks: DoctorCheck[], nodeVersion: string): void {
@@ -838,15 +905,29 @@ function diagnoseProjectShape(checks: DoctorCheck[], targetDir: string): void {
   }
 
   const appBundle = path.join(targetDir, 'dist', 'app.js')
-  if (fs.existsSync(appBundle)) {
-    addCheck(checks, 'ok', 'Built app bundle found', [
-      path.relative(targetDir, appBundle),
-    ])
-  } else {
+  if (!fs.existsSync(appBundle)) {
     addCheck(checks, 'warning', 'Built app bundle not found', [
       'Run npm run build before opening or exporting the project.',
     ])
+  } else if (!isDevelopmentBuild(targetDir)) {
+    addCheck(checks, 'ok', 'Built app bundle found', [
+      path.relative(targetDir, appBundle),
+    ])
   }
+}
+
+/** Whether `vue-godot dev` wrote the script of the app last. */
+function isDevelopmentBuild(targetDir: string): boolean {
+  const appBundle = path.join(targetDir, 'dist', 'app.js')
+  return fs.existsSync(appBundle) && fs.readFileSync(appBundle, 'utf-8').includes(STUB_MARK)
+}
+
+function diagnoseDevelopmentBuild(checks: DoctorCheck[], targetDir: string, status: DoctorStatus): void {
+  if (!isDevelopmentBuild(targetDir)) return
+  addCheck(checks, status, 'dist/app.js is a development build', [
+    'npm run dev wrote it, and an exported app cannot run it.',
+    'Run npm run build before you export.',
+  ])
 }
 
 const migrateRuntimeCommand = 'npx vue-godot integrate --migrate-runtime'
@@ -871,7 +952,7 @@ function diagnoseRuntimeMigration(
   }
   if (state.legacySettings) {
     addCheck(checks, 'warning', 'Runtime settings use the key from before the rename', [
-      'project.godot has a [godotjs] section; godot-js-runtime reads [godot_js_runtime] and falls back to [godotjs] only in 0.1.x.',
+      'project.godot has a [godotjs] section; godot-js-runtime reads it only where [godot_js_runtime] has no value, and warns.',
       `Run ${migrateRuntimeCommand} to rename it.`,
     ])
   }
@@ -893,36 +974,25 @@ function diagnoseRuntimeInstallation(
   targetDir: string,
 ): void {
   const legacyInstalled = diagnoseRuntimeMigration(checks, targetDir)
-  const descriptor = path.join(targetDir, runtimeAddonDescriptor)
-  if (!fs.existsSync(descriptor)) {
+  const libraries = addonLibraries(targetDir, runtimeAddonDir)
+  if (!libraries) {
     if (!legacyInstalled) {
       addCheck(checks, 'warning', 'godot-js-runtime is not installed', [
         'Download the godot-js-runtime ZIP from the GitHub release and extract it at the project root.',
         `Expected: ${runtimeAddonDescriptor}`,
       ])
     }
+  } else if (libraries.all.length === 0 || libraries.missing.length > 0) {
+    addCheck(checks, 'error', 'godot-js-runtime installation is incomplete', [
+      ...(libraries.all.length === 0
+        ? ['The GDExtension descriptor has no native libraries.']
+        : libraries.missing.map((entry) => `Missing or invalid: ${entry}`)),
+      'Extract the complete release ZIP again; do not copy a platform subset.',
+    ])
   } else {
-    const source = fs.readFileSync(descriptor, 'utf-8')
-    const libraryPaths = [...source.matchAll(/"res:\/\/([^"\n]+)"/g)].map(
-      (match) => match[1],
-    )
-    const invalidPaths = libraryPaths.filter(
-      (relativePath) =>
-        !relativePath.startsWith(`${runtimeAddonDir}/bin/`) ||
-        !fs.existsSync(path.join(targetDir, ...relativePath.split('/'))),
-    )
-    if (libraryPaths.length === 0 || invalidPaths.length > 0) {
-      addCheck(checks, 'error', 'godot-js-runtime installation is incomplete', [
-        ...(libraryPaths.length === 0
-          ? ['The GDExtension descriptor has no native libraries.']
-          : invalidPaths.map((entry) => `Missing or invalid: ${entry}`)),
-        'Extract the complete release ZIP again; do not copy a platform subset.',
-      ])
-    } else {
-      addCheck(checks, 'ok', 'godot-js-runtime installation verified', [
-        `${libraryPaths.length} platform library mapping(s) found.`,
-      ])
-    }
+    addCheck(checks, 'ok', 'godot-js-runtime installation verified', [
+      `${libraries.all.length} platform library mapping(s) found.`,
+    ])
   }
 
   const typingsDir = path.join(targetDir, 'typings')
@@ -1229,15 +1299,15 @@ function diagnoseExportSettings(
   }
 
   const exportPresets = fs.readFileSync(exportPresetsPath, 'utf-8')
+  const addedPermissions = androidServicePermissions(targetDir)
   const missing: string[] = []
   for (const feature of selectedFeatures) {
     const missingAndroid = findMissingRequirements(
       exportPresets,
+      addedPermissions,
       feature.android,
     )
-    const missingIos = feature.ios.filter(
-      (token) => !exportPresets.includes(token),
-    )
+    const missingIos = findMissingPlistKeys(exportPresets, feature.ios)
 
     if (missingAndroid.length > 0) {
       missing.push(
@@ -1273,18 +1343,29 @@ function diagnosePluginBackedApis(
     return
   }
 
-  const details = pluginBacked.map((feature) => {
+  const describe = (feature: FeatureRule) => {
     const adapter = PLUGIN_BACKED_FEATURES.get(feature.id) ?? 'adapter'
     return `${feature.label}: confirm ${adapter} registration and native plugin/export setup on target platforms.`
-  })
+  }
 
-  if (/\bregisterDeviceCapability\b/.test(source)) {
+  const registered = new Set(
+    PLATFORM_ADAPTERS.filter(({ call }) => call.test(source)).flatMap(
+      ({ features }) => features,
+    ),
+  )
+  // Their camera is openCamera(): a stream with video needs an adapter of the app.
+  if (CAMERA_STREAM.test(source)) registered.delete('camera')
+  const unregistered = /\bregisterDeviceCapability\b/.test(source)
+    ? []
+    : pluginBacked.filter((feature) => !registered.has(feature.id))
+
+  if (unregistered.length === 0) {
     addCheck(checks, 'ok', 'Plugin-backed API adapter registration detected', [
-      ...details,
+      ...pluginBacked.map(describe),
     ])
   } else {
     addCheck(checks, 'warning', 'Plugin-backed APIs need native adapters', [
-      ...details,
+      ...unregistered.map(describe),
       'No registerDeviceCapability() call was found in vue/ or src/.',
     ])
   }
@@ -1348,6 +1429,7 @@ function diagnosePlatforms(checks: DoctorCheck[], targetDir: string, source: str
   for (const check of [
     ...diagnoseDesktopProject(targetDir, source, uses('@vue-godot/desktop')),
     ...diagnoseAndroidProject(targetDir, source, uses('@vue-godot/android')),
+    ...diagnoseWebrtcProject(targetDir, uses('@vue-godot/webrtc')),
   ]) {
     addCheck(checks, check.status, check.label, check.details)
   }
@@ -1369,6 +1451,7 @@ export function diagnoseProject(options: DoctorOptions): DoctorReport {
     }
   }
 
+  diagnoseDevelopmentBuild(checks, targetDir, options.exportsOnly ? 'error' : 'warning')
   const selectedFeatures = diagnoseExportSettings(checks, targetDir, source)
 
   if (!options.exportsOnly) {

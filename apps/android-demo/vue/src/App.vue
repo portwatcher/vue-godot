@@ -2,17 +2,20 @@
 import { onBack } from '@vue-godot/device/back'
 import { readInitialOpenUrl, onOpenUrl } from '@vue-godot/device/system'
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { updater } from '@vue-godot/updater'
 import { reports, report } from './report'
 import { finishSignIn, isSignInReturn } from './sign-in'
 import AudioScreen from './screens/AudioScreen.vue'
 import BackScreen from './screens/BackScreen.vue'
 import BrowserScreen from './screens/BrowserScreen.vue'
+import CameraScreen from './screens/CameraScreen.vue'
 import DeviceScreen from './screens/DeviceScreen.vue'
 import FilesScreen from './screens/FilesScreen.vue'
 import InsetsScreen from './screens/InsetsScreen.vue'
 import NotificationsScreen from './screens/NotificationsScreen.vue'
 import PhoneTestScreen from './screens/PhoneTestScreen.vue'
 import StorageScreen from './screens/StorageScreen.vue'
+import UpdateScreen from './screens/UpdateScreen.vue'
 
 const screens = {
   phone: { title: 'Test on a phone', component: PhoneTestScreen },
@@ -22,8 +25,10 @@ const screens = {
   back: { title: 'Back', component: BackScreen },
   files: { title: 'Files and share', component: FilesScreen },
   audio: { title: 'Microphone and audio focus', component: AudioScreen },
+  camera: { title: 'Camera', component: CameraScreen },
   device: { title: 'System, network, sensors', component: DeviceScreen },
   notifications: { title: 'Notifications', component: NotificationsScreen },
+  update: { title: 'Update', component: UpdateScreen },
 }
 type ScreenName = keyof typeof screens
 
@@ -57,6 +62,9 @@ const back = onBack(() => {
 })
 
 onMounted(async () => {
+  // This version works: the next start uses it again.
+  updater.confirm()
+  report('version', { build: __DEMO_VERSION__, state: updater.state() })
   const url = await readInitialOpenUrl()
   report('ready', { initialUrl: url })
   if (url) openUrl(url, 'start', 'link')

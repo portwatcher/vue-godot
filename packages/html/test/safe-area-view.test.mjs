@@ -1,12 +1,12 @@
-import test from 'node:test'
+import test, { afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { h } from '@vue/runtime-core'
+import { clearWindow, IPHONE_17, setRootWindow } from './root-window.mjs'
 
 register(new URL('./godot-browser-loader.mjs', import.meta.url).href)
 
 const { SafeAreaView, Div } = await import('../dist/index.js')
-const { computeSafeAreaInsets } = await import('../dist/utils/safeArea.js')
 
 function defaultSlotChildren(vnode) {
   return typeof vnode.children?.default === 'function'
@@ -26,10 +26,25 @@ function setDisplayServerState(state) {
   }
 }
 
-function setProjectViewportSize(width, height) {
-  globalThis.__vueGodotHtmlMockProjectSettings = {
-    'display/window/size/viewport_width': width,
-    'display/window/size/viewport_height': height,
+/** `top` and `bottom` in pixels. */
+function setPhone({ size, scale, visible, top, bottom }) {
+  setDisplayServerState({
+    safeArea: {
+      position: { x: 0, y: top },
+      size: { x: size.x, y: size.y - top - bottom },
+    },
+    windowSize: size,
+    screenSize: size,
+  })
+  setRootWindow({ size, scale, visible })
+}
+
+afterEach(clearWindow)
+
+function assertMargins(vnode, expected) {
+  for (const [side, value] of Object.entries(expected)) {
+    const margin = vnode.props[`theme_override_constants/margin_${side}`]
+    assert.ok(Math.abs(margin - value) < 1e-6, `${side}: ${margin}, not ${value}`)
   }
 }
 
@@ -43,46 +58,25 @@ function renderSafeAreaView(props = {}, children = []) {
   return render()
 }
 
-test('computes insets from Godot safe area and viewport size', () => {
-  assert.deepEqual(
-    computeSafeAreaInsets(
-      {
-        position: { x: 12, y: 24 },
-        size: { x: 360, y: 700 },
-      },
-      { x: 390, y: 780 },
-    ),
-    {
-      top: 24,
-      right: 18,
-      bottom: 56,
-      left: 12,
-    },
-  )
+// The project viewport can have any size here, such as the pixels of the phone.
+test('SafeAreaView is in Control units with stretch disabled and a content scale factor', () => {
+  setPhone({ ...IPHONE_17, top: 186, bottom: 102 })
+  assertMargins(renderSafeAreaView(), { top: 62, right: 0, bottom: 34, left: 0 })
 })
 
-test('scales physical safe area insets into the project viewport', () => {
-  assert.deepEqual(
-    computeSafeAreaInsets(
-      {
-        position: { x: 0, y: 96 },
-        size: { x: 1080, y: 2148 },
-      },
-      { x: 1080, y: 2340 },
-      undefined,
-      { x: 390, y: 844 },
-    ),
-    {
-      top: 844 * (96 / 2340),
-      right: 0,
-      bottom: 844 * (96 / 2340),
-      left: 0,
-    },
-  )
+test('SafeAreaView is in Control units when the project viewport is stretched', () => {
+  setPhone({
+    size: { x: 1080, y: 2340 },
+    scale: { x: 1080 / 390, y: 2340 / 844 },
+    visible: { x: 390, y: 844 },
+    top: 96,
+    bottom: 96,
+  })
+  const inset = 844 * (96 / 2340)
+  assertMargins(renderSafeAreaView(), { top: inset, right: 0, bottom: inset, left: 0 })
 })
 
 test('SafeAreaView applies safe area plus style padding inside background', () => {
-  setProjectViewportSize(390, 780)
   setDisplayServerState({
     safeArea: {
       position: { x: 12, y: 24 },
@@ -129,7 +123,6 @@ test('SafeAreaView applies safe area plus style padding inside background', () =
 })
 
 test('SafeAreaView can limit safe area edges and use fallback insets', () => {
-  setProjectViewportSize(1000, 1000)
   setDisplayServerState({
     safeArea: null,
   })
@@ -154,4 +147,19 @@ test('SafeAreaView can limit safe area edges and use fallback insets', () => {
   assert.equal(vnode.props['theme_override_constants/margin_right'], 2)
   assert.equal(vnode.props['theme_override_constants/margin_bottom'], 2)
   assert.equal(vnode.props['theme_override_constants/margin_left'], 42)
+})
+
+test('SafeAreaView uses the fallback insets where Godot has no safe area', () => {
+  // As headless Godot 4.8.
+  setDisplayServerState({
+    safeArea: { position: { x: 0, y: 0 }, size: { x: 0, y: 0 } },
+    windowSize: { x: 64, y: 64 },
+  })
+  assertMargins(renderSafeAreaView({ fallbackInsets: { top: 10, bottom: 30 } }), {
+    top: 10,
+    right: 0,
+    bottom: 30,
+    left: 0,
+  })
+  assertMargins(renderSafeAreaView(), { top: 0, right: 0, bottom: 0, left: 0 })
 })

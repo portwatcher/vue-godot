@@ -1,0 +1,12 @@
+[configuration]
+
+entry_symbol = "vuegodot_ios_library_init"
+compatibility_minimum = "4.8"
+reloadable = false
+; The editor on a computer does not look for a library.
+include_tags = PackedStringArray("ios")
+
+[libraries]
+
+ios.debug = "res://addons/vuegodot_ios/bin/libvuegodot_ios.ios.template_debug.xcframework"
+ios.release = "res://addons/vuegodot_ios/bin/libvuegodot_ios.ios.template_release.xcframework"

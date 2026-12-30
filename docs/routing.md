@@ -13,19 +13,19 @@ document scroll restoration, server fallback, or page reload navigation.
 
 ## Vue Router Setup
 
-Install browser globals before creating the router. `createWebHistory()` works
-against the in-memory history/location pair supplied by `@vue-godot/browser`.
+Install browser globals before creating the router: import
+`@vue-godot/browser/register` first in the file that creates it.
+`createWebHistory()` works against the in-memory history/location pair supplied
+by `@vue-godot/browser`. There is no DOM, so the app opens the first page itself.
 For a generated starter with this wiring, run `vue-godot create app my-app
 --router`; add `--storage`, `--network`, and `--device-api` when you also want
 those helper modules scaffolded.
 
 ```ts
+import '@vue-godot/browser/register'
 import { createApp } from '@vue-godot/runtime-tscn'
-import { installBrowserAPIs } from '@vue-godot/browser'
 import { createRouter, createWebHistory } from 'vue-router'
 import Root from './Root.vue'
-
-installBrowserAPIs()
 
 const router = createRouter({
   history: createWebHistory('/'),
@@ -41,7 +41,12 @@ const router = createRouter({
 
 const app = createApp(Root)
 app.use(router)
+void router.push(router.options.history.location)
 ```
+
+`history.location` is `/` when the app starts. While you develop with
+`vue-godot dev` it is the page that was open before the app opened again (see
+[Hot update](hot-update.md)), so do not write `'/'` there.
 
 Use `createMemoryHistory()` instead when you explicitly do not want URL-shaped
 paths. `createWebHistory()` is the better default for migration from Vue web
@@ -138,8 +143,10 @@ part of your UI state.
 
 ## Deep Links
 
-Incoming links require a native plugin or app-specific bridge. Register a
-`DeepLinkAdapter`, then route the initial URL and runtime URL events:
+On Android and iOS, `installAndroid()` of [`@vue-godot/android`](../packages/android/README.md#browser-sessions-and-links)
+and `installIos()` of [`@vue-godot/ios`](../packages/ios/README.md) register a
+`DeepLinkAdapter`. Elsewhere, or with a plugin of your own, register one yourself.
+Then route the initial URL and runtime URL events:
 
 ```ts
 import {
@@ -182,8 +189,11 @@ onOpenUrl((event) => {
 })
 ```
 
-Android intent filters, iOS universal/app links, URL schemes, entitlements, and
-export settings remain native plugin responsibilities.
+With these packages the links are project settings: `vue_godot_android/deep_links/schemes`
+and `vue_godot_android/deep_links/hosts` (https App Links), and
+`vue_godot_ios/deep_links/schemes`. iOS has custom schemes only, no Universal Links.
+With a plugin of your own, intent filters, URL schemes, entitlements and export
+settings are its responsibility.
 
 ### Returning From A Browser Sign-In On Desktop
 
@@ -206,29 +216,36 @@ await router.replace('/home')
 
 ## Back And Escape
 
-Use `onAppLifecycleEvent()` for Android back requests and window close
-requests. Route back through the highest-priority UI layer first: open modal,
+Use `onBack()` for the back action of the phone, and `onAppLifecycleEvent()` for
+window close requests. A handler of `onBack()` returns true when it did something. The
+one registered last is asked first, and when none takes it, the app leaves the screen. Route back through the highest-priority UI layer first: open modal,
 screen stack, router history, then app-specific quit/confirm behavior.
 
+For a close request that waits for the user, set `application/config/auto_accept_quit=false`
+in the project settings and call `get_tree().quit()` when the user agrees. Godot ends
+the app at the request otherwise.
+
 ```ts
+import { onBack } from '@vue-godot/device/back'
 import { onAppLifecycleEvent } from '@vue-godot/device/system'
 
-const lifecycle = onAppLifecycleEvent((event) => {
-  if (event.type !== 'back-request' && event.type !== 'quit-request') {
-    return
-  }
-
+const back = onBack(() => {
   if (isSettingsModalOpen.value) {
     isSettingsModalOpen.value = false
-    return
+    return true
   }
 
-  if (globalThis.history.length > 1) {
+  // The page before this one, or null on the first page.
+  if (router.options.history.state.back) {
     router.back()
-    return
+    return true
   }
 
-  showQuitConfirm.value = true
+  return false
+})
+
+const lifecycle = onAppLifecycleEvent((event) => {
+  if (event.type === 'quit-request') showQuitConfirm.value = true
 })
 ```
 
@@ -238,14 +255,16 @@ For keyboard and controller escape behavior, map Godot input actions such as
 `ui_accept` for activation. Keep back/escape behavior in one app-shell module
 so modals, tabs, and stacks resolve conflicts predictably.
 
-Disconnect lifecycle subscriptions on scene teardown or app unmount:
+Disconnect both on scene teardown or app unmount:
 
 ```ts
+back.disconnect()
 lifecycle?.disconnect()
 ```
 
-Apps that use `createMemoryHistory()` should keep an app-owned route depth or
-back stack instead of checking `globalThis.history.length`.
+`globalThis.history.length` does not tell whether there is a page to go back to: as in
+a browser, it also counts the pages after the current one. `createMemoryHistory()` has
+no `state.back`, so an app with it keeps its own route depth or back stack.
 
 ## State Persistence
 

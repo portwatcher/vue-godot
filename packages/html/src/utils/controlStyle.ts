@@ -9,6 +9,7 @@ import {
   type HtmlStyleInput,
   type ResolvedStyleSize,
 } from './styleMapping.js'
+import type { HtmlComponentStateName } from './styleResolver.js'
 import { resolveTransformStyle } from './transformStyle.js'
 import { applyMotionStyleProps } from './styleTransition.js'
 
@@ -19,6 +20,18 @@ export function applyControlSizeProps(
   style: HtmlStyleInput,
 ): ResolvedStyleSize {
   return applyStyleSizeProps(nodeProps, normalizeHtmlStyle(style))
+}
+
+function applyFontColorProp(
+  nodeProps: GodotPropBag,
+  style: HtmlStyleInput,
+  colorName: string,
+): void {
+  const color = normalizeHtmlStyle(style)?.color
+  const parsed = typeof color === 'string' ? parseGodotColor(color) : null
+  if (parsed) {
+    nodeProps[`theme_override_colors/${colorName}`] = parsed
+  }
 }
 
 export function applyFontStyleProps(
@@ -43,12 +56,7 @@ export function applyFontStyleProps(
     nodeProps['theme_override_fonts/font'] = fontOverride
   }
 
-  if (typeof normalizedStyle?.color === 'string') {
-    const parsed = parseGodotColor(normalizedStyle.color)
-    if (parsed) {
-      nodeProps['theme_override_colors/font_color'] = parsed
-    }
-  }
+  applyFontColorProp(nodeProps, normalizedStyle, 'font_color')
 }
 
 export function applyDisplayAndOpacityProps(
@@ -175,6 +183,27 @@ export function applyControlStateStyleBoxProps(
       nodeProps,
       stateStyles[stateName as keyof typeof stateStyles],
       styleName,
+    )
+  }
+}
+
+/** `color` in the rules of a state: a button of Godot draws its text in another color of the theme in each one. */
+export function applyControlStateFontColorProps(
+  nodeProps: GodotPropBag,
+  stateStyles: Partial<Record<HtmlComponentStateName, HtmlStyleInput>>,
+): void {
+  const names: Partial<Record<HtmlComponentStateName, string>> = {
+    hover: 'font_hover_color',
+    pressed: 'font_pressed_color',
+    focus: 'font_focus_color',
+    focusVisible: 'font_focus_color',
+    disabled: 'font_disabled_color',
+  }
+  for (const [stateName, colorName] of Object.entries(names)) {
+    applyFontColorProp(
+      nodeProps,
+      stateStyles[stateName as HtmlComponentStateName],
+      colorName,
     )
   }
 }

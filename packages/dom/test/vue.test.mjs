@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import test from 'node:test'
-import { document, host, inStep, task } from './setup.mjs'
+import { document, ENVIRONMENT, host, inStep, task, testClipboard } from './setup.mjs'
 
 const { createApp, nextTick, reactive, ref } = createRequire(import.meta.url)('vue')
 const { createMemoryHistory, createRouter, RouterLink } = createRequire(import.meta.url)('vue-router')
@@ -91,6 +91,37 @@ test('v-model on every kind of control', async () => {
   await inStep(assert)
   assert.equal(host.getTextState(text._id).value, 'script')
   assert.equal(host.dump(select._id), '<select>two!</select>')
+})
+
+test('v-model hears Cut and Paste of the context menu, and v-model.lazy when the focus leaves', async () => {
+  const board = testClipboard()
+  document.setEnvironment({ ...ENVIRONMENT, hover: true })
+  try {
+    const { root, data } = await mounted('<input v-model="s.now"><input v-model.lazy="s.lazy">', { now: 'one two', lazy: 'one two' })
+    const pick = async (field, index) => {
+      host.pointer('contextmenu', field._id, { pointerType: 'mouse', button: 2, buttons: 2 })
+      host.tap([...document._bridge.overlays].at(-1).root.firstElementChild.children[index]._id, { pointerType: 'mouse' })
+      await task()
+    }
+    for (const field of root.children) {
+      field.focus()
+      field.setSelectionRange(0, 4)
+      await pick(field, 0)
+    }
+    assert.deepEqual([{ ...data }, root.children.map((field) => field.value), board.text], [{ now: 'two', lazy: 'one two' }, ['two', 'two'], 'one '])
+    root.children[1].blur()
+    assert.equal(data.lazy, 'two')
+    for (const field of root.children) {
+      field.focus()
+      await pick(field, 2)
+    }
+    assert.deepEqual({ ...data }, { now: 'one two', lazy: 'two' })
+    root.children[0].focus()
+    assert.deepEqual({ ...data }, { now: 'one two', lazy: 'one two' })
+  } finally {
+    document.setEnvironment(ENVIRONMENT)
+    board.restore()
+  }
 })
 
 test('refs, Teleport and a dialog in it', async () => {

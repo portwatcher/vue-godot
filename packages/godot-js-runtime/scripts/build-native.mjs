@@ -168,7 +168,7 @@ function parseArgs(argv) {
     throw new Error('--android-api-level requires --platform android')
   }
   const unsupportedSanitizers = options.sanitizers.filter(
-    (sanitizer) => !['address', 'undefined'].includes(sanitizer),
+    (sanitizer) => !['address', 'thread', 'undefined'].includes(sanitizer),
   )
   if (unsupportedSanitizers.length > 0) {
     throw new Error(

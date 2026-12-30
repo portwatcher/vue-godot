@@ -2,11 +2,13 @@
 //
 //   node scripts/package-addon.mjs packages/<package>/addon/<name> --platform <platform>... [--out <dir>]
 //
-// The archive holds the folder <name>, to unpack into addons/. On the tag
+// The archive holds the folder <name> with the LICENSE of this repository, to unpack into addons/. On the tag
 // `<name>-v<version>` the version is the tag's, else the one of plugin.cfg or of
-// the package. It fails when a file that the .gdextension names is missing.
+// the package. It fails when a file that the .gdextension names is missing, or when
+// its platforms are not the ones of --platform.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -38,9 +40,22 @@ export function missingLibraries(addonDir) {
     .filter((file) => !fs.existsSync(path.join(addonDir, file)))
 }
 
+/** Platforms that only the .gdextension or only `platforms` names. The .gdextension has no architecture for a universal library. */
+export function platformMismatch(addonDir, platforms) {
+  const extensions = fs.readdirSync(addonDir).filter((file) => file.endsWith('.gdextension'))
+  // An Android plugin without native code of its own.
+  if (extensions.length === 0) return []
+  const keys = extensions
+    .flatMap((file) => [...fs.readFileSync(path.join(addonDir, file), 'utf-8').matchAll(/^(\w+)\.(?:debug|release)(?:\.threads)?(?:\.(\w+))? *=/gm)])
+    .map(([, system, arch = 'universal']) => `${system}.${arch}`)
+  return [...new Set([...keys, ...platforms])].filter((platform) => !keys.includes(platform) || !platforms.includes(platform))
+}
+
 export function packageAddon(addonDir, { platforms, out, ref = process.env.GITHUB_REF, gitCommit = process.env.GITHUB_SHA ?? null }) {
   const missing = missingLibraries(addonDir)
   if (missing.length > 0) throw new Error(`Missing in ${addonDir}: ${missing.join(', ')}`)
+  const mismatch = platformMismatch(addonDir, platforms)
+  if (mismatch.length > 0) throw new Error(`Not both in the .gdextension and in --platform: ${mismatch.join(', ')}`)
   const name = path.basename(addonDir)
   const version = addonVersion(addonDir, ref)
   const { godotCpp } = readJson(path.join(repoRoot, 'packages/godot-js-runtime/native/deps.lock.json')).dependencies
@@ -48,6 +63,13 @@ export function packageAddon(addonDir, { platforms, out, ref = process.env.GITHU
   const archive = path.resolve(out, `${name.replaceAll('_', '-')}-v${version}.zip`)
   fs.rmSync(archive, { force: true })
   runChecked('zip', ['-q', '-r', '-X', archive, name, '-x', '*/.gitkeep', '*/.DS_Store'], 'zip', { cwd: path.dirname(addonDir) })
+  if (!fs.existsSync(path.join(addonDir, 'LICENSE'))) {
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-license-'))
+    fs.mkdirSync(path.join(work, name))
+    fs.copyFileSync(path.join(repoRoot, 'LICENSE'), path.join(work, name, 'LICENSE'))
+    runChecked('zip', ['-q', '-X', archive, `${name}/LICENSE`], 'zip', { cwd: work })
+    fs.rmSync(work, { recursive: true })
+  }
   const hash = createHash('sha256').update(fs.readFileSync(archive)).digest('hex')
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), `${hash}  ${path.basename(archive)}\n`)
   const manifest = {

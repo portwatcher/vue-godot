@@ -2,6 +2,7 @@
 #define GODOT_JS_RUNTIME_JAVASCRIPT_LANGUAGE_HPP
 
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include <godot_cpp/classes/script_language_extension.hpp>
@@ -141,6 +142,8 @@ private:
 
 	static JavaScriptLanguage *singleton;
 	std::unique_ptr<JavaScriptProjectRuntime> runtime;
+	// Godot asks for the last error on every thread that reports one.
+	mutable std::mutex debug_mutex;
 	godot::String debug_error;
 	std::vector<DebugFrame> debug_frames;
 	bool watches_screen = false;

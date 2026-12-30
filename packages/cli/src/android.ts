@@ -1,9 +1,11 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {
+  MICROPHONE_STREAM,
   parseExportPresets,
   parseGodotProjectSettings,
   parsePackedStrings,
+  readIfPresent,
   setGodotProjectSetting,
   settingIs,
 } from './godotConfig.js'
@@ -15,11 +17,12 @@ const SCHEMES = 'vue_godot_android/deep_links/schemes'
 const HOSTS = 'vue_godot_android/deep_links/hosts'
 const FRAME_PACING = 'display/window/frame_pacing/android'
 
-/** Services that add a permission, and the calls that need them. */
-const SERVICES: ReadonlyArray<{ setting: string; calls: RegExp }> = [
-  { setting: 'vue_godot_android/services/microphone', calls: /\bstartMicrophoneCapture\b|requestDevicePermission\(\s*['"]microphone/ },
-  { setting: 'vue_godot_android/services/notifications', calls: /\bshowNativeNotification\b|\bnew Notification\(|requestDevicePermission\(\s*['"]notifications/ },
-  { setting: 'vue_godot_android/services/network_state', calls: /\b(getNetworkState|onNetworkChange)\b/ },
+/** Services that add a permission, as in addon/vuegodot_android/plugin.gd, and the calls that need them. */
+const SERVICES: ReadonlyArray<{ setting: string; permission: string; calls: RegExp }> = [
+  { setting: 'vue_godot_android/services/camera', permission: 'android.permission.CAMERA', calls: /\bopenCamera\b|requestDevicePermission\(\s*['"]camera/ },
+  { setting: 'vue_godot_android/services/microphone', permission: 'android.permission.RECORD_AUDIO', calls: new RegExp(`\\bstartMicrophoneCapture\\b|requestDevicePermission\\(\\s*['"]microphone|${MICROPHONE_STREAM.source}`) },
+  { setting: 'vue_godot_android/services/notifications', permission: 'android.permission.POST_NOTIFICATIONS', calls: /\bshowNativeNotification\b|\bnew Notification\(|requestDevicePermission\(\s*['"]notifications/ },
+  { setting: 'vue_godot_android/services/network_state', permission: 'android.permission.ACCESS_NETWORK_STATE', calls: /\b(getNetworkState|onNetworkChange)\b/ },
 ]
 
 /**
@@ -116,16 +119,23 @@ export function applyAndroidIntegration(projectDir: string, vueDir: string, cwd:
 /*  doctor                                                            */
 /* ------------------------------------------------------------------ */
 
+function isAddonEnabled(settings: Map<string, string>): boolean {
+  return parsePackedStrings(settings.get('editor_plugins/enabled')).includes(PLUGIN_PATH)
+}
+
+/** The permissions that the enabled add-on itself writes into the manifest, for the services that are on. */
+export function androidServicePermissions(targetDir: string): string[] {
+  const settings = parseGodotProjectSettings(readIfPresent(path.join(targetDir, 'project.godot')))
+  if (!isAddonEnabled(settings)) return []
+  return SERVICES.filter(({ setting }) => settingIs(settings, setting, 'true')).map(({ permission }) => permission)
+}
+
 /** Java version of a JDK folder, from its `release` file. */
 function readJavaVersion(home: string | undefined): string | null {
   if (!home) return null
   const release = path.join(home, 'release')
   if (!fs.existsSync(release)) return null
   return /JAVA_VERSION="(\d+)/.exec(fs.readFileSync(release, 'utf-8'))?.[1] ?? null
-}
-
-function readIfPresent(file: string): string {
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : ''
 }
 
 /**
@@ -155,7 +165,7 @@ export function diagnoseAndroidProject(
   } else {
     add('ok', `vuegodot_android add-on ${/^version="([^"]*)"/m.exec(pluginConfig)?.[1] ?? ''} present`.replace('  ', ' '))
   }
-  if (parsePackedStrings(settings.get('editor_plugins/enabled')).includes(PLUGIN_PATH)) {
+  if (isAddonEnabled(settings)) {
     add('ok', 'vuegodot_android is enabled')
   } else {
     add('error', 'vuegodot_android is not enabled', 'Turn it on in Project Settings > Plugins, or run `vue-godot integrate --android`.')

@@ -3,6 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { GodotBlob } from './blob.js'
+import { createDOMException } from './dom-exception.js'
 import { GodotTextEncoder } from './encoding.js'
 import { GodotFile } from './file.js'
 import { concatBytes } from './utf8.js'
@@ -43,6 +44,67 @@ function toFormDataFile(
   })
 }
 
+/** The part of a DOM form control that `new FormData(form)` reads. */
+export interface GodotFormControlLike {
+  readonly localName: string
+  readonly type: string
+  readonly name: string
+  readonly value: string
+  readonly checked?: boolean
+  readonly form?: unknown
+  readonly files?: Iterable<GodotFile> | null
+  readonly selectedOptions?: Iterable<{ value: string; disabled: boolean }>
+  getAttribute(name: string): string | null
+  matches(selector: string): boolean
+  closest(selector: string): unknown
+}
+
+/** The part of an `HTMLFormElement` that `new FormData(form)` reads. */
+export interface GodotFormLike {
+  readonly localName: string
+  readonly elements: Iterable<GodotFormControlLike>
+}
+
+const isSubmitButton = ({ localName, type }: GodotFormControlLike): boolean =>
+  (localName === 'button' || localName === 'input') &&
+  (type === 'submit' || type === 'image')
+
+/** The names and values that a form submits, in the order of the document. */
+function* readForm(
+  form: GodotFormLike,
+  submitter: GodotFormControlLike | null,
+): Generator<[string, string | GodotFile]> {
+  for (const control of form.elements) {
+    const { localName, type, name } = control
+    if (!['input', 'button', 'select', 'textarea'].includes(localName)) continue
+    const isButton =
+      localName === 'button' ||
+      ['submit', 'image', 'reset', 'button'].includes(type)
+    if (isButton && control !== submitter) continue
+    const isBox =
+      localName === 'input' && (type === 'checkbox' || type === 'radio')
+    if (isBox && !control.checked) continue
+    if (control.matches(':disabled') || control.closest('datalist')) continue
+    if (!name) continue
+
+    if (localName === 'select') {
+      for (const option of control.selectedOptions ?? []) {
+        if (!option.disabled) yield [name, option.value]
+      }
+    } else if (isBox) {
+      yield [name, control.getAttribute('value') ?? 'on']
+    } else if (localName === 'input' && type === 'file') {
+      const files = [...(control.files ?? [])]
+      if (files.length === 0) {
+        files.push(new GodotFile([], '', { type: 'application/octet-stream' }))
+      }
+      for (const file of files) yield [name, file]
+    } else {
+      yield [name, control.value]
+    }
+  }
+}
+
 /**
  * Ordered `FormData` implementation with duplicate-key support.
  *
@@ -52,6 +114,31 @@ function toFormDataFile(
 export class GodotFormData implements Iterable<FormDataEntry> {
   private _entries: FormDataEntry[] = []
   private _boundary: string | null = null
+
+  /** With a DOM form: the values that the form submits. */
+  constructor(
+    form?: GodotFormLike,
+    submitter: GodotFormControlLike | null = null,
+  ) {
+    if (form === undefined) return
+    if (form?.localName !== 'form') {
+      throw new TypeError('FormData needs a form element.')
+    }
+    if (submitter && !isSubmitButton(submitter)) {
+      throw new TypeError(
+        'The submitter of a FormData must be a submit button.',
+      )
+    }
+    if (submitter && submitter.form !== form) {
+      throw createDOMException(
+        'The submitter does not belong to the form.',
+        'NotFoundError',
+      )
+    }
+    for (const [name, value] of readForm(form, submitter)) {
+      this.append(name, value)
+    }
+  }
 
   append(name: string, value: string | GodotBlob, filename?: string): void {
     this._entries.push([String(name), this._normalizeValue(value, filename)])
