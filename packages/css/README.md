@@ -23,7 +23,7 @@ npm run build:native --workspace=packages/css
 ```
 
 The native build needs Rust and Python 3. On a Mac with the Xcode command line tools it builds for macOS and Android, on Linux
-for Android only. On Windows x64 it needs Visual Studio 2022 with the x64 C++ tools and the Windows SDK, and builds for Windows. The
+x86_64 with GCC for Linux and Android. On Windows x64 it needs Visual Studio 2022 with the x64 C++ tools and the Windows SDK, and builds for Windows. The
 library has the C++ runtime inside.
 
 For Android, install the NDK of `packages/godot-js-runtime/native/deps.lock.json` in the Android SDK (or set `ANDROID_NDK_ROOT`;
@@ -39,6 +39,25 @@ An app that you export in debug mode also needs the libraries of `--target templ
 
 Turn on the project setting `internationalization/locale/include_text_server_data`. Without it, exported apps cannot wrap Chinese,
 Japanese and other text without spaces.
+
+### Linux and web
+
+Releases have the libraries for Linux x86_64 and for the web since the one after 0.0.18.
+
+- **Linux** needs glibc 2.35 or later, as Ubuntu 22.04 has. Fonts come from fontconfig through Godot.
+- **The web** needs an export with `variant/extensions_support` and `variant/thread_support`, as the JavaScript runtime does. A browser
+  gives Godot no system fonts. So add a font for each script that the app shows, also for Chinese, Japanese and Korean, or
+  their letters are missing.
+
+To build the web libraries, on Linux x86_64 with Docker:
+
+```bash
+rustup target add --toolchain 1.94.0 wasm32-unknown-emscripten
+rustup component add --toolchain 1.94.0 rust-src
+node scripts/with-emscripten.mjs npm run build:native --workspace=packages/css -- --platform web --target all
+```
+
+`npm run parity --workspace=packages/css -- login-card --web --picture` draws a page as a web export in Chrome and compares it with Chrome's own.
 
 ### iOS
 

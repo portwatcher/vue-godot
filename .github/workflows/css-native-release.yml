@@ -1,6 +1,6 @@
 name: CSS Native Add-on Release
 
-# Builds the vuegodot_css add-on archive (Android, iOS, macOS and Windows). It publishes a GitHub release only for
+# Builds the vuegodot_css add-on archive (Android, iOS, Linux, macOS, web and Windows). It publishes a GitHub release only for
 # a `vuegodot_css-v*` tag; a manual run uploads the archive as a workflow artifact.
 
 on:
@@ -13,6 +13,7 @@ on:
       - 'packages/css/addon/**'
       - 'scripts/package-addon.mjs'
       - 'scripts/utils/native-addon.mjs'
+      - 'scripts/with-emscripten.mjs'
   workflow_dispatch:
 
 permissions:
@@ -191,8 +192,79 @@ jobs:
           path: packages/css/addon/vuegodot_css/bin/*.dll
           if-no-files-found: error
 
+  linux:
+    # A library needs at least the glibc of the computer that built it.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (x86_64, debug + release)
+        run: npm run build:native --workspace=packages/css -- --target all
+
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-bin-linux
+          path: packages/css/addon/vuegodot_css/bin/*.so
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Add the Rust target and the source of its library
+        working-directory: packages/css/native
+        run: |
+          rustup target add wasm32-unknown-emscripten
+          rustup component add rust-src
+
+      - name: Build (threads, debug + release)
+        run: node scripts/with-emscripten.mjs npm run build:native --workspace=packages/css -- --platform web --target all
+
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-bin-web
+          path: packages/css/addon/vuegodot_css/bin/*.wasm
+          if-no-files-found: error
+
   build:
-    needs: [android, ios, macos, windows]
+    needs: [android, ios, linux, macos, web, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
@@ -214,7 +286,7 @@ jobs:
 
       - name: Package
         run: |
-          node scripts/package-addon.mjs packages/css/addon/vuegodot_css --platform android.arm64 --platform android.x86_64 --platform ios.universal --platform macos.universal --platform windows.x86_64
+          node scripts/package-addon.mjs packages/css/addon/vuegodot_css --platform android.arm64 --platform android.x86_64 --platform ios.universal --platform linux.x86_64 --platform macos.universal --platform web.wasm32 --platform windows.x86_64
           cat .artifacts/addon/SHA256SUMS
 
       - name: Upload archive
@@ -246,5 +318,5 @@ jobs:
           --repo "$GITHUB_REPOSITORY"
           --latest=false
           --title "vuegodot_css ${GITHUB_REF_NAME#vuegodot_css-v}"
-          --notes "Native CSS engine for @vue-godot/css (Android arm64 and x86_64, iOS device and simulator, macOS universal, Windows x64). Unpack it into addons/. Verify with SHA256SUMS."
+          --notes "Native CSS engine for @vue-godot/css (Android arm64 and x86_64, iOS device and simulator, Linux x86_64, macOS universal, web with threads, Windows x64). Unpack it into addons/. Verify with SHA256SUMS."
           release/*
