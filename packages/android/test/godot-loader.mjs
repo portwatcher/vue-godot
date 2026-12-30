@@ -31,6 +31,8 @@ export class SceneTree {
     return timer
   }
   root = {
+    children: [],
+    add_child(child) { this.children.push(child) },
     size: { x: 1080, y: 2400 },
     scale: 1,
     margin: 0,
@@ -89,6 +91,37 @@ export class ImageTexture {
   calls = []
   set_image(image) { this.calls.push(['set', ...image.data]) }
   update(image) { this.calls.push(['update', ...image.data]) }
+}
+/** Everything that a video needs to draw. It keeps what was set. */
+class Drawn {
+  children = []
+  add_child(child) { this.children.push(child) }
+  queue_free() { this.freed = true }
+}
+export class Control { static MouseFilter = { MOUSE_FILTER_IGNORE: 2 } }
+export class ColorRect extends Drawn {}
+export class Shader {}
+export class ShaderMaterial {
+  values = {}
+  set_shader_parameter(name, value) { this.values[name] = value }
+  get_rid() { return this }
+}
+export class ExternalTexture { get_external_texture_id() { return 77 } }
+export class SubViewport extends Drawn {
+  static UpdateMode = { UPDATE_DISABLED: 0, UPDATE_ONCE: 1 }
+  static ClearMode = { CLEAR_MODE_NEVER: 1 }
+  size = { x: 0, y: 0 }
+  get_texture() { return { of: this } }
+}
+export class Vector2 { constructor(x, y) { Object.assign(this, { x, y }) } }
+export class Vector2i extends Vector2 {}
+export class Vector4 { constructor(...values) { this.values = values } }
+export class RenderingServer {
+  static TextureType = { TEXTURE_TYPE_2D: 0 }
+  static get_current_rendering_driver_name() { return state.driver ?? 'opengl3' }
+  static texture_create_from_native_handle(_type, _format, handle) { return { handle } }
+  static material_set_param(material, name, value) { material.values[name] = value }
+  static free_rid(rid) { rid.freed = true }
 }
 export const Key = { KEY_BACK: 4194376 }
 export class Input {

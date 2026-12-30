@@ -549,6 +549,9 @@ impl Engine {
             }
             if self.is_drawing(node) {
                 if let Some(drawing) = self.drawing(node, self.content_rect(node, size)) {
+                    if drawing.borrows && !self.borrowers.contains(&node) {
+                        self.borrowers.push(node);
+                    }
                     self.host.draw_vector(item, &drawing.markup, drawing.rect, drawing.tone.map(Rgba::clamped), false);
                 }
             }

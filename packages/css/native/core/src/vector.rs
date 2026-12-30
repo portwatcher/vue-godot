@@ -1,6 +1,6 @@
 //! Inline `<svg>`: writes the subtree with its computed paint as one document that the host turns into a picture.
 
-use crate::dom::{NodeId, NONE};
+use crate::dom::{NodeId, Tree, NONE};
 use crate::engine::{flag, Engine};
 use crate::style::Outer;
 use crate::svg::{fit, numbers};
@@ -48,6 +48,8 @@ pub struct Drawing {
     pub rect: [f32; 4],
     /// The only colour of the drawing, which is white in the markup.
     pub tone: Option<Rgba>,
+    /// A `<use>` names a symbol outside, or one that is not there yet.
+    pub borrows: bool,
 }
 
 struct Writer {
@@ -56,6 +58,11 @@ struct Writer {
     /// Something has a colour that is not known here.
     foreign: bool,
     white: bool,
+    /// The size of the view box.
+    view: [f32; 2],
+    borrows: bool,
+    /// The symbols around this place, for one that uses itself.
+    inside: Vec<NodeId>,
 }
 
 impl Writer {
@@ -113,8 +120,55 @@ impl Engine {
         found
     }
 
+    /// The symbol that a `<use>` in a drawing takes from elsewhere, for example from a sprite at the start of the page.
+    fn borrowed(&self, writer: &mut Writer, node: NodeId) -> Option<NodeId> {
+        let address = self.attribute(node, "href").or_else(|| self.attribute(node, "xlink:href"))?;
+        let id = self.atoms.get(address.strip_prefix('#')?);
+        let symbol = id.and_then(|id| self.symbols.get(&id).copied().filter(|s| {
+            self.nodes[*s as usize].element.as_ref().is_some_and(|e| e.tag == self.names.symbol && e.id == id)
+        }));
+        let is_outside = symbol.is_none_or(|s| self.drawing_of(s) != self.drawing_of(node));
+        writer.borrows |= is_outside;
+        symbol.filter(|s| is_outside && !writer.inside.contains(s))
+    }
+
+    fn write_borrowed(&self, writer: &mut Writer, node: NodeId, symbol: NodeId) {
+        let number = |name: &str| self.attribute(node, name).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
+        let size = [number("width").unwrap_or(writer.view[0]), number("height").unwrap_or(writer.view[1])];
+        let view = self.view_box(symbol).unwrap_or([0.0, 0.0, size[0], size[1]]);
+        let ([across, down], [left, top]) = fit(view, &self.attribute(symbol, "preserveAspectRatio").unwrap_or_default(), size);
+        let (left, top) = (left + number("x").unwrap_or(0.0) - view[0] * across, top + number("y").unwrap_or(0.0) - view[1] * down);
+        writer.out.push_str("<g");
+        self.write_attributes(writer, node, false);
+        _ = write!(writer.out, "><g transform=\"matrix({across} 0 0 {down} {left} {top})\"><g");
+        self.write_attributes(writer, symbol, true);
+        writer.out.push('>');
+        writer.inside.push(symbol);
+        for child in &self.nodes[symbol as usize].children {
+            self.write_shape(writer, *child);
+        }
+        writer.inside.pop();
+        writer.out.push_str("</g></g></g>");
+    }
+
+    /// A symbol, or something in one, is new or different.
+    fn redraw_borrowers(&mut self, node: NodeId) {
+        let mut up = node;
+        while up != NONE && !self.borrowers.is_empty() {
+            if self.element(up).is_some_and(|e| e.tag == self.names.symbol) {
+                for drawing in std::mem::take(&mut self.borrowers) {
+                    if self.is_drawing(drawing) {
+                        self.redraw(drawing);
+                    }
+                }
+            }
+            up = self.nodes[up as usize].parent;
+        }
+    }
+
     /// A node changed that can be a part of a drawing.
     pub fn redraw_drawing(&mut self, node: NodeId) {
+        self.redraw_borrowers(node);
         if self.nodes[node as usize].layout.is_none() || self.nodes[node as usize].flags & flag::REPLACED != 0 {
             let drawing = self.drawing_of(node);
             if drawing != NONE {
@@ -144,7 +198,7 @@ impl Engine {
         let scale = [across * ratio * shrink, down * ratio * shrink];
         let texels = [(view[2] * scale[0] - 0.01).ceil().max(1.0), (view[3] * scale[1] - 0.01).ceil().max(1.0)];
 
-        let mut writer = Writer { out: String::new(), colors: Vec::new(), foreign: false, white: false };
+        let mut writer = Writer { out: String::new(), colors: Vec::new(), foreign: false, white: false, view: [view[2], view[3]], borrows: false, inside: Vec::new() };
         self.write_drawing(&mut writer, node, view, texels, scale);
         let tone = (writer.colors.len() == 1 && !writer.foreign).then(|| writer.colors[0]);
         if tone.is_some() {
@@ -153,7 +207,7 @@ impl Engine {
             self.write_drawing(&mut writer, node, view, texels, scale);
         }
         let unit = 1.0 / (ratio * shrink);
-        Some(Drawing { markup: writer.out, rect: [left, top, texels[0] * unit, texels[1] * unit], tone })
+        Some(Drawing { markup: writer.out, rect: [left, top, texels[0] * unit, texels[1] * unit], tone, borrows: writer.borrows })
     }
 
     fn write_drawing(&self, writer: &mut Writer, node: NodeId, view: [f32; 4], texels: [f32; 2], scale: [f32; 2]) {
@@ -179,6 +233,11 @@ impl Engine {
         let tag = self.atoms.name(element.tag);
         if matches!(&**tag, "title" | "desc" | "text" | "style" | "script" | "foreignObject" | "image") || !tag.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return;
+        }
+        if &**tag == "use" {
+            if let Some(symbol) = self.borrowed(writer, node) {
+                return self.write_borrowed(writer, node, symbol);
+            }
         }
         writer.out.push('<');
         writer.out.push_str(tag);

@@ -67,6 +67,7 @@ the main scene.
 | `share()` | `@vue-godot/device/system` | `UIActivityViewController` |
 | `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | `camera`, `microphone` and `notifications` |
 | `openCamera()` | `@vue-godot/device/camera` | `AVCaptureSession`, as a Godot texture |
+| `openVideo()`, `<video src>` | `@vue-godot/device/video`, `@vue-godot/dom` | `AVPlayer`, as a Godot texture |
 | `startMicrophoneCapture()` | `@vue-godot/device/microphone-capture` | `AVAudioEngine`, with its voice processing for echo cancellation |
 | `navigator.mediaDevices.getUserMedia({ audio })`, `enumerateDevices()` | `@vue-godot/browser` | The same capture as a `MediaStream`; the inputs of `AVAudioSession` |
 | `requestAudioFocus()`, `getAudioRoute()`, `onAudioRouteChange()` | `@vue-godot/device/audio-session` | `AVAudioSession` |
@@ -89,6 +90,12 @@ Without the add-on in the app each service reports `missing-plugin`.
 
 iOS ends an app that uses the camera or the microphone without such a text. The add-on
 reads the texts of the exported app first, so a call rejects instead.
+
+## Video
+
+`openVideo` and `canPlayVideo` of `@vue-godot/device/video` go into `createVideoLoader()`, see
+[`<video>`](../dom/README.md#video-files-and-hls). No setting is needed. It works with the Compatibility renderer only, because
+the picture is an OpenGL ES texture. An address with `http:` needs an exception for App Transport Security.
 
 ## Differences From Android
 

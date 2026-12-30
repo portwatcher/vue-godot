@@ -20,6 +20,7 @@ import { createPermissions } from './services/permissions.js'
 import { createSecureStorage } from './services/secure-storage.js'
 import { createSensors } from './services/sensors.js'
 import { createSystem } from './services/system.js'
+import { createVideo } from './services/video.js'
 import { createMobileStatus, MOBILE_FEATURES } from './status.js'
 import type { MobileFeature } from './status.js'
 
@@ -50,6 +51,7 @@ function connectServices(platform: MobilePlatform, storageName: string): () => v
     ...createFiles(platform),
     createMicrophone(platform),
     createCamera(platform),
+    createVideo(platform),
     {
       adapter: createMicrophoneMediaDevicesAdapter(
         pluginName,

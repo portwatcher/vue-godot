@@ -227,8 +227,8 @@ engine uses them.
 | `<img>` | `src`, `srcset`, `sizes`, `loading`, `currentSrc`, `complete`, `naturalWidth`, `decode()`, `load`, `error`, `new Image()` | | `<picture>`, animated pictures |
 | `<a>` | `href` and its parts, `target`, `download`, `#fragment`; everything else goes to `document.onNavigate`, `window.open` too | | |
 | `<link>`, `<script>` | A `<link>` to styles or a chunk gets `load`, because the build has put both into the app; Vite waits for it before it shows an async component. `relList.supports()`. A `<script src>` never runs, and gets `error` | | Running code from an address |
-| `<audio>`, `Audio` | `play`, `pause`, `load`, `currentTime`, `duration`, `ended`, `volume`, `muted`, `playbackRate`, `loop`, `autoplay`, `preload`, `<source>`, `srcObject`, `canPlayType`, `error`, events | | Built-in controls, `buffered`, Media Source, Web Audio |
-| `<video>` | With a `MediaStream` in `srcObject`: the same members, `videoWidth`, `videoHeight`, `resize`, `requestVideoFrameCallback`, `playsInline` | Files, `poster` | Built-in controls, Media Source |
+| `<audio>`, `Audio` | `play`, `pause`, `load`, `currentTime`, `duration`, `ended`, `volume`, `muted`, `playbackRate`, `loop`, `autoplay`, `preload`, `<source>`, `srcObject`, `canPlayType`, `error`, events | | Built-in controls, Media Source, Web Audio |
+| `<video>` | A file or HLS in `src`, or a `MediaStream` in `srcObject`: the same members, `buffered`, `seekable`, `seeking`, `videoWidth`, `videoHeight`, `resize`, `poster`, `requestVideoFrameCallback`, `getVideoPlaybackQuality`, `playsInline` | | Built-in controls, subtitles, Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
 | Classes for `instanceof` | Those of the elements in this table, `HTMLDivElement`, `HTMLSpanElement`, `HTMLParagraphElement`, the lists and `HTMLHeadingElement`; `ShadowRoot`, which nothing is an instance of | | The classes of other elements |
@@ -316,6 +316,16 @@ no rule that a sound needs a tap first. An element that played in the page stops
 Only a sound that runs has an `AudioStreamPlayer` in the scene, so a page can forget its `Audio` without a call.
 `createAudioLoader(parent)` of `@vue-godot/dom/godot` plays MP3, Ogg Vorbis and WAV, told by the first bytes and not by the name.
 Godot has no decoder for AAC and Opus. `playbackRate` changes the pitch too. `loop` starts again with a small gap.
+
+### Videos
+
+`<video>` gives the address in `src` to `document.platform.loadVideo`. `createVideoLoader()` of `@vue-godot/dom/godot` hands it to the
+decoder of the phone, Media3 on Android and `AVPlayer` on iOS. The picture goes to the engine without a copy by the processor: the system
+writes it into an external texture, and a small viewport draws that into the texture of the element, once for each new picture. This works
+with OpenGL only, so with the Compatibility renderer.
+
+`readyState` goes up and down with the network, as in browsers. The element keeps its length, its place and its size when it leaves the page,
+and gives its decoder back: a phone has only a few. So a list may keep many `<video>` elements, but only those in the page load.
 
 ### Streams
 

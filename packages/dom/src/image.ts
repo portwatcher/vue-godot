@@ -57,6 +57,17 @@ function whenNear(image: HTMLImageElement): void {
   observer.observe(image)
 }
 
+/** How many physical pixels of a picture the page shows. Transforms do not count, because an animation can start at 0. */
+export function shownSize(element: HTMLElement, source: Size, density = 1): Size | null {
+  if (!element._id) return null
+  const { _bridge: bridge, _window: view } = element.ownerDocument
+  bridge.batch.setNaturalSize(element._id, source.width / density, source.height / density)
+  const box = bridge.read()?.getMetrics(element._id).offset
+  if (!box?.width || !box.height) return null
+  const scale = Math.max(box.width / source.width, box.height / source.height) * view.environment.pixelRatio
+  return { width: source.width * scale, height: source.height * scale }
+}
+
 export class HTMLImageElement extends HTMLElement {
   declare srcset: string
   declare sizes: string
@@ -192,16 +203,8 @@ export class HTMLImageElement extends HTMLElement {
     )
   }
 
-  /** How many physical pixels the page shows. Transforms do not count, because an animation can start at 0. */
   private fit(source: Size, density: number): Size | null {
-    this.fitted = null
-    if (!this._id) return null
-    const { _bridge: bridge, _window: view } = this.ownerDocument
-    bridge.batch.setNaturalSize(this._id, source.width / density, source.height / density)
-    const box = bridge.read()?.getMetrics(this._id).offset
-    if (!box?.width || !box.height) return null
-    const scale = Math.max(box.width / source.width, box.height / source.height) * view.environment.pixelRatio
-    return (this.fitted = { width: source.width * scale, height: source.height * scale })
+    return (this.fitted = shownSize(this, source, density))
   }
 
   private show(picture: LoadedImage | null, density: number): void {

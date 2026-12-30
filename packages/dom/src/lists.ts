@@ -91,3 +91,13 @@ export function createDataset(element: Element): Record<string, string | undefin
     },
   )
 }
+
+/** The answer of `querySelectorAll` and `childNodes`: an array with `item()`, not a live list. */
+export class NodeList<T> extends Array<T> {
+  static override get [Symbol.species](): ArrayConstructor {
+    return Array
+  }
+  item(index: number): T | null {
+    return this[index] ?? null
+  }
+}

@@ -68,6 +68,7 @@
     "test:desktop": "node scripts/desktop.mjs",
     "test:gestures": "node scripts/gestures.mjs",
     "test:cookies": "node scripts/cookies.mjs",
+    "test:video": "node scripts/video.mjs",
     "by-hand": "node scripts/by-hand.mjs"
   },
   "dependencies": {

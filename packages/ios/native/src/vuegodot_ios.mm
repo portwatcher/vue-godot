@@ -18,6 +18,7 @@
 #import "notifications.h"
 #import "permissions.h"
 #import "secure_store.h"
+#import "video_player.h"
 #import "window_insets.h"
 
 #include <godot_cpp/core/class_db.hpp>
@@ -83,6 +84,7 @@ struct VueGodotIos::Services {
 	VGIAudioSession *audio = nil;
 	VGIMicrophoneCapture *microphone = nil;
 	VGICameraStream *camera = nil;
+	NSMutableDictionary<NSNumber *, VGIVideoPlayer *> *videos = [NSMutableDictionary new];
 	VGINetworkWatch *network = nil;
 	VGIMotionSensors *sensors = nil;
 	VGIHaptics *haptics = nil;
@@ -121,6 +123,9 @@ VueGodotIos::VueGodotIos() :
 	services.state = [[VGIAppState alloc] initWithReport:each(@"app-state") background:^{
 		[raw->microphone stop:@"background"];
 		[raw->camera close:@"background"];
+		for (VGIVideoPlayer *video in raw->videos.allValues) {
+			[video pauseBySystem];
+		}
 	} active:^{ [raw->permissions refresh]; }];
 }
 
@@ -129,6 +134,9 @@ VueGodotIos::~VueGodotIos() {
 	[services_->state stop];
 	[services_->microphone stop:@"stopped"];
 	[services_->camera close:@"stopped"];
+	for (VGIVideoPlayer *video in services_->videos.allValues) {
+		[video close];
+	}
 }
 
 String VueGodotIos::get_addon_version() const {
@@ -276,6 +284,45 @@ void VueGodotIos::take_camera_jpeg(int64_t id, int64_t reply_id, int64_t long_si
 	}
 }
 
+void VueGodotIos::open_video(int64_t id, const String &json) {
+	VGIReport waiting = latest(@"video-frame");
+	VGIReport answer = reply(@"video");
+	services_->videos[@(id)] = [[VGIVideoPlayer alloc] initWithOptions:options(json) frame:^{ waiting(@{}); } report:^(VGIEvent *event) { answer(with_id(event, id)); }];
+}
+
+void VueGodotIos::play_video(int64_t id) {
+	[services_->videos[@(id)] play];
+}
+
+void VueGodotIos::pause_video(int64_t id) {
+	[services_->videos[@(id)] pause];
+}
+
+void VueGodotIos::seek_video(int64_t id, int64_t ms) {
+	[services_->videos[@(id)] seek:ms];
+}
+
+void VueGodotIos::set_video(int64_t id, int64_t volume, int64_t rate) {
+	[services_->videos[@(id)] setVolume:volume rate:rate];
+}
+
+int64_t VueGodotIos::read_video_position(int64_t id) {
+	return [services_->videos[@(id)] position];
+}
+
+Array VueGodotIos::read_video_buffered(int64_t id) {
+	return variant([services_->videos[@(id)] buffered] ?: @[]);
+}
+
+Dictionary VueGodotIos::take_video_frame(int64_t id) {
+	return variant([services_->videos[@(id)] take] ?: @{});
+}
+
+void VueGodotIos::close_video(int64_t id) {
+	[services_->videos[@(id)] close];
+	[services_->videos removeObjectForKey:@(id)];
+}
+
 bool VueGodotIos::request_audio_focus(int64_t id, bool voice, bool may_duck) {
 	return [services_->audio requestFocus:id mayDuck:may_duck];
 }
@@ -371,6 +418,15 @@ void VueGodotIos::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("takeCameraFrame", "id"), &VueGodotIos::take_camera_frame);
 	ClassDB::bind_method(D_METHOD("readCameraGrey", "id", "width", "height"), &VueGodotIos::read_camera_grey);
 	ClassDB::bind_method(D_METHOD("takeCameraJpeg", "id", "reply", "long_side", "short_side", "quality"), &VueGodotIos::take_camera_jpeg);
+	ClassDB::bind_method(D_METHOD("openVideo", "id", "options"), &VueGodotIos::open_video);
+	ClassDB::bind_method(D_METHOD("playVideo", "id"), &VueGodotIos::play_video);
+	ClassDB::bind_method(D_METHOD("pauseVideo", "id"), &VueGodotIos::pause_video);
+	ClassDB::bind_method(D_METHOD("seekVideo", "id", "ms"), &VueGodotIos::seek_video);
+	ClassDB::bind_method(D_METHOD("setVideo", "id", "volume", "rate"), &VueGodotIos::set_video);
+	ClassDB::bind_method(D_METHOD("readVideoPosition", "id"), &VueGodotIos::read_video_position);
+	ClassDB::bind_method(D_METHOD("readVideoBuffered", "id"), &VueGodotIos::read_video_buffered);
+	ClassDB::bind_method(D_METHOD("takeVideoFrame", "id"), &VueGodotIos::take_video_frame);
+	ClassDB::bind_method(D_METHOD("closeVideo", "id"), &VueGodotIos::close_video);
 	ClassDB::bind_method(D_METHOD("requestAudioFocus", "id", "voice", "may_duck"), &VueGodotIos::request_audio_focus);
 	ClassDB::bind_method(D_METHOD("releaseAudioFocus", "id"), &VueGodotIos::release_audio_focus);
 	ClassDB::bind_method(D_METHOD("readAudioOutput"), &VueGodotIos::read_audio_output);

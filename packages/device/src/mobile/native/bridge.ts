@@ -107,6 +107,16 @@ export interface NativeCameraFrame {
   rgba: PackedByteArray
 }
 
+export interface NativeVideoFrame {
+  width: number
+  height: number
+  /** Where the texture has the pixel at u, v: `x + a * u + b * v`, `y + c * u + d * v`. The picture can lie on its side there. */
+  start: readonly [number, number]
+  turn: readonly [number, number, number, number]
+  /** The texture as the graphics library names it. 0 when the player writes into the one that it was given. */
+  handle: number
+}
+
 function readEdges(value: unknown, name: string): InsetEdges {
   return {
     top: readNumber(value, `${name}Top`),
@@ -285,6 +295,41 @@ export function createMobileNative(os: string, singletonName: string) {
     },
     closeCamera(id: number): void {
       call('closeCamera', id)
+    },
+    /** `target` is the texture for the pictures, for a player that writes into one. */
+    openVideo(id: number, options: { url: string; preload: string; target: number }): void {
+      call('openVideo', id, JSON.stringify(options))
+    },
+    playVideo(id: number): void {
+      call('playVideo', id)
+    },
+    pauseVideo(id: number): void {
+      call('pauseVideo', id)
+    },
+    // Whole numbers: thousandths of a second and of the value.
+    seekVideo(id: number, ms: number): void {
+      call('seekVideo', id, ms)
+    },
+    setVideo(id: number, volume: number, rate: number): void {
+      call('setVideo', id, Math.round(volume * 1000), Math.round(rate * 1000))
+    },
+    closeVideo(id: number): void {
+      call('closeVideo', id)
+    },
+    readVideoPosition(id: number): number {
+      return Number(call('readVideoPosition', id) ?? 0) / 1000
+    },
+    readVideoBuffered(id: number): [number, number][] {
+      const list = readList(call('readVideoBuffered', id)).map((ms) => Number(ms) / 1000)
+      return Array.from({ length: list.length >> 1 }, (_, index) => [list[index * 2], list[index * 2 + 1]])
+    },
+    /** Makes the newest picture the current one; null when it was already. Call it in the thread that draws. */
+    takeVideoFrame(id: number): NativeVideoFrame | null {
+      const frame = call('takeVideoFrame', id)
+      const width = readNumber(frame, 'width')
+      if (width === 0) return null
+      const number = (name: string): number => readNumber(frame, name)
+      return { width, height: number('height'), start: [number('x'), number('y')], turn: [number('a'), number('b'), number('c'), number('d')], handle: number('handle') }
     },
     requestAudioFocus(id: number, voice: boolean, mayDuck: boolean): boolean {
       return ask('requestAudioFocus', id, voice, mayDuck)

@@ -35,5 +35,8 @@ dependencies {
     implementation("androidx.core:core:1.8.0")
     implementation("androidx.fragment:fragment:1.8.6")
     implementation("androidx.browser:browser:1.8.0")
+    // Only the apps that turn on videos get it.
+    compileOnly("androidx.media3:media3-exoplayer:1.9.0")
+    compileOnly("androidx.media3:media3-exoplayer-hls:1.9.0")
     testImplementation("junit:junit:4.13.2")
 }
