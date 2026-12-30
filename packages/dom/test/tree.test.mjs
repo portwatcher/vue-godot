@@ -1,13 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { STATE_BITS } from '@vue-godot/css'
+import * as css from '@vue-godot/css'
+import { CLICK_BIT } from '../dist/bridge.js'
 import { STATE } from '../dist/elements.js'
 import { document, ENVIRONMENT, host, inStep } from './setup.mjs'
 
 const { body } = document
 
 test('the state bits are those of the engine', () => {
-  for (const [name, bit] of Object.entries(STATE)) assert.equal(bit, STATE_BITS[name])
+  for (const [name, bit] of Object.entries(STATE)) assert.equal(bit, css.STATE_BITS[name])
+  assert.equal(CLICK_BIT, css.CLICK_BIT)
+})
+
+test('the engine learns which elements wait for a click', async () => {
+  const [early, late, other] = ['p', 'p', 'p'].map((tag) => document.createElement(tag))
+  early.addEventListener('click', () => {})
+  other.addEventListener('keydown', () => {})
+  body.append(early, late, other)
+  late.addEventListener('click', () => {})
+  await inStep(assert)
+  const stateOf = (element) => host.batch.nodes.get(element._id).state & CLICK_BIT
+  assert.deepEqual([early, late, other].map(stateOf), [CLICK_BIT, CLICK_BIT, 0])
+  for (const element of [early, late, other]) element.remove()
 })
 
 test('a detached tree costs nothing and is written in one walk', async () => {

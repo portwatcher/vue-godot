@@ -10,6 +10,8 @@ export const device = {
   ...(await import('@vue-godot/device/back')),
   ...(await import('@vue-godot/device/system')),
   ...(await import('@vue-godot/device/files')),
+  ...(await import('@vue-godot/device/downloads')),
+  ...(await import('@vue-godot/device/push')),
   ...(await import('@vue-godot/device/permissions')),
   ...(await import('@vue-godot/device/camera')),
   ...(await import('@vue-godot/device/video')),
@@ -39,7 +41,7 @@ export function reset() {
   godot.resetGodot()
   engine().settings['vue_godot_android/deep_links/schemes'] = ['myapp']
   engine().settings['vue_godot_android/deep_links/hosts'] = ['example.com/auth']
-  for (const service of ['camera', 'microphone', 'notifications', 'network_state', 'video']) {
+  for (const service of ['camera', 'microphone', 'notifications', 'network_state', 'push', 'video']) {
     engine().settings[`vue_godot_android/services/${service}`] = true
   }
 }

@@ -8,6 +8,7 @@ import { createAudioSession } from './services/audio-session.js'
 import { createBack } from './services/back.js'
 import { createBrowser } from './services/browser.js'
 import { createCamera } from './services/camera.js'
+import { createDownloads } from './services/downloads.js'
 import { createFiles } from './services/files.js'
 import { createHaptics } from './services/haptics.js'
 import { createInsets } from './services/insets.js'
@@ -17,6 +18,7 @@ import { createNetwork } from './services/network.js'
 import { createNotifications } from './services/notifications.js'
 import type { MobileServicePart } from './services/part.js'
 import { createPermissions } from './services/permissions.js'
+import { createPush } from './services/push.js'
 import { createSecureStorage } from './services/secure-storage.js'
 import { createSensors } from './services/sensors.js'
 import { createSystem } from './services/system.js'
@@ -49,6 +51,7 @@ function connectServices(platform: MobilePlatform, storageName: string): () => v
     createBack(platform),
     createPermissions(platform),
     ...createFiles(platform),
+    createDownloads(platform),
     createMicrophone(platform),
     createCamera(platform),
     createVideo(platform),
@@ -65,6 +68,7 @@ function connectServices(platform: MobilePlatform, storageName: string): () => v
     createHaptics(platform),
     createSensors(platform),
     createNotifications(platform),
+    createPush(platform),
   ]
   const events = createNativeEventSource(platform)
   events.on('link', (data) => {

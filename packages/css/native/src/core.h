@@ -111,6 +111,28 @@ struct VgcssStats {
 	uint32_t styled, shared, boxes_built, measured, painted, nodes;
 };
 
+/// As `AccessNode` in `access.rs`.
+struct VgcssAccessNode {
+	/// The same number means that nothing of the node changed.
+	uint64_t hash;
+	/// Value, minimum, maximum and step.
+	double numbers[4];
+	uint32_t id;
+	uint32_t parent;
+	/// Number of `AccessibilityServer.AccessibilityRole`.
+	uint32_t role;
+	uint32_t flags;
+	float rect[4];
+	float scroll[4];
+	/// Start and length of the name, description, value, placeholder, language, role description and address.
+	uint32_t texts[7][2];
+	int32_t place[2];
+	uint32_t level;
+	uint32_t live;
+	uint32_t popup;
+	uint32_t unused;
+};
+
 struct VgcssEngine;
 
 VgcssEngine *vgcss_new(const VgcssHost *);
@@ -158,6 +180,9 @@ uint32_t vgcss_metrics(VgcssEngine *, uint32_t id, float *out);
 void vgcss_show_top_layer(VgcssEngine *, uint32_t id, uint32_t kind);
 void vgcss_hide_top_layer(VgcssEngine *, uint32_t id);
 bool vgcss_go_back(VgcssEngine *);
+/// The document for a screen reader. It stays valid until the next call.
+size_t vgcss_access_tree(VgcssEngine *, const VgcssAccessNode **nodes, const uint8_t **text);
+void vgcss_access_action(VgcssEngine *, uint32_t id, uint32_t action, double x, double y, const uint8_t *data, size_t length);
 bool vgcss_text_state(VgcssEngine *, uint32_t id, const uint8_t **data, size_t *length, uint32_t *selection);
 /// A colour that the user chose, `#rrggbb`. `over` ends the choice; the text can then be empty.
 void vgcss_picked(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length, bool over);
@@ -190,4 +215,24 @@ constexpr uint32_t WRAP_BREAK_ALL = 8;
 constexpr uint32_t WRAP_KEEP_ALL = 16;
 constexpr uint32_t WRAP_BALANCE = 32;
 constexpr uint32_t WRAP_PRETTY = 64;
+
+/// Bits of `VgcssAccessNode::flags`.
+constexpr uint32_t ACCESS_DISABLED = 1;
+constexpr uint32_t ACCESS_CHECKABLE = 1 << 1;
+constexpr uint32_t ACCESS_CHECKED = 1 << 2;
+constexpr uint32_t ACCESS_SELECTABLE = 1 << 3;
+constexpr uint32_t ACCESS_SELECTED = 1 << 4;
+constexpr uint32_t ACCESS_EXPANDABLE = 1 << 5;
+constexpr uint32_t ACCESS_EXPANDED = 1 << 6;
+constexpr uint32_t ACCESS_MODAL = 1 << 7;
+constexpr uint32_t ACCESS_REQUIRED = 1 << 8;
+constexpr uint32_t ACCESS_READ_ONLY = 1 << 9;
+constexpr uint32_t ACCESS_BUSY = 1 << 10;
+constexpr uint32_t ACCESS_CLIPS = 1 << 11;
+constexpr uint32_t ACCESS_NUMERIC = 1 << 12;
+constexpr uint32_t ACCESS_MULTIPLE = 1 << 13;
+constexpr uint32_t ACCESS_FOCUSABLE = 1 << 14;
+constexpr uint32_t ACCESS_CLICKABLE = 1 << 15;
+constexpr uint32_t ACCESS_ADJUSTABLE = 1 << 16;
+constexpr uint32_t ACCESS_EDITABLE = 1 << 17;
 } // namespace vgcss

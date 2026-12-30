@@ -7,6 +7,11 @@ const ICON := "vue_godot_android/notifications/icon"
 ## Adds the player library, which has about 1 MB.
 const VIDEO := "vue_godot_android/services/video"
 const VIDEO_LIBRARIES: Array[String] = ["androidx.media3:media3-exoplayer:1.9.0", "androidx.media3:media3-exoplayer-hls:1.9.0"]
+## Adds Firebase, for the messages of a server.
+const PUSH := "vue_godot_android/services/push"
+const PUSH_LIBRARIES: Array[String] = ["com.google.firebase:firebase-messaging:25.0.1"]
+## The google-services.json of the Firebase project.
+const FIREBASE := "vue_godot_android/push/google_services"
 ## Each service adds its permission only when the project turns it on.
 const SERVICES := {
 	"vue_godot_android/services/camera": "android.permission.CAMERA",
@@ -24,6 +29,8 @@ func _enter_tree() -> void:
 	for setting: String in SERVICES:
 		_add_setting(setting, false, {"type": TYPE_BOOL})
 	_add_setting(VIDEO, false, {"type": TYPE_BOOL})
+	_add_setting(PUSH, false, {"type": TYPE_BOOL})
+	_add_setting(FIREBASE, "", {"type": TYPE_STRING, "hint": PROPERTY_HINT_FILE, "hint_string": "*.json"})
 	_add_setting(ICON, "", {"type": TYPE_STRING, "hint": PROPERTY_HINT_FILE, "hint_string": "*.png"})
 	exporter = AndroidExporter.new()
 	add_export_plugin(exporter)
@@ -58,6 +65,8 @@ class AndroidExporter extends EditorExportPlugin:
 		var libraries := PackedStringArray(["androidx.core:core:1.8.0", "androidx.fragment:fragment:1.8.6", "androidx.browser:browser:1.8.0"])
 		if ProjectSettings.get_setting(VIDEO, false):
 			libraries.append_array(PackedStringArray(VIDEO_LIBRARIES))
+		if ProjectSettings.get_setting(PUSH, false):
+			libraries.append_array(PackedStringArray(PUSH_LIBRARIES))
 		return libraries
 
 	func _get_android_manifest_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
@@ -76,8 +85,65 @@ class AndroidExporter extends EditorExportPlugin:
 	func _optional(feature: String) -> String:
 		return '<uses-feature android:name="%s" android:required="false" />\n' % feature
 
-	## The app's picture replaces the add-on's drawable of the same name.
+	func _get_android_manifest_application_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
+		if not ProjectSettings.get_setting(PUSH, false):
+			return ""
+		return """<service android:name="org.vuegodot.android.PushService" android:exported="false">
+	<intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+</service>
+<meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/vuegodot_notification" />
+"""
+
 	func _export_begin(_features: PackedStringArray, _debug: bool, _path: String, _flags: int) -> void:
+		_write_icon()
+		_write_firebase()
+
+	## The values that Google's Gradle plugin makes of the same file; Firebase reads them when the app starts.
+	func _write_firebase() -> void:
+		var folder := "res://android/build/res/values"
+		var target := folder.path_join("vuegodot_firebase.xml")
+		if not ProjectSettings.get_setting(PUSH, false):
+			if FileAccess.file_exists(target):
+				DirAccess.remove_absolute(target)
+			return
+		if not ProjectSettings.get_setting("vue_godot_android/services/notifications", false):
+			_reject(get_export_platform(), PUSH, "true", "turn on vue_godot_android/services/notifications too")
+		var source: String = ProjectSettings.get_setting(FIREBASE, "")
+		var app: String = str(get_option("package/unique_name"))
+		var values := _read_firebase(source, app)
+		if values.is_empty():
+			_reject(get_export_platform(), FIREBASE, source, "it must be the google-services.json of a Firebase project that has the app %s" % app)
+			return
+		var text := '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+		for name: String in values:
+			text += '\t<string name="%s" translatable="false">%s</string>\n' % [name, values[name].xml_escape()]
+		DirAccess.make_dir_recursive_absolute(folder)
+		var file := FileAccess.open(target, FileAccess.WRITE)
+		if file == null:
+			_reject(get_export_platform(), FIREBASE, source, "%s cannot be written" % target)
+			return
+		file.store_string(text + "</resources>\n")
+
+	func _read_firebase(source: String, app: String) -> Dictionary[String, String]:
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(source)) if FileAccess.file_exists(source) else null
+		if parsed is not Dictionary:
+			return {}
+		var project: Dictionary = parsed.get("project_info", {})
+		for client: Dictionary in parsed.get("client", []):
+			var info: Dictionary = client.get("client_info", {})
+			var keys: Array = client.get("api_key", [])
+			if info.get("android_client_info", {}).get("package_name", "") != app or keys.is_empty():
+				continue
+			return {
+				"google_app_id": str(info.get("mobilesdk_app_id", "")),
+				"google_api_key": str(keys[0].get("current_key", "")),
+				"gcm_defaultSenderId": str(project.get("project_number", "")),
+				"project_id": str(project.get("project_id", "")),
+			}
+		return {}
+
+	## The app's picture replaces the add-on's drawable of the same name.
+	func _write_icon() -> void:
 		var folder := "res://android/build/res/drawable"
 		var target := folder.path_join("vuegodot_notification.png")
 		var icon: String = ProjectSettings.get_setting(ICON, "")

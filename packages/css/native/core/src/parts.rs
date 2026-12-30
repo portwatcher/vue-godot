@@ -130,6 +130,22 @@ impl Engine {
         }
     }
 
+    /// Value, minimum, maximum and step of a slider.
+    pub fn slider_numbers(&self, node: NodeId) -> Option<[f64; 4]> {
+        self.is_slider(node).then(|| {
+            let scale = self.scale(node);
+            [self.slider_value(node, &scale), scale.min, scale.max.max(scale.min), scale.step]
+        })
+    }
+
+    pub fn slide_to_number(&mut self, node: NodeId, value: f64) {
+        if self.is_slider(node) && !self.is_disabled(node) && value.is_finite() {
+            let scale = self.scale(node);
+            self.user_value(node, scale.text(scale.near(value)));
+            self.send_change(node);
+        }
+    }
+
     fn progress(&self, node: NodeId) -> Option<f32> {
         let number = |name: &str| self.attribute(node, name).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite());
         let most = number("max").filter(|v| *v > 0.0).unwrap_or(1.0);

@@ -56,6 +56,9 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     private val network by lazy { NetworkWatch(context!!) { events.add("network", it, latestOnly = true) } }
     private val sensors by lazy { MotionSensors(context!!) }
     private val notifications by lazy { Notifications(context!!) }
+    private val downloads by lazy {
+        Downloads(context!!, { events.add("download-progress", it, latestOnly = true) }, { events.addReply("download", it) })
+    }
 
     override fun getPluginName() = "VueGodotAndroid"
 
@@ -68,6 +71,9 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     override fun onMainCreate(activity: Activity?): View? {
         val owner = activity as? ComponentActivity ?: return null
         links = LinkIntake(owner) { url, source -> events.add("link", mapOf("url" to url, "source" to source)) }
+        PushEvents.token = { events.add("push-token", it) }
+        PushEvents.message = { events.add("push-message", it) }
+        PushIntake(owner) { events.add("push-opened", mapOf("message" to it)) }
         back = BackRequests(owner) { data, latestOnly -> events.add(if (latestOnly) "back-progress" else "back", data, latestOnly) }
         insets = WindowInsetsWatch(owner) { events.add("insets", it, latestOnly = true) }
         files = FileExchange(owner, fileWorker) { events.addReply("files", it) }
@@ -356,6 +362,16 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
 
     @UsedByGodot
     fun cancelNotification(id: String) = notifications.cancel(id)
+
+    /** JavaScript calls it only when push is on; without that there is no Firebase in the app. */
+    @UsedByGodot
+    fun requestPushToken() = PushService.requestToken { events.addReply("push-token", it) }
+
+    @UsedByGodot
+    fun startDownload(id: Int, options: String) = downloads.start(id, JSONObject(options))
+
+    @UsedByGodot
+    fun cancelDownload(id: Int) = downloads.cancel(id)
 
     private fun dictionary(values: Map<String, Any>): Dictionary = Dictionary().apply {
         for ((key, value) in values) put(key, if (value is List<*>) value.map(::plain).toTypedArray<Any>() else value)

@@ -16,3 +16,6 @@ export const STATE_BITS = {
   modal: 1 << 13,
   'popover-open': 1 << 14,
 } as const
+
+/** Another bit of the same word: script waits for a click on the element. No selector knows it, only a screen reader. */
+export const CLICK_BIT = 1 << 15

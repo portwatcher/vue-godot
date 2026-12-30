@@ -73,6 +73,10 @@ export class ProjectSettings {
   static globalize_path(path) { return path.replace('user://', '/data/files/') }
 }
 export class DirAccess {
+  static make_dir_recursive_absolute() {
+    return 0
+  }
+
   static remove_absolute(path) { state.removed.push(path); delete state.files[path] }
 }
 export class FileAccess {

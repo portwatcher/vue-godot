@@ -57,6 +57,9 @@ bool is_precise(float factor) {
 }
 #endif
 
+/// Seconds between two looks at the document for a screen reader.
+constexpr double TELL_EVERY = 0.1;
+
 /// Chrome does not balance longer texts.
 constexpr size_t BALANCED_LINES = 6;
 
@@ -1476,6 +1479,107 @@ void CssSurface::touch_clock() {
 	vgcss_time(engine, now());
 }
 
+/// A screen reader needs no more than ten pictures of the page in a second.
+void CssSurface::tell_changes() {
+	if (!telling || !untold || now() - told_at < TELL_EVERY) {
+		return;
+	}
+	untold = false;
+	told_at = now();
+	semantics.read(engine);
+	// The focus can be another one, also without a change in the document.
+	queue_accessibility_update();
+}
+
+void CssSurface::access_action(const Variant &data, int64_t id, int64_t action) {
+	// Numbers of `AccessibilityServer.AccessibilityAction`, and those of `vgcss_access_action`.
+	constexpr uint32_t CLICK = 0, FOCUS = 1, BLUR = 2, MORE = 3, LESS = 4, NUMBER = 5, TEXT = 6, SCROLL_BY = 7, SCROLL_TO = 8, SHOW = 9;
+	// The unit of a scroll is an item or a page. A page leaves some of the old content in sight.
+	const float part = data.get_type() == Variant::INT && int64_t(data) == 0 ? 0.2f : 0.9f;
+	uint32_t what = CLICK;
+	Vector2 at;
+	double number = 0.0;
+	CharString text;
+	switch (action) {
+		case 0: // Click.
+		case 3: // Collapse.
+		case 4: // Expand.
+			break;
+		case 1:
+			what = FOCUS;
+			break;
+		case 2:
+			what = BLUR;
+			break;
+		case 5:
+			what = LESS;
+			break;
+		case 6:
+			what = MORE;
+			break;
+		case 12:
+		case 14:
+		case 15:
+		case 16:
+			what = SCROLL_BY;
+			at = action == 12 ? Vector2(0, part) : (action == 16 ? Vector2(0, -part) : Vector2(action == 15 ? part : -part, 0));
+			break;
+		case 17:
+			what = SHOW;
+			break;
+		case 19:
+			what = SCROLL_TO;
+			at = data;
+			break;
+		case 20:
+			what = data.get_type() == Variant::STRING ? TEXT : NUMBER;
+			if (what == TEXT) {
+				text = String(data).utf8();
+			} else {
+				number = data;
+			}
+			break;
+		default:
+			return;
+	}
+	nested([&] { vgcss_access_action(engine, uint32_t(id), what, what == NUMBER ? number : double(at.x), at.y, utf8_of(text), size_t(text.length())); });
+	if ((what == CLICK || what == FOCUS || what == TEXT) && vgcss_focused(engine) != 0 && is_inside_tree() && !has_focus()) {
+		grab_focus();
+	}
+}
+
+RID CssSurface::_get_focused_accessibility_element() const {
+	const RID element = semantics.element(vgcss_focused(engine));
+	return element.is_valid() ? element : get_accessibility_element();
+}
+
+Array CssSurface::get_accessibility_tree() {
+	const VgcssAccessNode *nodes;
+	const uint8_t *letters;
+	const size_t count = vgcss_access_tree(engine, &nodes, &letters);
+	Array out;
+	for (size_t i = 0; i < count; i++) {
+		const VgcssAccessNode &node = nodes[i];
+		Dictionary told;
+		told["id"] = node.id;
+		told["parent"] = node.parent;
+		told["role"] = node.role;
+		told["flags"] = node.flags;
+		told["rect"] = Rect2(node.rect[0], node.rect[1], node.rect[2], node.rect[3]);
+		const char *names[] = { "name", "description", "value", "placeholder", "language", "role_description", "url" };
+		for (int which = 0; which < 7; which++) {
+			if (which == 0 || node.texts[which][1] > 0) {
+				told[names[which]] = to_text(letters + node.texts[which][0], node.texts[which][1]);
+			}
+		}
+		if (node.flags & vgcss::ACCESS_NUMERIC) {
+			told["number"] = node.numbers[0];
+		}
+		out.push_back(told);
+	}
+	return out;
+}
+
 /// Sends the waiting events. A listener can call every method of this class.
 void CssSurface::pump() {
 	const uint8_t *data;
@@ -1520,6 +1624,7 @@ void CssSurface::render() {
 	paint();
 	follow_typing();
 	render_queued = false;
+	untold = true;
 	ask_for_backdrops();
 	// The mouse can rest while the content below it moves or changes its style, so this is not only for its events. Godot
 	// looks again at what is below the mouse, which can send events, so it is the last step.
@@ -1825,6 +1930,7 @@ void CssSurface::_notification(int what) {
 			vgcss_frame(engine, now());
 			pump();
 			make_blurs();
+			tell_changes();
 			break;
 		case NOTIFICATION_MOUSE_EXIT:
 			if (buttons == 0) {
@@ -1842,6 +1948,9 @@ void CssSurface::_notification(int what) {
 		case NOTIFICATION_EXIT_TREE:
 			if (what == NOTIFICATION_EXIT_TREE) {
 				watch_gestures(false);
+				// Godot has taken the elements out with that of the node.
+				semantics.forget();
+				telling = false;
 			}
 #ifdef ANDROID_ENABLED
 			fingers = 0;
@@ -1852,6 +1961,19 @@ void CssSurface::_notification(int what) {
 			if (what == NOTIFICATION_EXIT_TREE) {
 				sweep(true);
 			}
+			break;
+		case NOTIFICATION_ACCESSIBILITY_UPDATE:
+			// Godot sends it only while a screen reader listens.
+			if (!telling) {
+				telling = true;
+				told_at = now();
+				semantics.read(engine);
+			}
+			semantics.write(get_accessibility_element(), callable_mp(this, &CssSurface::access_action));
+			break;
+		case NOTIFICATION_ACCESSIBILITY_INVALIDATE:
+			semantics.forget();
+			telling = false;
 			break;
 		case NOTIFICATION_OS_IME_UPDATE:
 			if (has_focus()) {
@@ -2403,6 +2525,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("show_top_layer", "id", "kind"), &CssSurface::show_top_layer);
 	ClassDB::bind_method(D_METHOD("hide_top_layer", "id"), &CssSurface::hide_top_layer);
 	ClassDB::bind_method(D_METHOD("go_back"), &CssSurface::go_back);
+	ClassDB::bind_method(D_METHOD("get_accessibility_tree"), &CssSurface::get_accessibility_tree);
 	ClassDB::bind_method(D_METHOD("get_text_state", "id"), &CssSurface::get_text_state);
 	ClassDB::bind_method(D_METHOD("set_text_value", "id", "value"), &CssSurface::set_text_value);
 	ClassDB::bind_method(D_METHOD("set_text_selection", "id", "start", "end"), &CssSurface::set_text_selection);

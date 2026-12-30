@@ -1,4 +1,4 @@
-import type { GodotAbortSignal } from './abort.js'
+import { GodotAbortController, type GodotAbortSignal } from './abort.js'
 import { type GodotBodyInit, GodotBody } from './body.js'
 import { GodotHeaders, type GodotHeadersInit } from './headers.js'
 import { GodotURL } from './url.js'
@@ -46,7 +46,7 @@ function resolveRequestUrl(input: string): string {
 interface RequestParts {
   readonly method: string
   readonly url: string
-  readonly signal: GodotAbortSignal | undefined
+  readonly signal: GodotAbortSignal
   readonly redirect: GodotRequestRedirect
   readonly keepalive: boolean
   readonly cache: string
@@ -77,8 +77,10 @@ export class GodotRequest extends GodotBody {
     this._parts = {
       method,
       url: source?.url ?? resolveRequestUrl(String(input)),
+      // There is always one, as in browsers.
       signal:
-        (init.signal === undefined ? source?.signal : init.signal) ?? undefined,
+        (init.signal === undefined ? source?.signal : init.signal) ??
+        new GodotAbortController().signal,
       redirect: init.redirect ?? source?.redirect ?? 'follow',
       keepalive: init.keepalive ?? source?.keepalive ?? false,
       cache: init.cache ?? source?.cache ?? 'default',

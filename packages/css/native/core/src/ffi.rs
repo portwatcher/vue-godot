@@ -1,5 +1,6 @@
 //! C ABI for the GDExtension shell. See `native/src/core.h`.
 
+use crate::access::{AccessAction, AccessNode};
 use crate::dom::{Kind, NONE};
 use crate::input::{Align, Modifiers, PointerInput, PointerKind, TopKind};
 use crate::keys::Key;
@@ -841,6 +842,43 @@ pub unsafe extern "C" fn vgcss_set_text_state(engine: *mut Engine, id: u32, data
     }
     let value = if data.is_null() { None } else { std::str::from_utf8(bytes(data, length)).ok() };
     engine.set_text_state(node, value, (start >= 0).then_some((start as u32, end.max(start) as u32)));
+}
+
+/// The document for a screen reader. Nodes and text stay valid until the next call.
+/// # Safety
+/// `engine` must be live, and the pointers must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_access_tree(engine: *mut Engine, nodes: *mut *const AccessNode, text: *mut *const u8) -> usize {
+    let engine = &mut *engine;
+    engine.told = engine.access_tree();
+    *nodes = engine.told.nodes.as_ptr();
+    *text = engine.told.text.as_ptr();
+    engine.told.nodes.len()
+}
+
+/// What an assistive tool asks for: 0 click, 1 focus, 2 blur, 3 more, 4 less, 5 the number `x`, 6 the text, 7 scroll by parts of
+/// the port, 8 scroll to a place, 9 show it.
+/// # Safety
+/// `engine` must be live, and `data` must hold `length` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_access_action(engine: *mut Engine, id: u32, action: u32, x: f64, y: f64, data: *const u8, length: usize) {
+    let engine = &mut *engine;
+    let node = engine.node_of(id);
+    let point = [x as f32, y as f32];
+    let action = match action {
+        0 => AccessAction::Click,
+        1 => AccessAction::Focus,
+        2 => AccessAction::Blur,
+        3 => AccessAction::Increment,
+        4 => AccessAction::Decrement,
+        5 => AccessAction::SetNumber(x),
+        6 => AccessAction::SetText(std::str::from_utf8(bytes(data, length)).unwrap_or_default()),
+        7 => AccessAction::ScrollBy(point),
+        8 => AccessAction::ScrollTo(point),
+        9 => AccessAction::ShowIt,
+        _ => return,
+    };
+    engine.access_action(node, action);
 }
 
 /// Cut or paste from a menu of the page, as an edit of the user. Returns false for an unknown type.

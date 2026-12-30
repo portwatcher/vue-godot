@@ -64,9 +64,11 @@ const cases = Object.entries({ ScrollView: scrollView, VirtualList: virtualList 
       `<${name}> of <${row}>: a finger scrolls, and does not press`,
       withDesk(list(render), async (desk) => {
         for (const way of [190, 20]) {
-          const from = offset(desk)
+          // The finger before has thrown the list. After slow frames it is at its end, where no finger moves it.
+          listOf(desk).scroll_vertical = 0
+          await frames(1)
           await dragUp(desk, way)
-          near(offset(desk) - from, way - SLOP, `the way of the list for ${way}`, 3)
+          near(offset(desk), way - SLOP, `the way of the list for ${way}`, 3)
           lift(desk, way)
           equal(await desk.take(), '', `the events of ${way}`)
         }

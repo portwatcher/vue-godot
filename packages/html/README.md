@@ -533,7 +533,8 @@ Godot has native screen-reader metadata on every `Control`
 these components do not map `aria-*` or `role` to it. Set the Godot properties
 on Godot nodes when an app needs them. Godot focus
 navigation below remains available, but it does not make controls discoverable to
-TalkBack, VoiceOver, or desktop screen readers by itself.
+TalkBack, VoiceOver, or desktop screen readers by itself. A page of `@vue-godot/dom`
+[is told to screen readers](../../docs/css-engine.md#screen-readers).
 
 ### Focus Management
 

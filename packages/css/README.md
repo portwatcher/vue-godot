@@ -186,6 +186,7 @@ The Godot class of the add-on, a `Control`.
 | `get_caret_rect()` | The caret of the text control that has the focus, in the viewport. The size is -1 without one |
 | `get_window_transform()` | From the surface to the pixels of its native window, as `DisplayServer.window_set_ime_position()` counts them. `get_screen_transform()` also has the place of the window on the screen when the project does not embed its windows |
 | `get_computed_value(id, property, pseudo)` | The resolved value as text. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after` |
+| `get_accessibility_tree()` | What a screen reader is told, in the order of the reading: a dictionary for each item with `id`, `parent`, `role`, `name`, `flags`, `rect` and more. See [screen readers](../../docs/css-engine.md#screen-readers) |
 | `set_texture(id, texture)` | Shows a `Texture2D` in the content box, with `object-fit` and rounded corners. `null` takes it away |
 | `set_control(id, control)` | Keeps a `Control` on the content box. `null`, removing the element or freeing the surface only takes it out of the tree: the caller frees it |
 | `set_event_listener(callable)` | Gets each event as JSON. Returns whether the default action is prevented |

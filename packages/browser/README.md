@@ -394,7 +394,7 @@ const socket = io('https://example.com', { transports: [SmallWebSocket] })
 
 ## Request API
 
-`GodotRequest` mirrors the fetch `Request` shape used by common libraries: it stores `url`, `method` (the common names in upper case, `patch` as written), `headers`, `signal`, `redirect`, `bodyUsed`, and exposes `.text()`, `.json()`, `.arrayBuffer()`, `.blob()`, and `.clone()`.
+`GodotRequest` mirrors the fetch `Request` shape used by common libraries: it stores `url`, `method` (the common names in upper case, `patch` as written), `headers`, `signal` (always there), `redirect`, `bodyUsed`, and exposes `.text()`, `.json()`, `.arrayBuffer()`, `.blob()`, and `.clone()`.
 
 ```ts
 import { GodotRequest, fetch } from '@vue-godot/browser'

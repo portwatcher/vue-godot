@@ -64,6 +64,7 @@ the main scene.
 | `readInsets()`, `onInsetsChange()`, `setSystemBars()` | `@vue-godot/device/insets` | Safe area, the frame of the keyboard, the style of the status bar |
 | `onBack()` | `@vue-godot/device/back` | A swipe from the left edge, with progress |
 | `pickFiles()`, `saveFile()`, `readFileBytes()` | `@vue-godot/device/files` | `PHPickerViewController`, `UIDocumentPickerViewController` |
+| `downloadFile()` | `@vue-godot/device/downloads` | Background `NSURLSession`: goes on without the app |
 | `share()` | `@vue-godot/device/system` | `UIActivityViewController` |
 | `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | `camera`, `microphone` and `notifications` |
 | `openCamera()` | `@vue-godot/device/camera` | `AVCaptureSession`, as a Godot texture |
@@ -76,7 +77,8 @@ the main scene.
 | `getSystemTimeZone()` | `@vue-godot/device/system` | `NSTimeZone` |
 | `hapticFeedback()` | `@vue-godot/device/haptics` | `UIFeedbackGenerator` |
 | `startSensor()` | `@vue-godot/device/sensors` | `CMMotionManager` |
-| `showNativeNotification()`, `cancelNativeNotification()` | `@vue-godot/device/system` | `UNUserNotificationCenter`; no remote push |
+| `showNativeNotification()`, `cancelNativeNotification()` | `@vue-godot/device/system` | `UNUserNotificationCenter` |
+| `getPushToken()`, `onPushMessage()`, `onPushOpened()`, `onPushTokenChange()` | `@vue-godot/device/push` | APNs |
 
 Without the add-on in the app each service reports `missing-plugin`.
 
@@ -85,6 +87,7 @@ Without the add-on in the app each service reports `missing-plugin`.
 | Setting | Meaning |
 | --- | --- |
 | `vue_godot_ios/deep_links/schemes` (project) | Custom schemes that open the app, e.g. `myapp`. The export plugin writes them into the `Info.plist` |
+| `entitlements/push_notifications` (export preset) | `Development` or `Production`, for push messages. Without it `getPushToken()` rejects with the text of iOS, which names `aps-environment` |
 | `privacy/camera_usage_description` (export preset) | The reason that iOS shows with its question. Without it the camera reports `export-misconfiguration` |
 | `privacy/microphone_usage_description` (export preset) | The same for the microphone |
 
@@ -121,6 +124,8 @@ the picture is an OpenGL ES texture. An address with `http:` needs an exception 
   for silence turns off. While the app has the audio focus the add-on uses `playback`,
   and `playAndRecord` while the microphone is on.
 - **Notifications have no channels.** `setNotificationChannel()` does nothing.
+- **`onPushMessage()` runs only while the app is in front.** iOS shows the other messages by itself. Push
+  is not yet checked on a phone.
 - **`saveFile()` always shows the dialog of iOS**, also without `ask`.
 - **A new installation starts without the old secrets, as on Android.** iOS keeps the
   Keychain items of an app that was removed; the add-on deletes them at the first use of

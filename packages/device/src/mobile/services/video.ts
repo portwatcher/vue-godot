@@ -1,3 +1,4 @@
+import { toSystemPath } from '../../files.js'
 import { RenderingServer } from 'godot'
 import { readNumber, readString } from '../../native.js'
 import { VideoError } from '../../video.js'
@@ -140,7 +141,7 @@ export function createVideo({ native, os, status, pluginName }: MobilePlatform):
         }
       },
     })
-    native.openVideo(id, { url: request.url, preload: request.preload, target: screen.target })
+    native.openVideo(id, { url: toSystemPath(request.url), preload: request.preload, target: screen.target })
     return handle
   }
 

@@ -161,7 +161,9 @@ export abstract class Node extends EventTarget {
     return this.parentNode
   }
   override _listenerAdded(type: string): void {
-    this.ownerDocument._bridge.want(type)
+    const { _bridge } = this.ownerDocument
+    _bridge.want(type)
+    if (type === 'click' && this._id && this.nodeType === ELEMENT) _bridge.tellClicks(this as Node as Element)
   }
   /** @internal The engine dropped the node. Only for classes that have to do something then. */
   _released?(): void
