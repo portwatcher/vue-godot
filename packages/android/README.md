@@ -385,6 +385,11 @@ if ((await requestDevicePermission('notifications')) === 'granted') await sendTo
 - `onPushMessage()` runs only while the app runs.
 - Not yet checked on a phone.
 
+## Videos In The Emulator
+
+The Android emulator loses the texture unit of a video sampler that Godot sets, so a video would play with
+sound and a black picture. In an emulator the add-on sets it again. A phone does not run this code.
+
 ## Finding Faults
 
 ```bash

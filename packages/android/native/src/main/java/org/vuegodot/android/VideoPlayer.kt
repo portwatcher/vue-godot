@@ -57,6 +57,9 @@ internal class VideoPlayer(
     @Volatile private var buffered = IntArray(0)
     @Volatile private var released = false
 
+    // Godot's thread's.
+    private var taken = 0
+
     // The main thread's.
     private var player: ExoPlayer? = null
     private var hasPicture = false
@@ -104,6 +107,10 @@ internal class VideoPlayer(
         if (released || width == 0 || !waiting.getAndSet(false)) return emptyMap()
         texture.updateTexImage()
         texture.getTransformMatrix(matrix)
+        if (taken < FIRST_PICTURES) {
+            taken++
+            EmulatorSampler.correct()
+        }
         return VideoPicture.place(matrix) + mapOf("width" to width, "height" to height)
     }
 
@@ -246,6 +253,8 @@ internal class VideoPlayer(
     }
 
     private companion object {
+        /** Godot has made the program for the picture by then. */
+        const val FIRST_PICTURES = 5
         const val WATCH_MS = 500L
         const val BUFFER_STEP_MS = 1000
         const val SHORT_US = 2_000_000L
