@@ -130,3 +130,176 @@ jobs:
 
       - name: Build vuegodot_webrtc
         run: npm run build:native --workspace=packages/webrtc
+
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (x86_64, debug + release)
+        run: npm run build:native --workspace=packages/webrtc -- --target all
+
+      - name: Only the entry function is visible
+        run: |
+          for library in packages/webrtc/addon/vuegodot_webrtc/bin/*.so; do
+            test "$(nm -D --defined-only --format=just-symbols "$library")" = vuegodot_webrtc_library_init
+          done
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-linux-x86_64
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/*.so
+          if-no-files-found: error
+
+      - name: Build the packages
+        run: npx turbo run build --filter=@vue-godot/webrtc --filter=@vue-godot/css --filter=@vue-godot/runtime-tscn
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Get the released runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/setup-runtime-release.mjs
+
+      # The decoder is the one of the system. Vulkan and OpenGL draw without a graphics processor.
+      - name: Install FFmpeg and a display
+        run: sudo apt-get update && sudo apt-get install -y libavcodec58 xvfb libgl1-mesa-dri mesa-vulkan-drivers
+
+      - name: Connect with Chrome
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+          SUITES: peer
+        run: xvfb-run -a npm run smoke --workspace=packages/webrtc
+
+      # Without a graphics processor, so not the cases that count pictures or measure their time.
+      - name: Get pictures from Chrome, and send a microphone
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+          SUITES: media,copy
+          CASES: the first picture|a microphone|the size changes|nothing is left
+        run: xvfb-run -a npm run smoke --workspace=packages/webrtc
+
+  windows:
+    # Visual Studio 2022 with the x64 C++ tools and the Windows SDK.
+    runs-on: windows-2022
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (x86_64, debug + release)
+        shell: bash
+        run: npm run build:native --workspace=packages/webrtc -- --target all
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-windows-x86_64
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/*.dll
+          if-no-files-found: error
+
+      - name: Build the packages
+        run: npx turbo run build --filter=@vue-godot/webrtc --filter=@vue-godot/css --filter=@vue-godot/runtime-tscn
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Get the released runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/setup-runtime-release.mjs
+
+      - name: Connect with Chrome
+        env:
+          CHROME_BIN: C:\Program Files\Google\Chrome\Application\chrome.exe
+          SUITES: peer
+        run: npm run smoke --workspace=packages/webrtc
+
+      # As on Linux, but without the case that lists threads: there is no command for their names.
+      - name: Get pictures from Chrome, and send a microphone
+        env:
+          CHROME_BIN: C:\Program Files\Google\Chrome\Application\chrome.exe
+          SUITES: copy
+          CASES: the first picture|a microphone|the size changes
+        run: npm run smoke --workspace=packages/webrtc
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Decoder tests in the simulator
+        run: |
+          SIMULATOR=$(xcrun simctl list devices available --json | node -p "Object.values(JSON.parse(require('fs').readFileSync(0)).devices).flat().find(({ name }) => name.startsWith('iPhone')).udid")
+          export SIMULATOR
+          xcrun simctl bootstatus "$SIMULATOR" -b
+          npm run test:decoder --workspace=packages/webrtc -- --ios
+
+      - name: Add the Rust targets
+        working-directory: packages/webrtc/native
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - name: Build (device and simulator, release)
+        run: npm run build:native --workspace=packages/webrtc -- --platform ios
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-ios
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/
+          if-no-files-found: error

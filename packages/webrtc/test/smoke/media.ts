@@ -20,9 +20,9 @@ function ask(command: (id: number) => string): string {
   return FileAccess.get_file_as_string(file)
 }
 
-/** The threads of the add-on. The system keeps some of its own for a while. */
+/** The threads of the add-on. The system keeps some of its own for a while. Not for Windows, which has no names for this. */
 export function threads(): string[] {
-  const names = isAndroid
+  const names = OS.get_name() !== 'macOS'
     ? ask((id) => `cat /proc/${id}/task/*/comm`).matchAll(/^(webrtc\S*)$/gm)
     : ask((id) => `sample ${id} 1 -mayDie`).matchAll(/Thread_\w+: (webrtc\S*)/g)
   return [...names].map(([, name]) => name).sort()

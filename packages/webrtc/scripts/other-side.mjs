@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline'
 import { text } from 'node:stream/consumers'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
+import { WITHOUT_NASM } from '../../../scripts/utils/rust-addon.mjs'
 import { preparePatchedCrates } from './patched-crates.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -24,6 +25,7 @@ export async function buildTurnServer() {
   const manifest = path.join(root, 'native/core/Cargo.toml')
   const messages = execFileSync('cargo', ['build', '--example', 'turn', '--message-format=json', '--manifest-path', manifest], {
     encoding: 'utf8',
+    env: { ...process.env, ...WITHOUT_NASM },
     maxBuffer: 1 << 28,
     stdio: ['ignore', 'pipe', 'inherit'],
   })
