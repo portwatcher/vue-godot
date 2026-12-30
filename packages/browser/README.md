@@ -338,7 +338,8 @@ Text messages are delivered as strings. Binary messages are delivered as `Blob` 
 - An exception in a handler goes to `console.error` and does not close the socket.
 - A message to the server can have up to 16 MiB, a message from the server up to one byte less. A larger one ends the connection.
 - An open socket holds about 32 MB for its receive buffers. They are free as soon as it closes, also when the app keeps the socket. See [Memory of a connection](#memory-of-a-connection).
-- `close()` first sends the messages that are still in the queue, and gives up when nothing moves for 30 seconds. Then it waits up to 3 seconds for the server. If the server does not answer, or still sends messages at that moment, the event has code 1006.
+- In each frame a socket reads everything that has arrived, and gives it to your handlers for up to 4 ms, but at least one message. The rest of the events come in the next frames, in order, so slow handlers do not add up in one frame. The reading itself has no time limit, because Godot can drop messages that wait in the connection when it breaks. When about 16 MiB wait for your handlers, the socket reads nothing more until there is room.
+- `close()` first sends the messages that are still in the queue, and gives up when nothing moves for 30 seconds. Messages that wait for your handlers still give their events first, for up to 30 seconds. Then it waits up to 3 seconds for the server. If the server does not answer, or still sends messages at that moment, the event has code 1006.
 - As in a browser, a link that dies without a TCP close gives no event. Use a heartbeat, as `socket.io` does. After the device slept, `socket.io-client` finds the missed ping and connects again.
 - `wss:` trusts the certificates that Godot trusts. For a private certificate authority, set the project setting `network/tls/certificate_bundle_override`.
 
