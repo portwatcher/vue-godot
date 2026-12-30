@@ -920,6 +920,27 @@ pub unsafe extern "C" fn vgcss_set_picture(engine: *mut Engine, id: u32, width: 
     (*engine).set_picture(id, (width >= 0.0).then_some([width, height]))
 }
 
+/// What the host has to do for the pictures of `background-image`, as JSON; false when there is nothing.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_next_backdrop(engine: *mut Engine, data: *mut *const u8, length: *mut usize) -> bool {
+    let engine = &mut *engine;
+    let Some(json) = engine.backdrops.next() else { return false };
+    engine.answer = json;
+    *data = engine.answer.as_ptr();
+    *length = engine.answer.len();
+    true
+}
+
+/// The host has the picture of a background, with its size in CSS pixels. Returns whether a box still wants it.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_set_backdrop(engine: *mut Engine, id: u32, width: f32, height: f32) -> bool {
+    (*engine).set_backdrop(id, [width, height])
+}
+
 /// The host has a control for the node, or none. Returns whether the node exists.
 /// # Safety
 /// `engine` must be live.

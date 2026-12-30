@@ -179,6 +179,8 @@ class CssSurface : public Control {
 	float pixel_ratio = 1.0f;
 	/// Takes an event as JSON and returns whether its default is prevented.
 	Callable listener;
+	/// Loads the pictures of `background-image`.
+	Callable backdrop_listener;
 	/// What the engine last asked of the keyboard. It waits until the engine call returned, because the focus of Godot
 	/// calls scripts.
 	struct Typing {
@@ -315,6 +317,9 @@ public:
 	bool _has_point(const Vector2 &point) const override;
 
 	void set_event_listener(const Callable &callable);
+	void set_backdrop_listener(const Callable &callable);
+	void set_backdrop(int64_t id, const Ref<Texture2D> &texture, Vector2 size);
+	void ask_for_backdrops();
 	void listen(int64_t id, const String &type, bool on);
 	void set_pointer_capture(int64_t id, int64_t pointer, bool on);
 	/// `focus_visible` is 0 or 1, or -1 when the last input device decides.

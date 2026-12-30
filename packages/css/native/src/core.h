@@ -174,6 +174,8 @@ void vgcss_selected_text(VgcssEngine *, const uint8_t **data, size_t *length);
 size_t vgcss_text_rects(VgcssEngine *, const uint32_t *ends, float (*out)[4], size_t capacity);
 void vgcss_computed(VgcssEngine *, uint32_t id, const uint8_t *name, size_t name_length, uint32_t pseudo, const uint8_t **data, size_t *length);
 bool vgcss_set_picture(VgcssEngine *, uint32_t id, float width, float height);
+bool vgcss_next_backdrop(VgcssEngine *, const uint8_t **data, size_t *length);
+bool vgcss_set_backdrop(VgcssEngine *, uint32_t id, float width, float height);
 bool vgcss_set_control(VgcssEngine *, uint32_t id, bool on);
 uint32_t vgcss_slot(const VgcssEngine *, uint32_t id, float *out);
 size_t vgcss_sweep(VgcssEngine *, size_t most);

@@ -7,6 +7,7 @@ import type {
   BoxMetrics,
   ElementHost,
   Environment,
+  BackdropRequest,
   EventAnswer,
   HostEvent,
   HostEventType,
@@ -59,6 +60,9 @@ export interface CssSurface extends Control {
   get_text_rects(start: number, startOffset: number, end: number, endOffset: number): PackedFloat32Array
   get_computed_value(id: number, property: string, pseudo: number): string
   set_texture(id: number, texture: Texture2D | null): void
+  /** Both came with version 0.0.19 of the add-on. */
+  set_backdrop_listener?(listener: Callable): void
+  set_backdrop?(id: number, texture: Texture2D | null, size: Vector2): void
   set_control(id: number, control: Control | null): void
   get_caret_rect(): Rect2
 }
@@ -79,6 +83,7 @@ const LAYER = { modal: 0, auto: 1, manual: 2 } as const
 export class SurfaceHost implements ElementHost {
   readonly batch = new ChangeBatch()
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
+  onBackdrop: ((request: BackdropRequest) => void) | null = null
   onWindowBlur: (() => void) | null = null
   onWindowFocus: (() => void) | null = null
 
@@ -131,6 +136,7 @@ export class SurfaceHost implements ElementHost {
     surface.tree_exiting.connect(new Callable(() => this.followWindow(null)))
     this.batch.onFirst = () => void Promise.resolve().then(() => this.flush())
     surface.set_event_listener(new Callable((json) => this.receive(JSON.parse(String(json)) as HostEvent)))
+    surface.set_backdrop_listener?.(new Callable((json) => this.onBackdrop?.(JSON.parse(String(json)) as BackdropRequest)))
   }
 
   get isWindowFocused(): boolean {
@@ -296,6 +302,9 @@ export class SurfaceHost implements ElementHost {
   }
 
   // ----------------------------------------------------- replaced elements
+  setBackdrop(id: number, texture: object | null, width: number, height: number): void {
+    this.ready().set_backdrop?.(id, texture as Texture2D | null, new Vector2(width, height))
+  }
   setTexture(id: NodeId, texture: object | null): void {
     this.ready().set_texture(id, texture as Texture2D | null)
   }
@@ -346,11 +355,13 @@ export class SurfaceHost implements ElementHost {
     const { isGone } = this
     this.surface = null
     this.onEvent = null
+    this.onBackdrop = null
     this.onWindowBlur = null
     this.onWindowFocus = null
     this.batch.onFirst = null
     if (isGone) return
     surface.set_event_listener(new Callable())
+    surface.set_backdrop_listener?.(new Callable())
     surface.queue_free()
   }
 }

@@ -317,3 +317,26 @@ test('new textures come a few in each frame', async () => {
   add('g', 500)
   assert.equal(await next(), 'g')
 })
+
+test('a background loads its picture and lets it go', async () => {
+  const { loadImage } = document.platform
+  const waiting = []
+  const released = []
+  document.platform.loadImage = (url, fit) => new Promise((resolve) => {
+    waiting.push({ url, size: fit({ width: 400, height: 100 }), answer: (texture) => resolve({ texture, width: 400, height: 100, release: () => released.push(texture) }) })
+  })
+  host.onBackdrop({ id: 9, url: '/cover.jpg', width: 100, height: 50 })
+  assert.equal(waiting[0].url, '/cover.jpg')
+  assert.deepEqual(waiting[0].size, { width: 200, height: 50 })
+  host.onBackdrop({ id: 9, url: '/cover.jpg', width: 0, height: 0 })
+  assert.equal(waiting[1].size, null)
+  waiting[1].answer('large')
+  await new Promise(setImmediate)
+  waiting[0].answer('small')
+  await new Promise(setImmediate)
+  assert.deepEqual(host.backdrops.get(9), { texture: 'large', width: 400, height: 100 })
+  assert.deepEqual(released, ['small'])
+  host.onBackdrop({ id: 9, url: null, width: 0, height: 0 })
+  assert.deepEqual([host.backdrops.size, released], [0, ['small', 'large']])
+  document.platform.loadImage = loadImage
+})

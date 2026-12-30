@@ -1,6 +1,6 @@
 //! Paint: one canvas item for each box, updated only where something changed.
 
-use crate::background::{self, Layers, Piece};
+use crate::background::{self, Layers, Piece, Tile};
 use crate::bars::Bar;
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
@@ -121,6 +121,7 @@ impl Engine {
         self.refresh_marks();
         if self.paint_dirty {
             self.paint_boxes();
+            self.drop_backdrops();
         }
         self.paint_bars();
     }
@@ -305,7 +306,7 @@ impl Engine {
         let shape = match style.mask.as_deref().and_then(Layers::single) {
             Some(background::Image::Gradient(_)) => true,
             Some(background::Image::Svg(_)) => radii(style, [1.0; 2]) == [[0.0; 2]; 4],
-            None => false,
+            _ => false,
         };
         bare && plain && shape && node != self.root && slot.hosted & hosted::PICTURE == 0 && !self.is_drawing(node) && slot.flags & flag::REPLACED == 0
     }
@@ -314,8 +315,12 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn draw_layers(&mut self, node: NodeId, item: u32, layers: &Layers, style: &Style, at: [f32; 2], size: [f32; 2], border: [f32; 4], tone: Option<Rgba>) {
         let radius = radii(style, size);
-        for piece in background::draw(layers, size, &radius, border, 1.0 / self.pixel_ratio) {
+        self.ask_for_backdrops(node, layers, size);
+        for piece in background::draw(layers, size, &radius, border, 1.0 / self.pixel_ratio, &|url| self.backdrops.find(url)) {
             match piece {
+                Piece::Tile(Tile { id, rect: [x, y, w, h], part, radius }) => {
+                    self.host.draw_picture(item, id, [at[0] + x, at[1] + y, w, h], part, &radius);
+                }
                 Piece::Mesh(mut mesh) => {
                     for point in &mut mesh.points {
                         *point = [point[0] + at[0], point[1] + at[1]];

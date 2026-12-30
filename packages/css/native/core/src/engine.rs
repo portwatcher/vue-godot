@@ -186,6 +186,7 @@ pub struct Engine {
     /// Text that the last call through the C ABI returned.
     pub answer: String,
     pub names: Names,
+    pub backdrops: crate::backdrop::Backdrops,
     /// Every `<symbol>` that ever had this id last. Who reads it checks the element.
     pub(crate) symbols: QuickMap<Atom, NodeId>,
     /// Drawings with a `<use>` of a symbol that is not in them.
@@ -360,6 +361,7 @@ impl Engine {
             boxes_moved: false,
             answer: String::new(),
             names,
+            backdrops: Default::default(),
             symbols: QuickMap::default(),
             borrowers: Vec::new(),
         }

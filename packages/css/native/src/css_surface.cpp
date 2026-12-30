@@ -1132,6 +1132,7 @@ void CssSurface::sweep(bool everything) {
 void CssSurface::work_after_draw() {
 	work_queued = false;
 	paint_late();
+	ask_for_backdrops();
 	sweep();
 }
 
@@ -1519,6 +1520,7 @@ void CssSurface::render() {
 	paint();
 	follow_typing();
 	render_queued = false;
+	ask_for_backdrops();
 	// The mouse can rest while the content below it moves or changes its style, so this is not only for its events. Godot
 	// looks again at what is below the mouse, which can send events, so it is the last step.
 	set_default_cursor_shape(CursorShape(vgcss_cursor(engine)));
@@ -1534,6 +1536,7 @@ void CssSurface::render() {
 			// The picture stays, or Godot draws nothing, as for a window that is minimized.
 			work_asked = frame;
 			paint_late();
+			ask_for_backdrops();
 			sweep();
 		}
 	}
@@ -1897,6 +1900,32 @@ void CssSurface::set_texture(int64_t id, const Ref<Texture2D> &texture) {
 		vgcss_set_picture(engine, uint32_t(id), -1.0f, -1.0f);
 	}
 	queue_render();
+}
+
+void CssSurface::set_backdrop_listener(const Callable &callable) {
+	backdrop_listener = callable;
+}
+
+/// `size` is the natural size in CSS pixels: the texture can be smaller. The listener gave the id.
+void CssSurface::set_backdrop(int64_t id, const Ref<Texture2D> &texture, Vector2 size) {
+	if (texture.is_valid() && vgcss_set_backdrop(engine, uint32_t(id), size.x, size.y)) {
+		pictures[uint32_t(id)] = texture;
+	} else {
+		pictures.erase(uint32_t(id));
+	}
+	queue_render();
+}
+
+/// The paint finds out which pictures the boxes show.
+void CssSurface::ask_for_backdrops() {
+	const uint8_t *data;
+	size_t length;
+	while (vgcss_next_backdrop(engine, &data, &length)) {
+		const Callable current = backdrop_listener;
+		if (current.is_valid()) {
+			current.call(to_text(data, length));
+		}
+	}
 }
 
 void CssSurface::set_control(int64_t id, Control *control) {
@@ -2353,6 +2382,8 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_used_fonts"), &CssSurface::get_used_fonts);
 	ClassDB::bind_method(D_METHOD("take_stats"), &CssSurface::take_stats);
 	ClassDB::bind_method(D_METHOD("set_event_listener", "callable"), &CssSurface::set_event_listener);
+	ClassDB::bind_method(D_METHOD("set_backdrop_listener", "callable"), &CssSurface::set_backdrop_listener);
+	ClassDB::bind_method(D_METHOD("set_backdrop", "id", "texture", "size"), &CssSurface::set_backdrop);
 	ClassDB::bind_method(D_METHOD("listen", "id", "type", "on"), &CssSurface::listen);
 	ClassDB::bind_method(D_METHOD("set_pointer_capture", "id", "pointer", "on"), &CssSurface::set_pointer_capture);
 	ClassDB::bind_method(D_METHOD("focus_element", "id", "focus_visible", "prevent_scroll"), &CssSurface::focus_element, DEFVAL(-1), DEFVAL(false));

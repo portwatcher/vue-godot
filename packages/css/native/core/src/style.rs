@@ -1870,11 +1870,11 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::BackgroundColor => s.background = color(first, current, &u)?,
         Prop::Mask => {
             let layers = background::shorthand(toks, current, &u);
-            s.mask = (word(Some(first)) != "none").then(|| Rc::new(layers));
+            s.mask = (word(Some(first)) != "none").then(|| Rc::new(layers.without_files()));
         }
         Prop::MaskImage => {
             let images = if word(Some(first)) == "none" && toks.len() == 1 { Vec::new() } else { background::images(toks, current, &u)? };
-            background::change(&mut s.mask, |l| l.images = images);
+            background::change(&mut s.mask, |l| *l = Layers { images, ..std::mem::take(l) }.without_files());
         }
         Prop::MaskComposite => background::change(&mut s.mask, |l| l.intersect = word(Some(first)) == "intersect"),
         Prop::BackgroundImage => {

@@ -44,6 +44,8 @@ pub struct Gradient {
 pub enum Image {
     Gradient(Gradient),
     Svg(Rc<Svg>),
+    /// A picture that the host loads from this address.
+    File(Rc<str>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -82,13 +84,30 @@ impl Layers {
     pub fn shows(&self) -> bool {
         self.images.iter().any(Option::is_some)
     }
+
+    /// The addresses of pictures that the host loads, each with its size in the box.
+    pub fn files(&self) -> impl Iterator<Item = (&Rc<str>, LayerSize)> {
+        self.images.iter().enumerate().filter_map(|(index, image)| match image {
+            Some(Image::File(url)) => Some((url, pick(&self.sizes, index, LayerSize::Auto))),
+            _ => None,
+        })
+    }
+
+    /// Masks are only gradients and SVG documents.
+    pub fn without_files(mut self) -> Layers {
+        for image in &mut self.images {
+            image.take_if(|i| matches!(i, Image::File(_)));
+        }
+        self
+    }
 }
 
 // ---------------------------------------------------------------- values
 
-/// SVG documents inside of the address. Other pictures by address are not drawn.
+/// The engine draws SVG documents inside of the address by itself.
 fn document(args: &[Tok]) -> Option<Image> {
-    if let Some(Tok::Str(url)) = args.first() { svg::from_address(url).map(Image::Svg) } else { None }
+    let Some(Tok::Str(url)) = args.first() else { return None };
+    svg::from_address(url).map(Image::Svg).or_else(|| (!url.is_empty() && !url.starts_with('#')).then(|| Image::File(url.clone())))
 }
 
 pub fn images(toks: &[Tok], current: Rgba, u: &Units) -> Option<Vec<Option<Image>>> {
@@ -603,14 +622,24 @@ pub struct Picture {
     pub rect: [f32; 4],
 }
 
+/// One tile of a picture of the host.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tile {
+    pub id: u32,
+    pub rect: [f32; 4],
+    /// What shows of the picture, from 0 to 1.
+    pub part: [f32; 4],
+    pub radius: [[f32; 2]; 4],
+}
+
 pub enum Piece {
+    Tile(Tile),
     Mesh(Mesh),
     Picture(Picture),
 }
 
-/// `width` and `height` where they are `auto`: from the document, or as large as the area allows.
-fn svg_size(svg: &Svg, wanted: LayerSize, area: [f32; 2]) -> [f32; 2] {
-    let ratio = svg.ratio();
+/// `width` and `height` where they are `auto`: from the picture, or as large as the area allows.
+fn picture_size(own: [Option<f32>; 2], ratio: Option<f32>, wanted: LayerSize, area: [f32; 2]) -> [f32; 2] {
     let inside = |cover: bool| match ratio {
         Some(ratio) if (area[0] / area[1] > ratio) != cover => [area[1] * ratio, area[1]],
         Some(ratio) => [area[0], area[0] / ratio],
@@ -619,7 +648,7 @@ fn svg_size(svg: &Svg, wanted: LayerSize, area: [f32; 2]) -> [f32; 2] {
     match wanted {
         LayerSize::Cover => inside(true),
         LayerSize::Contain => inside(false),
-        LayerSize::Auto | LayerSize::Sides(None, None) => match (svg.size, ratio) {
+        LayerSize::Auto | LayerSize::Sides(None, None) => match (own, ratio) {
             ([Some(w), Some(h)], _) => [w, h],
             ([Some(w), None], Some(ratio)) => [w, w / ratio],
             ([None, Some(h)], Some(ratio)) => [h * ratio, h],
@@ -627,15 +656,22 @@ fn svg_size(svg: &Svg, wanted: LayerSize, area: [f32; 2]) -> [f32; 2] {
             _ => inside(false),
         },
         LayerSize::Sides(w, h) => match (w.map(|v| v.at(area[0])), h.map(|v| v.at(area[1]))) {
-            (Some(w), None) => [w, ratio.map_or(svg.size[1].unwrap_or(area[1]), |r| w / r)],
-            (None, Some(h)) => [ratio.map_or(svg.size[0].unwrap_or(area[0]), |r| h * r), h],
+            (Some(w), None) => [w, ratio.map_or(own[1].unwrap_or(area[1]), |r| w / r)],
+            (None, Some(h)) => [ratio.map_or(own[0].unwrap_or(area[0]), |r| h * r), h],
             (w, h) => [w.unwrap_or(area[0]), h.unwrap_or(area[1])],
         },
     }
 }
 
+fn pick<T: Copy>(list: &[T], index: usize, default: T) -> T {
+    if list.is_empty() { default } else { list[index % list.len()] }
+}
+
+/// The number and the size of a picture that the host has.
+pub type Find<'a> = &'a dyn Fn(&str) -> Option<(u32, [f32; 2])>;
+
 /// All layers of one box, the last one first. `border` holds the widths: top, right, bottom, left.
-pub fn draw(layers: &Layers, size: [f32; 2], radius: &[[f32; 2]; 4], border: [f32; 4], pixel: f32) -> Vec<Piece> {
+pub fn draw(layers: &Layers, size: [f32; 2], radius: &[[f32; 2]; 4], border: [f32; 4], pixel: f32, find: Find) -> Vec<Piece> {
     const TILES: f32 = 4096.0;
     let mut pieces = Vec::new();
     let mut mesh = Mesh::default();
@@ -645,13 +681,15 @@ pub fn draw(layers: &Layers, size: [f32; 2], radius: &[[f32; 2]; 4], border: [f3
     if area[2] <= 0.0 || area[3] <= 0.0 {
         return pieces;
     }
-    fn pick<T: Copy>(list: &[T], index: usize, default: T) -> T {
-        if list.is_empty() { default } else { list[index % list.len()] }
-    }
     for (index, image) in layers.images.iter().enumerate().rev() {
         let Some(image) = image.as_ref().filter(|i| !layers.skips(i)) else { continue };
+        let file = if let Image::File(url) = image { find(url) } else { None };
         let tile = match (image, pick(&layers.sizes, index, LayerSize::Auto)) {
-            (Image::Svg(svg), wanted) => svg_size(svg, wanted, [area[2], area[3]]),
+            (Image::Svg(svg), wanted) => picture_size(svg.size, svg.ratio(), wanted, [area[2], area[3]]),
+            (Image::File(_), wanted) => match file {
+                Some((_, own)) => picture_size(own.map(Some), Some(own[0] / own[1]), wanted, [area[2], area[3]]),
+                None => continue,
+            },
             (_, LayerSize::Sides(w, h)) => [w.map_or(area[2], |v| v.at(area[2])), h.map_or(area[3], |v| v.at(area[3]))],
             _ => [area[2], area[3]],
         };
@@ -674,6 +712,28 @@ pub fn draw(layers: &Layers, size: [f32; 2], radius: &[[f32; 2]; 4], border: [f3
         }
         let gradient = match image {
             Image::Gradient(gradient) => gradient,
+            Image::File(_) => {
+                if !mesh.points.is_empty() {
+                    pieces.push(Piece::Mesh(std::mem::take(&mut mesh)));
+                }
+                for (i, j) in (0..row[1].1 as u32).flat_map(|j| (0..row[0].1 as u32).map(move |i| (i, j))) {
+                    let at = [row[0].0 + i as f32 * tile[0], row[1].0 + j as f32 * tile[1]];
+                    let from = at.map(|v| v.max(0.0));
+                    let to: [f32; 2] = std::array::from_fn(|i| (at[i] + tile[i]).min(size[i]));
+                    if to[0] - from[0] < 0.01 || to[1] - from[1] < 0.01 {
+                        continue;
+                    }
+                    let rect = [from[0], from[1], to[0] - from[0], to[1] - from[1]];
+                    let part = [(from[0] - at[0]) / tile[0], (from[1] - at[1]) / tile[1], rect[2] / tile[0], rect[3] / tile[1]];
+                    // Only a tile in the corner of the box is round there.
+                    let (left, top) = (from[0] < 0.01, from[1] < 0.01);
+                    let (right, bottom) = (size[0] - to[0] < 0.01, size[1] - to[1] < 0.01);
+                    let corners = [left && top, right && top, right && bottom, left && bottom];
+                    let radius = std::array::from_fn(|i| if corners[i] { [radius[i][0].min(rect[2]), radius[i][1].min(rect[3])] } else { [0.0; 2] });
+                    pieces.extend(file.map(|(id, _)| Piece::Tile(Tile { id, rect, part, radius })));
+                }
+                continue;
+            }
             Image::Svg(svg) => {
                 if !mesh.points.is_empty() {
                     pieces.push(Piece::Mesh(std::mem::take(&mut mesh)));
@@ -755,14 +815,14 @@ mod tests {
     }
 
     fn mesh(css: &str, size: [f32; 2]) -> Mesh {
-        only(draw(&shorthand(&tokenize(css), RED, &UNITS), size, &[[0.0; 2]; 4], [0.0; 4], 1.0))
+        only(draw(&shorthand(&tokenize(css), RED, &UNITS), size, &[[0.0; 2]; 4], [0.0; 4], 1.0, &|_| None))
     }
 
     #[test]
     fn documents_have_the_size_and_place_that_css_says() {
         let rects = |css: &str| -> Vec<[f32; 4]> {
             let css = format!("url(\"data:image/svg+xml,<svg viewBox='0 0 20 10'/>\") {css}");
-            let pieces = draw(&shorthand(&tokenize(&css), RED, &UNITS), [100.0, 40.0], &[[0.0; 2]; 4], [0.0; 4], 0.5);
+            let pieces = draw(&shorthand(&tokenize(&css), RED, &UNITS), [100.0, 40.0], &[[0.0; 2]; 4], [0.0; 4], 0.5, &|_| None);
             pieces.iter().map(|p| if let Piece::Picture(p) = p { p.rect } else { panic!("no picture") }).collect()
         };
         assert_eq!(rects("center / contain no-repeat"), [[10.0, 0.0, 80.0, 40.0]]);
@@ -798,7 +858,7 @@ mod tests {
     fn a_dotted_background_is_cheap() {
         let start = std::time::Instant::now();
         let layers = shorthand(&tokenize("radial-gradient(#ccc 1px, transparent 1px) 0 0 / 16px 16px"), RED, &UNITS);
-        let mesh = only(draw(&layers, [400.0, 800.0], &[[12.0; 2]; 4], [0.0; 4], 1.0 / 2.625));
+        let mesh = only(draw(&layers, [400.0, 800.0], &[[12.0; 2]; 4], [0.0; 4], 1.0 / 2.625, &|_| None));
         assert!(mesh.points.len() / 3 < 100 * 25 * 50, "{} triangles", mesh.points.len() / 3);
         assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
         // Each dot is a circle with a radius of 1 px in the middle of its tile.
@@ -809,7 +869,7 @@ mod tests {
     #[test]
     fn copies_of_a_tile_cover_the_same_as_cut_ones() {
         let css = "radial-gradient(circle at 30% 60%, red, blue) 0 0 / 20px 20px";
-        let round = only(draw(&shorthand(&tokenize(css), RED, &UNITS), [100.0, 60.0], &[[8.0; 2]; 4], [0.0; 4], 1.0));
+        let round = only(draw(&shorthand(&tokenize(css), RED, &UNITS), [100.0, 60.0], &[[8.0; 2]; 4], [0.0; 4], 1.0, &|_| None));
         // The corners are cut off, and the fading edge adds a little.
         let corners = (4.0 - std::f32::consts::PI) * 64.0;
         assert!((surface(&round) - (6000.0 - corners)).abs() < 40.0, "{}", surface(&round));
@@ -827,7 +887,7 @@ mod tests {
     fn a_small_image_far_away_is_the_same_as_a_near_one() {
         let make = |image: &str, place: &str, size: [f32; 2], radius: f32| -> Mesh {
             let layers = shorthand(&tokenize(&format!("{image} {place} / 16px 16px no-repeat")), RED, &UNITS);
-            let mut pieces = draw(&layers, size, &[[radius; 2]; 4], [0.0; 4], 0.5);
+            let mut pieces = draw(&layers, size, &[[radius; 2]; 4], [0.0; 4], 0.5, &|_| None);
             assert!(pieces.len() < 2);
             match pieces.pop() {
                 Some(Piece::Mesh(mesh)) => mesh,
