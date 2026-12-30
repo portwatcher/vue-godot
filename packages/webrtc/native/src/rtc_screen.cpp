@@ -75,8 +75,14 @@ RtcFrames::~RtcFrames() {
 
 RtcScreen::RtcScreen() :
 		screen(vgw_screen_open()) {
+#ifdef WEB_ENABLED
+	// A web build of Godot has no RenderingDevice to ask for.
+	const bool shares = false;
+#else
 	RenderingServer *server = RenderingServer::get_singleton();
-	if (server->get_rendering_device() && ImageTextures::fits(server->get_current_rendering_driver_name().utf8().get_data())) {
+	const bool shares = server->get_rendering_device() && ImageTextures::fits(server->get_current_rendering_driver_name().utf8().get_data());
+#endif
+	if (shares) {
 		frames.instantiate();
 		frames->texture.instantiate();
 	} else {

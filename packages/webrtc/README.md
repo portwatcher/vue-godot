@@ -3,7 +3,7 @@
 `RTCPeerConnection` for Vue Godot. A native Godot add-on does the network, the encryption and the descriptions; the rules of the
 W3C recommendation are in JavaScript.
 
-> **First version, for macOS, Windows, Linux, Android and iOS.** Data channels, received H.264 video and Opus sound, and a microphone
+> **First version, for macOS, Windows, Linux, Android, iOS and the web.** Data channels, received H.264 video and Opus sound, and a microphone
 > that is sent. **Android was checked on an emulator and on one phone so far**, and iOS only in part: see [Android](#android) and
 > [iOS](#ios).
 > [Limits](#limits) has the list.
@@ -22,7 +22,7 @@ In a project of `vue-godot integrate`:
 2. Add the native add-on `vuegodot_webrtc`: unpack `vuegodot-webrtc-v0.0.1.zip` of the GitHub release
    [`vuegodot_webrtc-v0.0.1`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_webrtc-v0.0.1) into `addons/`, and
    check it against `SHA256SUMS`, or [build it](#building-the-add-on). It has libraries for macOS (universal) and Android (arm64
-   and x86_64). The ones for Windows, Linux and iOS are newer: until the next release, build them.
+   and x86_64). The ones for Windows, Linux, iOS and the web are newer: until the next release, build them.
 3. Open the project once in the editor of Godot, or run `godot --headless --path . --import`. Godot then knows the add-on.
 4. For Android, turn on `permissions/internet` in the export preset.
 5. Run `npx vue-godot doctor`. It says when the add-on or one of its libraries is missing, and names export presets for platforms
@@ -56,7 +56,13 @@ rustup target add --toolchain 1.94.0 aarch64-apple-ios aarch64-apple-ios-sim
 npm run build:native --workspace=packages/webrtc -- --platform ios --target all
 ```
 
-The result is an XCFramework for the device and the simulator of this Mac. `--simulator arm64,x86_64` has both simulators, and needs
+For the web, on Linux x86_64 with Docker, which has the Emscripten that fits Godot:
+
+```bash
+node scripts/with-emscripten.mjs npm run build:native --workspace=packages/webrtc -- --platform web --target all
+```
+
+The result for iOS is an XCFramework for the device and the simulator of this Mac. `--simulator arm64,x86_64` has both simulators, and needs
 the target `x86_64-apple-ios` too.
 
 A Linux library needs at least the glibc of the computer that built it. The releases are built on Ubuntu 22.04.
@@ -212,6 +218,22 @@ wants it, on Android without JavaScript. `track.enabled = false` sends silence, 
 - An app that connects to a device in the same network needs `NSLocalNetworkUsageDescription` in its export settings, and iOS asks the
   user.
 
+### Web
+
+A page has no sockets, so the browser has the connections, the encryption and the decoders. The add-on, with about 240 KB and without
+the Rust core, gives its pictures and its sound to Godot. The app is the same as elsewhere, and `RTCPeerConnection` too. It needs the
+export template with threads, as the runtime does. Checked in headless Chrome on Linux; Firefox and Safari are not tested.
+
+- **Sound begins after the first touch or key**, because browsers want that. It goes through the buses of Godot.
+- The picture was 20 ms before to 20 ms after its sound (medians of eight runs), and about 23 to 27 of 30 pictures a second were shown,
+  with two browsers on one computer without a graphics processor. `getStats()` tells the numbers of the browser.
+- The browser decides what differs from here: the codecs (VP8, VP9 and AV1 too), the certificates that a TLS server needs, how long the
+  search for candidates takes, and how many characters the name of a media line can have. It decodes a video that is connected to a
+  screen also while nobody takes its pictures.
+- There is no `getUserMedia()` of a package for the web yet. A track of your own with `connectAudio()` works.
+- Chrome 159 cannot start the data channels when it takes back an offer with video and a channel for one with only a channel. This
+  happens in a plain page too. Let one side make the first offer.
+
 ## Provided APIs
 
 | Export | Global | Description |
@@ -330,13 +352,14 @@ the wait short.
 | `npm run test:decoder` | The decoder of macOS without Godot, with streams of the encoder of macOS: several parameter sets, other sizes, damaged units. Then the one of Android with a stand-in for the system, for what an emulator never does: it has no decoder, refuses one, or has one that gives no picture, also for two streams at the same time. On Linux only the second one runs. With `-- --ios` the first one runs in the simulator of iOS. With `-- --android` the same for the decoder of Android on the device of `ANDROID_SERIAL`, from Android 14 on arm64 also with the checks of HWASan |
 | `node scripts/phone.mjs` | For a person with an Android phone at a cable, in about three minutes: a flash with each beep, to see whether they come together; how much of the other side comes back through the microphone, without and with echo cancellation; and what the other side heard. `build <folder>` makes the app, `run <folder> --serial <serial>` installs it, is the other side, writes `result.txt`, and removes the app, also after Ctrl+C. With `--ask` the person allows the microphone in the window of Android. It changes nothing on a phone that has the app already. `npm run smoke` runs the same app with a microphone made of numbers. It ran three times on a phone with Android 11, the last time only the call: see [Android](#android) |
 | `npm run smoke -- --android` | The suites for connections, data channels, picture and sound as an app on an emulator, with Chrome and the TURN server on the computer, and what happens while the app is not on the screen or the user takes a phone call. Without the case where Chrome hides its addresses, as nobody can reach an app in an emulator first. Needs also `ANDROID_SERIAL`, the export templates of Godot, and `build:native -- --platform android` with the release library. The suite `call` needs the add-on of `@vue-godot/android`, or another one in `VUEGODOT_ANDROID_ADDON`, and an emulator with `-grpc 8554`, which hears a tone in place of a microphone. At times that microphone gives only silence for the rest of a recording, and the case fails: run it again. When other programs keep the computer busy, Godot draws only 8 to 28 frames a second there, and then a case that counts pictures can fail. Godot stops the adb server of the computer after each export for Android, so use another one with `ANDROID_ADB_SERVER_PORT` while other programs export |
+| `npm run smoke -- --web` | The suites for connections, data channels, picture and sound, and `<video>` in a page, as web exports in another headless Chrome. Without the cases that a browser decides itself or that count pictures. Needs the export templates of Godot and `build:native -- --platform web` |
 | `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, that nothing decodes while nobody takes the pictures, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes, in two windows, and hidden or out of view for a time. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build, or the unpacked add-on of a release in `VUEGODOT_WEBRTC_ADDON`. It makes no sound and uses no camera or microphone |
 | `node scripts/phone.mjs run <folder> --wait --ask --only echo` | Only the call, in about one and a half minutes. `--wait` in place of `--serial` waits until somebody connects a phone and unlocks it. After a countdown, large numbers from 1 to 10 come one after the other, and the user reads them aloud: the phone is quiet during the first five, and speaks during the others. Then it plays what Chrome has heard. The result begins with `voice` or `no voice`, and `no voice` is a failure: `test/smoke/voice.mjs` has the limit, and where it comes from |
 
 ## Third-party software
 
 The release archive comes from `.github/workflows/webrtc-native-release.yml`, which also connects it with Chrome on both kinds of Macs.
-`.github/workflows/webrtc-native.yml` does that on Windows and Linux for each change.
+`.github/workflows/webrtc-native.yml` does that on Windows, on Linux and in a web export for each change.
 The add-on contains Rust crates, the Rust standard library and godot-cpp. Their licenses are in `THIRD_PARTY_NOTICES.md` and
 `licenses/` of the add-on. After a change of `Cargo.lock` run `node scripts/notices.mjs`.
 

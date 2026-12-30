@@ -1,7 +1,7 @@
 /** What the suites need to see the pictures of Chrome and to hear its beeps. */
 import { clearInterval, setInterval } from '@vue-godot/browser'
 import { AudioEffectCapture, AudioServer, ClassDB, Engine, FileAccess, OS, type Color, type Image, type SceneTree } from 'godot'
-import { performance } from './session'
+import { isWeb, performance } from './session'
 
 export const BUS = 'Test'
 const isAndroid = OS.get_name() === 'Android'
@@ -22,13 +22,15 @@ function ask(command: (id: number) => string): string {
 
 /** The threads of the add-on. The system keeps some of its own for a while. Not for Windows, which has no names for this. */
 export function threads(): string[] {
+  // The threads are the ones of the browser.
+  if (isWeb) return []
   const names = OS.get_name() !== 'macOS'
     ? ask((id) => `cat /proc/${id}/task/*/comm`).matchAll(/^(webrtc\S*)$/gm)
     : ask((id) => `sample ${id} 1 -mayDie`).matchAll(/Thread_\w+: (webrtc\S*)/g)
   return [...names].map(([, name]) => name).sort()
 }
 /** The ones while a video plays. On Android one more takes the pictures from the decoder. */
-export const PLAYING = ['webrtc', ...(isAndroid ? ['webrtc-pictures'] : []), 'webrtc-video']
+export const PLAYING = isWeb ? [] : ['webrtc', ...(isAndroid ? ['webrtc-pictures'] : []), 'webrtc-video']
 
 /** The decoded pictures that are still in memory. */
 export const pictures = () => Number(ClassDB.class_call_static('RtcScreen', 'count_pictures'))

@@ -7,7 +7,7 @@ EnsureSConsVersion(4, 0)
 
 env = SConscript("third_party/godot-cpp/SConstruct")
 core = ARGUMENTS.get("core")
-if not core:
+if not core and env["platform"] != "web":
     raise SystemExit("core=<path of libvuegodot_webrtc_core.a> is required")
 
 # Objects of several platforms live side by side.
@@ -42,6 +42,19 @@ if env["platform"] == "windows":
     env.Append(LIBS=["mfuuid", "wmcodecdspuuid", "ole32", "kernel32", "ntdll", "userenv", "ws2_32", "dbghelp", "bcrypt", "advapi32", "iphlpapi"])
     env["no_import_lib"] = True
 
+if env["platform"] == "web":
+    name.append(env["arch"])
+    # Only the entry function is visible, as everywhere.
+    env["LINKFLAGS"] = [flag for flag in env["LINKFLAGS"] if flag != "-sSIDE_MODULE=1"]
+    env.Append(LINKFLAGS=["-sSIDE_MODULE=2", "-sEXPORTED_FUNCTIONS=_vuegodot_webrtc_library_init"])
+
+    def embed(target, source, env):
+        with open(str(target[0]), "w", encoding="utf-8") as header:
+            header.write('static const char BROWSER_JS[] = R"JS(%s)JS";\n' % source[0].get_text_contents())
+
+    env.Append(CPPPATH=["build/web"])
+    env.Command("build/web/browser.h", "src/web/browser.js", embed)
+
 folder = "../addon/vuegodot_webrtc/bin"
 if env["platform"] == "ios":
     # One slice of the XCFramework that build-native.mjs makes.
@@ -59,9 +72,12 @@ folders = {
     "android": ["android", "copied"],
     "linux": ["linux", "stepwise", "copied"],
     "windows": ["windows", "stepwise", "copied"],
+    # The browser has the core and the decoders.
+    "web": ["web", "copied"],
 }[env["platform"]]
 sources = Glob("src/*.cpp") + [Glob("src/%s/%s" % (folder, kind)) for folder in folders for kind in ["*.cpp", "*.mm"]]
 target = env.File("%s/libvuegodot_webrtc.%s%s" % (folder, ".".join(name), env["SHLIBSUFFIX"]))
-library = env.SharedLibrary(target, source=sources, LIBS=env.get("LIBS", []) + [env.File(core)])
-Depends(library, core)
+library = env.SharedLibrary(target, source=sources, LIBS=env.get("LIBS", []) + ([env.File(core)] if core else []))
+if core:
+    Depends(library, core)
 Default(library)

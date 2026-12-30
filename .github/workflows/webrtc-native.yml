@@ -11,6 +11,7 @@ on:
       - 'packages/godot-js-runtime/scripts/**'
       - 'scripts/utils/native-addon.mjs'
       - 'scripts/utils/rust-addon.mjs'
+      - 'scripts/with-emscripten.mjs'
   push:
     branches:
       - develop
@@ -24,6 +25,7 @@ on:
       - 'packages/godot-js-runtime/scripts/**'
       - 'scripts/utils/native-addon.mjs'
       - 'scripts/utils/rust-addon.mjs'
+      - 'scripts/with-emscripten.mjs'
   workflow_dispatch:
 
 permissions:
@@ -303,3 +305,64 @@ jobs:
           name: vuegodot-webrtc-ios
           path: packages/webrtc/addon/vuegodot_webrtc/bin/
           if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (threads, debug + release)
+        run: node scripts/with-emscripten.mjs npm run build:native --workspace=packages/webrtc -- --platform web --target all
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-web
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/*.wasm
+          if-no-files-found: error
+
+      - name: Build the packages
+        run: npx turbo run build --filter=@vue-godot/webrtc --filter=@vue-godot/css --filter=@vue-godot/runtime-tscn
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Setup official Godot export templates
+        uses: ./.github/actions/setup-godot-export-templates
+
+      - name: Get the released runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/setup-runtime-release.mjs
+
+      - name: Connect a web export with Chrome
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+          SUITES: peer
+        run: npm run smoke --workspace=packages/webrtc -- --web
+
+      - name: Get pictures from Chrome in a web export, and send a microphone
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+          SUITES: copy
+          CASES: a microphone|the size changes|nothing is left
+        run: npm run smoke --workspace=packages/webrtc -- --web

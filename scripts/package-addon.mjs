@@ -45,7 +45,7 @@ export function platformMismatch(addonDir, platforms) {
   // An Android plugin without native code of its own.
   if (extensions.length === 0) return []
   const keys = extensions
-    .flatMap((file) => [...fs.readFileSync(path.join(addonDir, file), 'utf-8').matchAll(/^(\w+)\.(?:debug|release)(?:\.(\w+))? *=/gm)])
+    .flatMap((file) => [...fs.readFileSync(path.join(addonDir, file), 'utf-8').matchAll(/^(\w+)\.(?:debug|release)(?:\.threads)?(?:\.(\w+))? *=/gm)])
     .map(([, system, arch = 'universal']) => `${system}.${arch}`)
   return [...new Set([...keys, ...platforms])].filter((platform) => !keys.includes(platform) || !platforms.includes(platform))
 }

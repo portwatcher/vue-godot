@@ -1,5 +1,6 @@
 import type { DeviceAudioOutput, DeviceVideoOutput } from '@vue-godot/device'
 import {
+  AudioServer,
   AudioStreamPlayer,
   Callable,
   Engine,
@@ -166,6 +167,8 @@ export class GodotMediaStreamPlayer {
       if (!output) continue
       const player = new AudioStreamPlayer()
       player.stream = output.stream as AudioStream
+      // On the web the default is to give the browser a whole recording, and this one has no end.
+      player.playback_type = AudioServer.PlaybackType.PLAYBACK_TYPE_STREAM
       player.bus = this.bus
       player.volume_linear = 0
       this.parent.add_child(player)

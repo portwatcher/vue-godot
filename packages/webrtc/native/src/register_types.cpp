@@ -7,8 +7,19 @@
 
 using namespace godot;
 
+#ifdef WEB_ENABLED
+/// Whether this browser can have connections. The first call starts web/browser.js.
+bool has_browser_connections();
+#endif
+
 static void initialize(ModuleInitializationLevel level) {
 	if (level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+#ifdef WEB_ENABLED
+		// Without the classes there is no RTCPeerConnection for the app either.
+		if (!has_browser_connections()) {
+			return;
+		}
+#endif
 		if (const VgwDecoder *decoder = system_decoder()) {
 			vgw_set_decoder(decoder);
 		}

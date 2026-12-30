@@ -72,7 +72,7 @@ function joinForMac(files, library) {
 /**
  * Builds the library from the command line:
  *
- *   [--platform macos|windows|linux|android|ios] [--target template_debug|template_release|all] [--arch arm64|x86_64|universal]
+ *   [--platform macos|windows|linux|android|ios|web] [--target template_debug|template_release|all] [--arch arm64|x86_64|universal]
  *   [--simulator arm64|x86_64|arm64,x86_64] [--profile release]
  *
  * Without `--platform` it is the one of this computer, and only Android and iOS build on another: Android on macOS and Linux,
@@ -83,6 +83,9 @@ function joinForMac(files, library) {
  * Windows needs Visual Studio 2022 with the x64 C++ tools and the Windows SDK. A Linux library needs at least the glibc of the
  * computer that built it, so a release is built on Ubuntu 22.04. iOS gives an XCFramework for the device and for the
  * simulators of `--simulator`, by default the one of this Mac.
+ *
+ * The web has no Rust core: the shell uses the browser. It needs the Emscripten of the runtime's release workflow in PATH, see
+ * scripts/with-emscripten.mjs.
  *
  * @param {{ packageRoot: string, library: string, bin: string, args?: string[] }} options `library` is the name of the crate's
  * static library, and `bin` the folder of the add-on for the result
@@ -99,9 +102,10 @@ export async function buildRustAddon({ packageRoot, library, bin, args }) {
       profile: { type: 'string', default: 'release' },
     },
   })
-  const { platform, arch, profile } = values
+  const { platform, profile } = values
+  const arch = platform === 'web' ? 'wasm32' : values.arch
   const targets = values.target === 'all' ? TARGETS : [values.target]
-  const hosts = { android: ['darwin', 'linux'], ios: ['darwin'], macos: ['darwin'], windows: ['win32'], linux: ['linux'] }[platform]
+  const hosts = { android: ['darwin', 'linux'], web: ['darwin', 'linux'], ios: ['darwin'], macos: ['darwin'], windows: ['win32'], linux: ['linux'] }[platform]
   if (!hosts) throw new Error(`Unknown platform: ${platform}`)
   if (!hosts.includes(process.platform)) throw new Error(`Cannot build ${platform} libraries on ${process.platform}`)
   const nativeRoot = path.join(packageRoot, 'native')
@@ -126,6 +130,8 @@ export async function buildRustAddon({ packageRoot, library, bin, args }) {
       sconsArguments: ({ folder }) => [buildCore(IOS_RUST_TARGETS[folder], { IPHONEOS_DEPLOYMENT_TARGET: IOS_VERSION })],
     })
   }
+
+  if (platform === 'web') return buildShell({ nativeRoot, bin, platform, arch, targets, jobs, sconsArguments: ['threads=yes'] })
 
   const isUniversal = platform === 'macos' && arch === 'universal'
   if (!isUniversal && !RUST_TARGETS[platform][arch]) throw new Error(`Unknown architecture: ${platform} ${arch}`)

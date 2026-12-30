@@ -15,7 +15,7 @@ import {
 } from 'godot'
 import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
 import { BUS, Ear, perFrame, pictures, PLAYING, reader, readMark, round, threads } from './media'
-import { chrome, createChosenSuite, delay, performance, turn, until, withChrome, type Kind, type Transport } from './session'
+import { chrome, createChosenSuite, delay, isWeb, performance, turn, until, withChrome, type Kind, type Transport } from './session'
 import { Eye, watch } from './watch'
 
 const relayed = (name: string, transport: Transport, seconds: number): [string, () => Promise<unknown>] => [
@@ -35,6 +35,8 @@ const all: [string, () => Promise<unknown>][] = [
       const times: string[] = []
       let slowest = 0
       for (const transport of ['udp', 'lossy', 'tcp', 'lossy', 'tls', 'lossy', 'udp', 'lossy', 'udp', 'lossy'] as const) {
+        // A browser takes only certificates that the system trusts.
+        if (isWeb && transport === 'tls') continue
         await withChrome(async (session) => {
           await chrome('sendMedia', ['video', 'audio'])
           await session.accept()
@@ -122,6 +124,8 @@ const all: [string, () => Promise<unknown>][] = [
     async () => {
       const counts: number[] = []
       let during: string[] = []
+      // The case before this one ends its decoder in a thread of its own.
+      await until('the end of the case before', () => threads().length === 0)
       const [idle, before] = [perFrame(), threads()]
       const unused = new RTCPeerConnection()
       equal([perFrame(), threads()], [idle, before])

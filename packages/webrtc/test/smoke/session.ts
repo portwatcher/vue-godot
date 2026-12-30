@@ -16,6 +16,9 @@ import { OS } from 'godot'
 
 export type Kind = 'audio' | 'video'
 
+/** The browser has the connections, and not the core of the add-on. */
+export const isWeb = OS.get_name() === 'Web'
+
 /** The suite of the cases that `VG_CASES` chooses, a regular expression for their names. */
 export function createChosenSuite(cases: readonly RuntimeCase[]) {
   const wanted = new RegExp(OS.get_environment('VG_CASES'))

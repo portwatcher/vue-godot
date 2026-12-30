@@ -8,30 +8,26 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { adb, adbCommand } from './adb.mjs'
-import { exportRelease, INCLUDED } from './export-suite.mjs'
+import { exportRelease, INCLUDED, writeEnvironment } from './export-suite.mjs'
 
 export const APP = 'org.vuegodot.suite'
 const PLUGIN = 'addons/vuegodot_android/plugin.cfg'
 const CALLER = '5551234'
 const ABIS = { 'arm64-v8a': 'arm64-v8a', x86_64: 'x86_64' }
 
-/** An app has no environment of ours, so the first node of the project sets it, before the script of the suite loads. */
 function writeAndroidProject(projectDir, env, renderer, abi) {
   if (!ABIS[abi]) throw new Error(`The add-ons have no library for ${abi}`)
   const hasPlugin = fs.existsSync(path.join(projectDir, PLUGIN))
   fs.appendFileSync(
     path.join(projectDir, 'project.godot'),
-    `[autoload]
-Environment="*res://environment.gd"
-[display]
+    `[display]
 window/handheld/orientation=1
 [rendering]
 renderer/rendering_method.mobile="${renderer}"
 textures/vram_compression/import_etc2_astc=true
 ${hasPlugin ? `[editor_plugins]\nenabled=PackedStringArray("res://${PLUGIN}")\n[vue_godot_android]\nservices/microphone=true\n` : ''}`,
   )
-  const lines = Object.entries(env).map(([name, value]) => `\tOS.set_environment(${JSON.stringify(name)}, ${JSON.stringify(String(value))})`)
-  fs.writeFileSync(path.join(projectDir, 'environment.gd'), `extends Node\nfunc _init():\n${lines.join('\n') || '\tpass'}\n`)
+  writeEnvironment(projectDir, env)
   fs.writeFileSync(
     path.join(projectDir, 'export_presets.cfg'),
     `[preset.0]

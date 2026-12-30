@@ -18,3 +18,5 @@ android.debug.x86_64 = "res://addons/vuegodot_webrtc/bin/libvuegodot_webrtc.andr
 android.release.x86_64 = "res://addons/vuegodot_webrtc/bin/libvuegodot_webrtc.android.template_release.x86_64.so"
 ios.debug = "res://addons/vuegodot_webrtc/bin/libvuegodot_webrtc.ios.template_debug.xcframework"
 ios.release = "res://addons/vuegodot_webrtc/bin/libvuegodot_webrtc.ios.template_release.xcframework"
+web.debug.threads.wasm32 = "res://addons/vuegodot_webrtc/bin/libvuegodot_webrtc.web.template_debug.wasm32.wasm"
+web.release.threads.wasm32 = "res://addons/vuegodot_webrtc/bin/libvuegodot_webrtc.web.template_release.wasm32.wasm"
