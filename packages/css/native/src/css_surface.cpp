@@ -1636,7 +1636,7 @@ void CssSurface::render() {
 			// The new picture goes first.
 			work_queued = true;
 			work_asked = frame;
-			RenderingServer::get_singleton()->connect("frame_post_draw", callable_mp(this, &CssSurface::work_after_draw), CONNECT_ONE_SHOT);
+			RenderingServer::get_singleton()->connect("frame_post_draw", Callable(this, "_work_after_draw"), CONNECT_ONE_SHOT);
 		} else if (frame > work_asked + (work_queued ? 1 : 0)) {
 			// The picture stays, or Godot draws nothing, as for a window that is minimized.
 			work_asked = frame;
@@ -1685,7 +1685,7 @@ void CssSurface::watch_gestures(bool on) {
 	if (!window) {
 		return;
 	}
-	const Callable watcher = callable_mp(this, &CssSurface::watch_gesture);
+	const Callable watcher(this, "_watch_gesture");
 	if (on != window->is_connected("window_input", watcher)) {
 		if (on) {
 			window->connect("window_input", watcher);
@@ -2487,6 +2487,10 @@ int64_t CssSurface::get_heap_bytes() const {
 }
 
 void CssSurface::_bind_methods() {
+	// For signals during which a listener before can free the surface. Godot asks each `Callable` for its object then, and
+	// one of `callable_mp` reads that from the freed surface (godot-cpp, also its `master` of December 2026).
+	ClassDB::bind_method(D_METHOD("_work_after_draw"), &CssSurface::work_after_draw);
+	ClassDB::bind_method(D_METHOD("_watch_gesture", "event"), &CssSurface::watch_gesture);
 	ClassDB::bind_method(D_METHOD("add_font", "family", "data", "unicode_range"), &CssSurface::add_font, DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("warm_fonts", "languages"), &CssSurface::warm_fonts);
 	ClassDB::bind_method(D_METHOD("load_table", "table", "user_agent"), &CssSurface::load_table);

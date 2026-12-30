@@ -60,6 +60,9 @@ test('doctor looks for the add-on, its libraries and platforms without one', (co
   assert.deepEqual(webrtc(), ['ok: vuegodot_webrtc add-on present'])
 
   write('export_presets.cfg', '[preset.0]\n\nplatform="Windows Desktop"\n\n[preset.1]\n\nplatform="Linux"\n\n[preset.2]\n\nplatform="macOS"\n')
+  assert.deepEqual(webrtc(), ['ok: vuegodot_webrtc add-on present'])
+  // An older release of the add-on.
+  write('addons/vuegodot_webrtc/vuegodot_webrtc.gdextension', descriptor.replace(/^(?:windows|linux)\..*\n/gm, ''))
   assert.deepEqual(webrtc(), [
     'ok: vuegodot_webrtc add-on present',
     'warning: vuegodot_webrtc has no library for Windows Desktop, Linux',

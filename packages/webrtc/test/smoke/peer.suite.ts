@@ -5,7 +5,7 @@ import {
   type GodotRTCDataChannel,
   type GodotRTCSessionDescriptionInit,
 } from '@vue-godot/webrtc'
-import { chrome, createChosenSuite, delay, performance, TURN, turn, until, withChrome, type Kind } from './session'
+import { chrome, createChosenSuite, delay, isWeb, performance, TURN, turn, until, withChrome, type Kind } from './session'
 
 /** Two connections in this app, each with the candidates of the other. */
 function withPair(
@@ -220,7 +220,7 @@ export default createChosenSuite([
       const [video, audio] = [await session.flow('video'), await session.flow('audio')]
       check(video > 1000 && audio > 100, `${video} ${audio}`)
       const sent = await chrome<Record<Kind, { codec: string; plis: number }>>('sent')
-      equal([sent.video.codec, sent.audio.codec], ['video/H264', 'audio/opus'])
+      equal([sent.video.codec, sent.audio.codec], [isWeb ? 'video/VP8' : 'video/H264', 'audio/opus'])
       return `connected in ${ms} ms, picture ${picture} ms and sound ${sound} ms later, ${await session.path()}`
     }),
   ],
@@ -291,7 +291,8 @@ export default createChosenSuite([
           await (isOffering ? session.offer() : session.accept())
           await session.connected()
           await until('the first channel', () => session.events.some(([name]) => name === 'open'))
-          for (let id = isOffering ? 3 : 1; id < 80; id += 4) {
+          // A browser starts the encryption when it answers, and the native part waits for the other side.
+          for (let id = isOffering ? 3 : isWeb ? 0 : 1; id < 80; id += 4) {
             const chat = pc.createDataChannel('chat')
             let error = ''
             try {
@@ -363,7 +364,8 @@ export default createChosenSuite([
       session.pc.createDataChannel('x')
       await session.pc.setLocalDescription()
       const ms = await until('the error', () => code !== 0, 5000)
-      equal(code, 401)
+      // Chrome can tell first that it did not reach the server from one of its addresses.
+      equal(isWeb ? code >= 400 : code, isWeb || 401)
       return `${ms} ms`
     }, turn('udp', 'wrong')),
   ],
@@ -407,7 +409,8 @@ export default createChosenSuite([
       pc.addTransceiver('video', { direction: 'recvonly' })
       session.ignored = true
       await pc.setLocalDescription()
-      await until('the candidates', () => pc.iceGatheringState === 'complete')
+      // A browser can search for longer than a test takes.
+      await until('the candidates', () => pc.iceGatheringState === 'complete' || (isWeb && pc.localDescription?.sdp.includes('a=candidate:')))
       session.ignored = false
       // This side is the polite one: it takes its own offer back.
       await session.accept()

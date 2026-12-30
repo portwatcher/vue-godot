@@ -6,6 +6,8 @@
 // scripts/utils/android-suite.mjs. `call` runs only there, and needs the add-on of `@vue-godot/android` and an emulator
 // that was started with `-grpc 8554`, or another port in EMULATOR_GRPC_PORT. It hears a tone, and no real microphone.
 //
+// With `--web` they are pages in another headless Chrome, with the release library and the export templates of Godot.
+//
 // It needs `npm run build:native`, or the unpacked add-on of a release in VUEGODOT_WEBRTC_ADDON, and a Rust toolchain. CHROME_BIN is a Chrome for tests, not the one of your desktop.
 // SUITES=peer,media,copy,page,pageCopy,desktop runs only some of the suites, CASES='TCP|TLS' only some cases of the pictures. SUITES=microphone
 // opens the real microphone and needs a person. For pictures Godot draws, but shows no window on a Mac.
@@ -30,17 +32,26 @@ const desktop = { file: 'desktop.suite.ts', addon: process.env.VUEGODOT_DESKTOP_
 const page = { file: 'page.suite.ts', addon: process.env.VUEGODOT_CSS_ADDON ?? path.join(root, '../css/addon/vuegodot_css'), cases: '' }
 const android = process.env.VUEGODOT_ANDROID_ADDON ?? path.join(root, '../android/addon/vuegodot_android')
 const isAndroid = process.argv.includes('--android')
+const isWeb = process.argv.includes('--web')
 const SOME = 'directly|size|nothing'
 const SUITES = {
   // Nobody can reach an app in an emulator before it has sent something there, and it does not know a hidden address.
-  peer: { file: 'peer.suite.ts', isForAndroid: true, cases: isAndroid ? '^(?!.*Chrome hides its addresses)' : '' },
+  // A browser takes only certificates that the system trusts, and refuses long names of lines. When Chrome 159 takes back an offer
+  // with video and a channel and the other one has only the channel, it cannot start the channels: also without this package.
+  peer: {
+    file: 'peer.suite.ts',
+    isForAndroid: true,
+    isForWeb: true,
+    cases: isAndroid ? '^(?!.*Chrome hides its addresses)' : isWeb ? '^(?!.*(over tls|lines with names|both sides offer at once))' : '',
+  },
   // On a Mac the pictures stay in the memory of the decoder. On Android Godot gets a copy, as in the next suite.
   media: { file: 'media.suite.ts', renderer: 'mobile', isForAndroid: true, cases: isAndroid ? SOME : '' },
-  // Godot gets a copy of each picture. An app on Android draws with this in most projects.
-  copy: { file: 'media.suite.ts', renderer: 'gl_compatibility', isForAndroid: true, cases: isAndroid ? '' : SOME },
+  // Godot gets a copy of each picture. An app on Android draws with this in most projects. A browser decodes also what nobody takes.
+  copy: { file: 'media.suite.ts', renderer: 'gl_compatibility', isForAndroid: true, isForWeb: true, cases: isAndroid ? '' : isWeb ? '^(?!.*(over TLS|nothing decodes))' : SOME },
   // `<video>` in a page of `@vue-godot/dom`, in both ways. Needs the add-on of `@vue-godot/css`.
   page: { ...page, renderer: 'mobile' },
-  pageCopy: { ...page, renderer: 'gl_compatibility', isForAndroid: true },
+  // The last case counts pictures, for which two browsers without a graphics processor are too slow.
+  pageCopy: { ...page, renderer: 'gl_compatibility', isForAndroid: true, isForWeb: true, cases: isWeb ? '^(?!.*draws only)' : '' },
   // Needs the add-on of `@vue-godot/desktop`, which makes a tone in place of the microphone.
   desktop: { ...desktop, env: { VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE: '1', VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS: 'granted' } },
   // Only on request: opens the real microphone, and macOS can ask for the permission.
@@ -53,12 +64,12 @@ const SUITES = {
   call: { file: 'call.suite.ts', addon: android, isForAndroid: true, isManual: !isAndroid },
 }
 const suites =
-  process.env.SUITES?.split(',') ?? Object.keys(SUITES).filter((name) => !SUITES[name].isManual && (!isAndroid || SUITES[name].isForAndroid))
+  process.env.SUITES?.split(',') ?? Object.keys(SUITES).filter((name) => !SUITES[name].isManual && (!isAndroid || SUITES[name].isForAndroid) && (!isWeb || SUITES[name].isForWeb))
 
 /** The editor of Godot, which runs the suites, loads the debug libraries. An app on Android has the release ones. */
 function hasLibrary(addon) {
   const folder = path.join(addon, 'bin')
-  return fs.existsSync(folder) && fs.readdirSync(folder).some((name) => name.includes(isAndroid ? 'release' : 'template_debug'))
+  return fs.existsSync(folder) && fs.readdirSync(folder).some((name) => name.includes(isAndroid || isWeb ? 'release' : 'template_debug'))
 }
 
 /**
@@ -168,6 +179,8 @@ if (!godot || !chromePath) {
         godotArguments: ['--max-fps', '60'],
         renderer,
         timeout: isAndroid ? 480_000 : 240_000,
+        // The page of the app cannot reach another address, so its own server passes the calls on.
+        web: isWeb && { call: chrome.url, callVariables: ['VG_CHROME'] },
         android: isAndroid && { ports: [chrome.port, turn.settings.tls] },
       })
       if (folder) fs.rmSync(folder, { recursive: true })

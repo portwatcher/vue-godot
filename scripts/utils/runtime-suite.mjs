@@ -13,6 +13,7 @@ import {
 } from '../smoke-utils.mjs'
 import { runOnAndroid } from './android-suite.mjs'
 import { runAsMacApp } from './export-suite.mjs'
+import { runOnWeb } from './web-suite.mjs'
 
 const RUN_TIMEOUT_MS = 90_000
 
@@ -145,6 +146,7 @@ export function hasPassed(output) {
  * With `isExported` the suite is a release app of this Mac, without a renderer.
  * With `android` it is an app on the device of `ANDROID_SERIAL`, and
  * `android.ports` of this computer are there at 127.0.0.1 for TCP.
+ * With `web` it is a page in Chrome, with the options of `runOnWeb()`.
  */
 export async function runSuite(
   godot,
@@ -158,6 +160,7 @@ export async function runSuite(
     renderer,
     timeout = RUN_TIMEOUT_MS,
     android,
+    web,
     isExported = false,
   },
 ) {
@@ -173,14 +176,16 @@ export async function runSuite(
 
     const output = android
       ? await runOnAndroid(godot, projectDir, { env, renderer, timeout, ...android })
-      : isExported
-        ? await runAsMacApp(godot, projectDir, { env, timeout })
-        : await runHere(godot, projectDir, {
-            env,
-            godotArguments,
-            renderer,
-            timeout,
-          })
+      : web
+        ? await runOnWeb(godot, projectDir, { env, timeout, ...web })
+        : isExported
+          ? await runAsMacApp(godot, projectDir, { env, timeout })
+          : await runHere(godot, projectDir, {
+              env,
+              godotArguments,
+              renderer,
+              timeout,
+            })
     const failed = !hasPassed(output)
     console.log(
       failed || process.env.VERBOSE

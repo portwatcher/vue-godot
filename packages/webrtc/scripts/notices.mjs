@@ -16,7 +16,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const manifest = path.join(root, 'native/core/Cargo.toml')
 const addon = path.join(root, 'addon/vuegodot_webrtc')
 const licenses = path.join(addon, 'licenses')
-const PLATFORMS = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'aarch64-linux-android', 'x86_64-linux-android', 'x86_64-pc-windows-msvc']
+const PLATFORMS = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'aarch64-linux-android', 'x86_64-linux-android', 'aarch64-apple-ios', 'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc']
 /** The first one that a crate offers. */
 const PREFERRED = ['MIT', 'ISC', 'BSD-3-Clause', 'Apache-2.0']
 /** Crates without a text of their own, from the repository of another one here. */
