@@ -220,6 +220,19 @@ function handleWebSocket(webSocket, request) {
         webSocket.send('漢é😀x'.repeat(i) + '.'.repeat(length))
       webSocket.close(4002, `${'.'.repeat(length)}再見😀`)
       webSocket._socket.uncork()
+    } else if (/^burst-(open|drop|numbers)$/.test(text)) {
+      for (let i = 0; i < 20; i++) webSocket.send(String(i))
+      // Ends the connection behind the messages, without a close frame.
+      if (text === 'burst-drop') webSocket._socket.end()
+      if (text === 'burst-numbers') webSocket.close(4004, 'bye')
+    } else if (text === 'burst-ping') {
+      // A ping behind each message. The connection is gone before the first
+      // answer arrives, so the next write of the client fails.
+      for (let i = 0; i < 20; i++) {
+        webSocket.send(String(i))
+        webSocket.ping()
+      }
+      webSocket._socket.destroySoon()
     } else if (text === 'close-long') webSocket.close(4003, 'x'.repeat(123))
     else if (text === 'close-without-code') webSocket.close()
     else if (text === 'terminate') webSocket.terminate()
@@ -290,6 +303,34 @@ async function startTlsServer(certificate, listener) {
   }
 }
 
+/**
+ * Passes everything on to `port` of this computer, `milliseconds` later, also
+ * the end and the loss of a connection.
+ */
+async function startSlowProxy(port, milliseconds) {
+  const sockets = new Set()
+  const later = (run) => setTimeout(run, milliseconds)
+  const pass = (from, to) => {
+    sockets.add(from)
+    from.on('data', (data) => later(() => to.writable && to.write(data)))
+    from.on('end', () => later(() => to.end()))
+    from.on('error', () => later(() => to.resetAndDestroy()))
+    from.on('close', () => sockets.delete(from))
+  }
+  const server = net.createServer({ allowHalfOpen: true }, (client) => {
+    const target = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true })
+    pass(client, target)
+    pass(target, client)
+  })
+  return {
+    url: `https://localhost:${await listen(server)}`,
+    async close() {
+      for (const socket of sockets) socket.destroy()
+      await new Promise((resolve) => server.close(resolve))
+    },
+  }
+}
+
 export async function startBrowserTestServers() {
   const state = { pending: 0, flaky: new Map() }
   const main = await startHttpServer(state)
@@ -299,6 +340,7 @@ export async function startBrowserTestServers() {
   const listener = createRequestListener(state)
   const secure = await startTlsServer(certificate, listener)
   const untrusted = await startTlsServer(createCertificate(), listener)
+  const slow = await startSlowProxy(new URL(secure.url).port, 100)
 
   return {
     /** The project setting `network/tls/certificate_bundle_override` needs it. */
@@ -306,13 +348,14 @@ export async function startBrowserTestServers() {
     env: {
       VG_TEST_HTTPS: secure.url,
       VG_TEST_UNTRUSTED: untrusted.url,
+      VG_TEST_SLOW: slow.url,
       VG_TEST_HTTP: main.url,
       VG_TEST_OTHER: other.url,
       VG_TEST_CLOSED: `http://127.0.0.1:${await findClosedPort()}`,
     },
     async close() {
       await Promise.all(
-        [main, other, secure, untrusted].map((server) => server.close()),
+        [main, other, slow, secure, untrusted].map((server) => server.close()),
       )
     },
   }

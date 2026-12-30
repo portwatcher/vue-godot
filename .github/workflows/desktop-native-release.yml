@@ -14,6 +14,42 @@ permissions:
   contents: read
 
 jobs:
+  linux:
+    # A library needs at least the glibc of the computer that built it.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Install the headers of the system's libraries
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libpulse-dev libdbus-1-dev pkg-config
+
+      - name: Build vuegodot_desktop (x86_64, debug + release)
+        run: npm run build:native --workspace=packages/desktop
+
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-desktop-linux
+          path: packages/desktop/addon/vuegodot_desktop/bin/*.so
+          if-no-files-found: error
+
   windows:
     runs-on: windows-2022
     timeout-minutes: 40
@@ -47,7 +83,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: windows
+    needs: [linux, windows]
     runs-on: macos-15
     timeout-minutes: 40
 
@@ -72,11 +108,12 @@ jobs:
       - name: Build vuegodot_desktop (universal, debug + release)
         run: npm run build:native --workspace=packages/desktop
 
-      - name: Add the Windows DLLs
+      - name: Add the libraries for Linux and Windows
         uses: actions/download-artifact@v8
         with:
-          name: vuegodot-desktop-windows
+          pattern: vuegodot-desktop-*
           path: packages/desktop/addon/vuegodot_desktop/bin
+          merge-multiple: true
 
       - name: Sign ad hoc and package
         run: |
@@ -102,7 +139,7 @@ jobs:
             fs.writeFileSync('.artifacts/desktop-native/manifest.json', JSON.stringify({
               name: 'vuegodot_desktop', version: '${version}', packageVersion: '${package_version}', gitCommit: process.env.GITHUB_SHA,
               godotMinimum: lock.dependencies.godotCpp.apiVersion, godotCpp: lock.dependencies.godotCpp.commit,
-              platforms: ['macos.universal', 'windows.x86_64'],
+              platforms: ['linux.x86_64', 'macos.universal', 'windows.x86_64'],
             }, null, 2));
           "
           cat .artifacts/desktop-native/SHA256SUMS

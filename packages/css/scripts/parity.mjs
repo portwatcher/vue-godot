@@ -1,15 +1,17 @@
 // Lays out the same page in headless Chrome and in the engine, and compares box by box.
 //
-//   GODOT_BIN=… node scripts/parity.mjs [fixture …] [--html file --css file --name page] [--font family=file …] [--viewport 412x915] [--ratio 2.625] [--picture] [--limit 40] [--min 95] [--shipped]
+//   GODOT_BIN=… node scripts/parity.mjs [fixture …] [--html file --css file --name page] [--font family=file …] [--viewport 412x915] [--ratio 2.625] [--picture] [--limit 40] [--min 95] [--shipped] [--web]
 //
 // `--picture` also compares the two pictures and lists the elements that look different.
 // `--min` is a test: it fails when fewer percent of the elements, the text boxes or (with `--picture`) the pixels agree.
 // `--shipped` loads the add-on as an app does, with the debug library.
+// `--web` runs the engine in Chrome too, as a web export with the release library. Needs the export templates of Godot.
 // `--css` takes final CSS. Without it, Tailwind and daisyUI build the CSS of the fixture.
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { artifacts, FIXTURES, preparePage, runGodot } from './lib.mjs'
+import { runGodotOnWeb } from './web.mjs'
 import { comparePictures } from './pixels.mjs'
 
 const { values, positionals } = parseArgs({
@@ -25,6 +27,7 @@ const { values, positionals } = parseArgs({
     limit: { type: 'string', default: '40' },
     min: { type: 'string', default: '0' },
     shipped: { type: 'boolean', default: false },
+    web: { type: 'boolean', default: false },
   },
 })
 const names = positionals.length ? positionals : values.html ? [values.name] : FIXTURES
@@ -53,7 +56,7 @@ for (const name of names) {
   })
   const picture = path.join(artifacts, `${name}.godot.png`)
   const job = { ...page.job, mode: 'rects', ...(values.picture ? { picture } : {}) }
-  const answer = runGodot(job, { draw: values.picture, shipped: values.shipped })
+  const answer = values.web ? await runGodotOnWeb(job) : runGodot(job, { draw: values.picture, shipped: values.shipped })
   const elements = { all: 0, exact: 0, off: [] }
   const texts = { all: 0, exact: 0, widths: [], off: [] }
   const shapes = page.chrome.nodes.filter((node) => node.shape).length

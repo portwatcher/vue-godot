@@ -17,7 +17,7 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { benchChanges, printBench, printBlur } from './bench-report.mjs'
 import { caretSteps } from './carets.mjs'
-import { artifacts, BENCH_CLASSES, blurPage, FIXTURES, packageRoot, preparePage } from './lib.mjs'
+import { artifacts, BENCH_CLASSES, blurPage, fileCopier, FIXTURES, installedJob, packageRoot, preparePage } from './lib.mjs'
 
 const APP = 'org.vuegodot.cssbench'
 const ABIS = { arm64: 'arm64-v8a', x86_64: 'x86_64' }
@@ -57,25 +57,14 @@ async function writePage(name, folder, source = {}) {
   const blurs = name === 'blur'
   const page = blurs ? { job: await blurPage() } : await preparePage(name, { extraClasses: BENCH_CLASSES, ...source })
   const elements = blurs ? page.job.cards : page.chrome.nodes.filter((n) => n.tag)
-  fs.mkdirSync(folder, { recursive: true })
-  // Godot would import a font file and leave the original out, so every file gets a neutral name.
-  const inside = (file) => {
-    const target = `${path.basename(file)}.bin`
-    fs.copyFileSync(file, path.join(folder, target))
-    return target
-  }
+  const inside = fileCopier(folder)
   // The harness reads the ratio from the screen of the device.
-  const { fonts, ua, table, batch, pictures, ratio, ...job } = page.job
+  const { ratio, ...job } = installedJob(page.job, inside)
   const bench = {
     mode: 'bench',
     ...job,
     elements: elements.length,
     rounds: Number(values.rounds),
-    fonts: fonts.map((font) => ({ ...font, file: inside(font.file) })),
-    ua: inside(ua),
-    table: inside(table),
-    batch: inside(batch),
-    pictures: pictures.map((picture) => ({ ...picture, file: inside(picture.file) })),
     changes: (blurs ? [] : benchChanges(name, elements)).map((change) => ({ ...change, on: inside(change.on), off: inside(change.off) })),
   }
   fs.writeFileSync(path.join(folder, 'job.json'), JSON.stringify(bench))

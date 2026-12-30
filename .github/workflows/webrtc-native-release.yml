@@ -1,6 +1,6 @@
 name: WebRTC Native Add-on Release
 
-# Builds the vuegodot_webrtc add-on archive (Android and macOS) and connects it with Chrome. It publishes a GitHub release
+# Builds the vuegodot_webrtc add-on archive (Android, iOS, Linux, macOS, web and Windows) and connects it with Chrome. It publishes a GitHub release
 # only for a `vuegodot_webrtc-v*` tag; a manual run uploads the archive as a workflow artifact.
 
 on:
@@ -14,6 +14,7 @@ on:
       - 'scripts/package-addon.mjs'
       - 'scripts/utils/native-addon.mjs'
       - 'scripts/utils/rust-addon.mjs'
+      - 'scripts/with-emscripten.mjs'
   workflow_dispatch:
 
 permissions:
@@ -106,8 +107,143 @@ jobs:
           path: packages/webrtc/addon/vuegodot_webrtc/bin/*.dylib
           if-no-files-found: error
 
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Add the Rust targets
+        working-directory: packages/webrtc/native
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+
+      - name: Build (device and both simulators, debug + release)
+        run: npm run build:native --workspace=packages/webrtc -- --platform ios --target all --simulator arm64,x86_64
+
+      # The folder keeps the frameworks apart in the artifact.
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-bin-ios
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/
+          if-no-files-found: error
+
+  linux:
+    # A library needs at least the glibc of the computer that built it.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (x86_64, debug + release)
+        run: npm run build:native --workspace=packages/webrtc -- --target all
+
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-bin-linux
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/*.so
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (x86_64, debug + release)
+        shell: bash
+        run: npm run build:native --workspace=packages/webrtc -- --target all
+
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-bin-windows
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/*.dll
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (threads, debug + release)
+        run: node scripts/with-emscripten.mjs npm run build:native --workspace=packages/webrtc -- --platform web --target all
+
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-bin-web
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/*.wasm
+          if-no-files-found: error
+
   build:
-    needs: [android, macos]
+    needs: [android, ios, linux, macos, web, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
@@ -129,7 +265,7 @@ jobs:
 
       - name: Package
         run: |
-          node scripts/package-addon.mjs packages/webrtc/addon/vuegodot_webrtc --platform android.arm64 --platform android.x86_64 --platform macos.universal
+          node scripts/package-addon.mjs packages/webrtc/addon/vuegodot_webrtc --platform android.arm64 --platform android.x86_64 --platform ios.universal --platform linux.x86_64 --platform macos.universal --platform web.wasm32 --platform windows.x86_64
           cat .artifacts/addon/SHA256SUMS
 
       - name: Upload archive
@@ -234,5 +370,5 @@ jobs:
           --repo "$GITHUB_REPOSITORY"
           --latest=false
           --title "vuegodot_webrtc ${GITHUB_REF_NAME#vuegodot_webrtc-v}"
-          --notes "RTCPeerConnection for @vue-godot/webrtc (Android arm64 and x86_64, macOS universal). Unpack it into addons/. Verify with SHA256SUMS."
+          --notes "RTCPeerConnection for @vue-godot/webrtc (Android arm64 and x86_64, iOS device and simulator, Linux x86_64, macOS universal, web with threads, Windows x64). Unpack it into addons/. Verify with SHA256SUMS."
           release/*

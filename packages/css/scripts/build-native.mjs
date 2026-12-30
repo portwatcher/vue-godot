@@ -1,12 +1,16 @@
 // Builds the vuegodot_css GDExtension: the Rust core, then the godot-cpp shell.
 //
-//   node scripts/build-native.mjs [--platform macos|windows|linux|android|ios] [--target template_debug|template_release|all]
-//                                 [--arch arm64|x86_64] [--simulator arm64|x86_64|arm64,x86_64]
+//   node scripts/build-native.mjs [--platform macos|windows|linux|web|android|ios] [--target template_debug|template_release|all]
+//                                 [--arch arm64|x86_64|wasm32] [--simulator arm64|x86_64|arm64,x86_64]
 //
 // macOS libraries need a Mac, Windows ones need Windows x64 with Visual Studio 2022 (the x64 C++ tools and the Windows
-// SDK), Linux ones need Linux x86_64 with a C++ compiler; Android ones build on macOS and Linux. Android needs the Rust target of the architecture (`rustup target add`)
+// SDK); Android ones build on macOS and Linux. Android needs the Rust target of the architecture (`rustup target add`)
 // and the NDK of deps.lock.json, from ANDROID_NDK_ROOT or the Android SDK. CI builds with that one; without it a local
-// build takes NDK 27.1 and says so.
+// build takes NDK 27.1 and says so. Linux ones need Linux x86_64 with GCC; a release is built on Ubuntu 22.04, because a library
+// needs at least the glibc of the computer that built it.
+//
+// Web ones build on macOS and Linux with the Emscripten of the runtime's release workflow in PATH, the Rust target
+// wasm32-unknown-emscripten and the Rust component rust-src. They need the Godot web template with threads, as the runtime does.
 //
 // iOS needs a Mac with Xcode and the Rust target of each slice. The result is an XCFramework for the device (always arm64) and
 // for the simulators of `--simulator`, by default the one of this Mac.
@@ -24,6 +28,7 @@ const RUST_TARGETS = {
   macos: { arm64: 'aarch64-apple-darwin', x86_64: 'x86_64-apple-darwin' },
   windows: { x86_64: 'x86_64-pc-windows-msvc' },
   linux: { x86_64: 'x86_64-unknown-linux-gnu' },
+  web: { wasm32: 'wasm32-unknown-emscripten' },
   android: { arm64: 'aarch64-linux-android', x86_64: 'x86_64-linux-android' },
 }
 const IOS_RUST_TARGETS = { 'device-arm64': 'aarch64-apple-ios', 'simulator-arm64': 'aarch64-apple-ios-sim', 'simulator-x86_64': 'x86_64-apple-ios' }
@@ -54,22 +59,32 @@ function pinnedRustc() {
 }
 
 /** Builds the core and gives the path of its library for the SConstruct. */
-function buildCore(rustTarget, env = {}) {
-  run('cargo', ['build', '--release', '--locked', '--jobs', String(jobs), '--target', rustTarget, '--manifest-path', 'core/Cargo.toml'], {
+function buildCore(rustTarget, env = {}, options = []) {
+  run('cargo', ['build', '--release', '--locked', '--jobs', String(jobs), '--target', rustTarget, '--manifest-path', 'core/Cargo.toml', ...options], {
     cwd: nativeRoot,
     env: { ...process.env, ...pinnedRustc(), ...env },
   })
   return `core/target/${rustTarget}/release/${rustTarget.endsWith('-msvc') ? 'vuegodot_css_core.lib' : 'libvuegodot_css_core.a'}`
 }
 
+/**
+ * The Rust standard library for the web has no threads, and Godot refuses to share memory with it. So it is built again with
+ * them, which stable Rust only does with RUSTC_BOOTSTRAP. It needs the component `rust-src`.
+ */
+const WEB_CORE = [
+  { RUSTC_BOOTSTRAP: '1', RUSTFLAGS: '-C target-feature=+atomics,+bulk-memory,+mutable-globals -C relocation-model=pic' },
+  ['-Z', 'build-std=std,panic_abort'],
+]
+
 const { values } = parseArgs({
   options: {
     platform: { type: 'string', default: hostPlatform() },
     target: { type: 'string', default: 'template_release' },
-    arch: { type: 'string', default: process.arch === 'arm64' ? 'arm64' : 'x86_64' },
+    arch: { type: 'string' },
     simulator: { type: 'string', default: process.arch === 'arm64' ? 'arm64' : 'x86_64' },
   },
 })
+const arch = values.arch ?? (values.platform === 'web' ? 'wasm32' : process.arch === 'arm64' ? 'arm64' : 'x86_64')
 const jobs = Math.min(6, os.availableParallelism())
 const targets = values.target === 'all' ? TARGETS : [values.target]
 const bin = path.join(packageRoot, 'addon/vuegodot_css/bin')
@@ -86,23 +101,24 @@ if (values.platform === 'ios') {
     sconsArguments: ({ folder }) => [`core=${buildCore(IOS_RUST_TARGETS[folder], { IPHONEOS_DEPLOYMENT_TARGET: IOS_VERSION })}`],
   })
 } else {
-  const rustTarget = RUST_TARGETS[values.platform]?.[values.arch]
-  if (!rustTarget) throw new Error(`Unknown platform or architecture: ${values.platform} ${values.arch}`)
+  const rustTarget = RUST_TARGETS[values.platform]?.[arch]
+  if (!rustTarget) throw new Error(`Unknown platform or architecture: ${values.platform} ${arch}`)
   const android = values.platform === 'android'
   const windows = values.platform === 'windows'
-  if (android ? process.platform === 'win32' : values.platform !== hostPlatform()) {
+  const web = values.platform === 'web'
+  if (android || web ? process.platform === 'win32' : values.platform !== hostPlatform()) {
     throw new Error(`Cannot build ${values.platform} libraries on ${process.platform}`)
   }
   // godot-cpp links the C++ runtime statically, so the core must not ask for the DLL of it.
-  const core = buildCore(rustTarget, windows ? { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static' } : {})
+  const core = web ? buildCore(rustTarget, ...WEB_CORE) : buildCore(rustTarget, windows ? { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static' } : {})
   await buildShell({
     nativeRoot,
     bin,
     platform: values.platform,
-    arch: values.arch,
+    arch,
     targets,
     jobs,
-    sconsArguments: [...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []), `core=${core}`],
+    sconsArguments: [...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []), ...(web ? ['threads=yes'] : []), `core=${core}`],
     env: android ? androidEnvironment() : process.env,
   })
 }

@@ -16,6 +16,9 @@ struct Part {
 	size_t size;
 };
 
+/// Adds a NAL unit with a start code.
+void append(Bytes &data, const uint8_t *from, size_t size);
+
 /// The pictures of a sequence.
 struct Sequence {
 	uint32_t width = 0;
