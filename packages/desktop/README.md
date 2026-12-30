@@ -6,10 +6,10 @@ passthrough outside irregular content, tray menus, browser sign-in through a
 loopback redirect, and the first-party native add-on `vuegodot_desktop`
 (macOS: all Spaces, accessory mode, non-activating windows, keyboard focus
 hand-back, launch at login, global hotkeys, Keychain, microphone permission;
-Windows x64: see [Windows](#windows)).
+Windows x64: see [Windows](#windows); Linux x86_64: see [Linux](#linux)).
 
 macOS is complete. Windows has the add-on's services that a companion app needs.
-Linux uses what stock Godot provides. Each platform reports the rest as a typed `unsupported-platform` status (see the
+Linux has hotkeys, the microphone, the state of the screen and a real hide. Each platform reports the rest as a typed `unsupported-platform` status (see the
 [platform table](../../docs/platforms/desktop.md#capabilities-per-platform)).
 
 ## Installation
@@ -20,8 +20,8 @@ npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
 The native features need the add-on in `addons/vuegodot_desktop/`.
-Download `vuegodot-desktop-v0.0.8.zip` from the
-[`vuegodot_desktop-v0.0.8`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.8)
+Download `vuegodot-desktop-v0.0.9.zip` from the
+[`vuegodot_desktop-v0.0.9`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.9)
 GitHub release (check it against the release's `SHA256SUMS`) and unpack it
 into `addons/`, or build it with `npm run build:native --workspace=packages/desktop`
 in this repository. Without it these features report `missing-plugin`;
@@ -30,7 +30,7 @@ everything else works.
 | `@vue-godot/desktop` | Native add-on |
 | --- | --- |
 | 0.0.8 | `vuegodot_desktop-v0.0.7` (its `get_version()` says 0.0.8, the version of the package that it was built from) |
-| 0.0.9 to 0.0.12 | `vuegodot_desktop-v0.0.8` (its `get_version()` says 0.0.9; the first with the list of microphones, and on macOS with input before the next frame and file dialogs that end with a hidden main window) |
+| 0.0.9 to 0.0.12 | `vuegodot_desktop-v0.0.9` (its `get_version()` says 0.0.12; the first with a library for Linux) or `vuegodot_desktop-v0.0.8` (its `get_version()` says 0.0.9; the first with the list of microphones, and on macOS with input before the next frame and file dialogs that end with a hidden main window) |
 
 With an older add-on `@vue-godot/desktop` reports the features that add-on
 lacks (for example `microphone-list` and `input-before-frame`) as not available
@@ -136,7 +136,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; macOS needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). `unregisterAllGlobalHotkeys()` takes all of them away. |
 | `isDesktopInputReady()` / `whenDesktopInputReady()` | function | Mouse and wheel input reaches the app's windows (no background launch, or it has ended); wait for it before showing a window that takes input (see "Launch without taking the focus"). |
 | `finishBackgroundLaunch()` / `getLaunchInfo()` | function | Ends a background launch by hand (`installDesktop()` does it after the first frames); what happened during the launch. `null` without the add-on. |
-| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones; the device opens off the main thread, the promise settles with the add-on's answer or `timeout` (`startTimeoutMs`, 10 000), a newer start supersedes one still opening (see "Microphone capture"). macOS and Windows with the add-on (feature `microphone-capture`). |
+| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones; the device opens off the main thread, the promise settles with the add-on's answer or `timeout` (`startTimeoutMs`, 10 000), a newer start supersedes one still opening (see "Microphone capture"). macOS, Windows and Linux with the add-on (feature `microphone-capture`). |
 | `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-determined`, `not-granted`, `no-device`, `device-lost`, `unsupported-format`, `start-failed`, `superseded`, `timeout`, `unsupported`. |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
 | `pickScreenCaptureSource(window)` | function | Windows: opens the system's picker over `window` and resolves with the permission state when the user has selected or cancelled. macOS: the same as `requestScreenCapturePermission()`. |
@@ -177,6 +177,26 @@ as macOS for these features. It needs Windows 10 version 2004 or newer.
 `npm run smoke:windows --workspace=packages/desktop -- --window` checks the
 add-on on Windows (CI: `windows-2022`). It moves the mouse. The picker, a real
 capture and a real microphone need a person and are not in this check.
+
+## Linux
+
+The Linux x86_64 build of the add-on (`native/src/linux/`) is in releases since 0.0.9. It needs glibc 2.35 or later, as Ubuntu 22.04
+has. It opens the libraries of the system at run time: where one is missing, only its features are not there.
+
+| Feature | Needs | Behavior |
+| --- | --- | --- |
+| `real-hide` | X server | `hide()` of the main window takes it from the screen and the task bar; `show()` brings it back to its place. |
+| `global-hotkey` | X server | `XGrabKey`, with press and release, whatever Caps Lock and Num Lock are. A hotkey does not need Ctrl. `in-use` when another program has it. Ctrl+Alt+F1 to F12 are `system-shortcut`: the X server takes them. |
+| `microphone-capture`, `microphone-list` | `libpulse` with PulseAudio or PipeWire | 16 kHz mono. `voiceProcessing` has no effect. The standard source, unless it is the sound of the loudspeakers: then `no-device`. |
+| `microphone-permission` | `libpulse` | Linux has no permission for it, so the status is `granted`. An app that wants the user's consent must ask for it. |
+| `screen-state` | `libdbus-1` with logind or a screensaver service, or an X server with DPMS | Compared once per second after the first read. |
+
+Launch at login, the device name, file dialogs and click passthrough need no add-on. On Wayland there are no global hotkeys, and `hide()`
+minimizes the main window. Screen capture, a tray icon and a keyring are not there on Linux: use `secureStorageBackend: 'file'`.
+
+`dbus-run-session -- xvfb-run -a npm run smoke:linux --workspace=packages/desktop -- --window --sound` checks the add-on with real
+keys and a virtual microphone (see `.github/workflows/desktop-native.yml`). To build it, install `libx11-dev`, `libxext-dev`,
+`libpulse-dev`, `libdbus-1-dev` and `pkg-config`.
 
 ## Windows in points
 
@@ -856,7 +876,7 @@ Measured on an M3 Pro, macOS 26, 1728 x 1117 display, 2026-12-17
   Its attribution is the app that is responsible for the process.
 
 Not checked on a screen yet: whether macOS 26 applies a newly granted
-permission without a restart. Windows: see [Windows](#windows). Linux: `unsupported`.
+permission without a restart. Windows: see [Windows](#windows). Linux: see [Linux](#linux).
 
 ### Screen state
 

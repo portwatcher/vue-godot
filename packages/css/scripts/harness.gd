@@ -52,6 +52,9 @@ func _initialize() -> void:
 ## (seconds; shows the first page and measures nothing), and `warm` (languages for `warm_fonts`, a second before the first page).
 ## `input` (`steps` and more of a job for `input()`) performs steps on the first page instead of a measurement.
 func installed() -> void:
+	if OS.has_feature("web"):
+		await in_browser()
+		return
 	var config: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://bench/app.json"))
 	var options := {}
 	if FileAccess.file_exists(config.options):
@@ -93,6 +96,16 @@ func installed() -> void:
 			print("[css-bench] ", JSON.stringify({key: answer[key]}))
 		print("[css-bench] ", JSON.stringify({"about": about}))
 	print("[css-bench] end")
+
+
+## The page of `web.mjs`: one job of the mode "rects". `window.cssAnswer` gets the answer, with the picture in it.
+func in_browser() -> void:
+	base = "res://web/"
+	job = JSON.parse_string(FileAccess.get_file_as_string(base + "job.json"))
+	var answer := await rects()
+	if job.has("picture"):
+		answer.picture = Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(job.picture))
+	JavaScriptBridge.eval("window.cssAnswer = %s" % JSON.stringify(answer), true)
 
 
 ## Waits until the window has the size of the screen and the page is stretched to it. A phone sends the size some frames

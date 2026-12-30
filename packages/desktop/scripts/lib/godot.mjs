@@ -21,6 +21,9 @@ export function findGodotExecutable() {
     const windows = path.join(cache, version, 'windows-x86_64')
     const found = fs.existsSync(windows) && fs.readdirSync(windows, { recursive: true }).find((name) => /console\.exe$/i.test(String(name)))
     if (found) return path.join(windows, String(found))
+    const linux = path.join(cache, version, 'linux-x86_64')
+    const editor = fs.existsSync(linux) && fs.readdirSync(linux).find((name) => /linux\.x86_64$/.test(name))
+    if (editor) return path.join(linux, editor)
     for (const key of ['macos-arm64', 'macos-universal', 'macos-x86_64']) {
       const candidate = path.join(cache, version, key, 'Godot.app/Contents/MacOS/Godot')
       if (fs.existsSync(candidate)) return candidate
@@ -39,7 +42,7 @@ export function requireGodotExecutable() {
 
 export function installAddon(projectDir) {
   const binDir = path.join(addonSource, 'bin')
-  const built = fs.existsSync(binDir) && fs.readdirSync(binDir).some((name) => /\.(?:framework|dll)$/.test(name))
+  const built = fs.existsSync(binDir) && fs.readdirSync(binDir).some((name) => /\.(?:framework|dll|so)$/.test(name))
   if (!built) {
     throw new Error('Build the add-on first: npm run build:native --workspace=packages/desktop')
   }

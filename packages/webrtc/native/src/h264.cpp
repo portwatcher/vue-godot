@@ -4,6 +4,12 @@
 
 namespace h264 {
 
+void append(Bytes &data, const uint8_t *from, size_t size) {
+	const uint8_t start[] = { 0, 0, 0, 1 };
+	data.insert(data.end(), start, start + sizeof(start));
+	data.insert(data.end(), from, from + size);
+}
+
 namespace {
 
 enum NalType { NAL_SLICE = 1,
