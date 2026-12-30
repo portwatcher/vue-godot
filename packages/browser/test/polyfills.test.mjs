@@ -1473,6 +1473,8 @@ test('GodotHeaders stores case-insensitive values and serializes for Godot', () 
 })
 
 test('GodotRequest normalizes init and exposes body helpers', async () => {
+  // axios sends `credentials` only when it finds the name here.
+  for (const name of ['method', 'url', 'signal', 'redirect', 'keepalive', 'cache', 'credentials', 'mode']) assert.ok(name in GodotRequest.prototype)
   const controller = new GodotAbortController()
   const request = new GodotRequest('https://example.com/api', {
     method: 'post',

@@ -27,6 +27,7 @@ import {
   WheelEvent,
 } from './events.js'
 import type { Menu } from './menu.js'
+import { Backdrops } from './backdrops.js'
 import { checkIntersections, deliverSize } from './observers.js'
 import { opensBeside, type Overlay } from './overlay.js'
 import { Tooltip } from './tooltip.js'
@@ -98,6 +99,7 @@ let inUse: Bridge | null = null
  */
 export class Bridge {
   host: ElementHost | null = null
+  private backdrops: Backdrops | null = null
   readonly captures = new Map<number, Element>()
   /** The element with the focus, or null for the body. */
   active: Element | null = null
@@ -173,6 +175,7 @@ export class Bridge {
     if (this.host) throw new Error('The document already has a host')
     this.host = host
     host.onEvent = (event) => this.receive(event)
+    this.backdrops = new Backdrops(this.document, host)
     host.onWindowBlur = () => this.leaveWindow()
     host.onWindowFocus = () => this.setInUse(inUse === this ? this : null)
     this.hasWindow = this.hasWindowNow
@@ -201,6 +204,8 @@ export class Bridge {
     }
     this.host?.flush()
     host.onEvent = null
+    this.backdrops?.clear()
+    this.backdrops = null
     host.onWindowBlur = null
     host.onWindowFocus = null
     if (inUse === this) inUse = null

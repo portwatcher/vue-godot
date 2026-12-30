@@ -746,6 +746,23 @@ fn a_control_with_a_width_in_percent_shrinks_in_a_row() {
 }
 
 #[test]
+fn the_host_loads_the_picture_of_a_background_and_forgets_it() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "width: 100px; height: 50px; background: url(/a.jpg) center / cover no-repeat")]);
+    page.flush();
+    let ask = page.engine.backdrops.next().unwrap();
+    assert!(ask.contains(r#""url":"/a.jpg""#), "{ask}");
+    assert!(page.engine.backdrops.next().is_none() && page.log.borrow().picture.is_none());
+    let id = ask.trim_start_matches("{\"id\":").split(',').next().unwrap().parse().unwrap();
+    assert!(page.engine.set_backdrop(id, [200.0, 200.0]));
+    page.flush();
+    assert_eq!(page.log.borrow_mut().picture.take().unwrap(), ([0.0, 0.0, 100.0, 50.0], [0.0, 0.25, 1.0, 0.5]));
+    page.engine.set_attribute(2, "style", Some("width: 100px; height: 50px"));
+    page.flush();
+    assert_eq!(page.engine.backdrops.next().unwrap(), format!("{{\"id\":{id},\"url\":null}}"));
+    assert!(!page.engine.set_backdrop(id, [200.0, 200.0]));
+}
+
+#[test]
 fn the_view_box_gives_the_ratio_of_a_drawing() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "svg", "", "display: block; width: 50px"), (3, 1, "svg", "", "display: block")]);
     page.engine.set_attribute(2, "viewBox", Some("0 0 10 20"));

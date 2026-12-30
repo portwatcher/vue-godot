@@ -536,6 +536,7 @@ export class TCPServer extends GodotObject {
   stop() { state.tcp.stopped = true; state.tcp.listening = null }
 }
 
+export class CryptoKey {}
 export class Crypto {
   generate_random_bytes(size) { return new ByteArray(new Uint8Array(randomBytes(size))) }
 }

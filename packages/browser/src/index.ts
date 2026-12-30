@@ -18,7 +18,8 @@
 //   • Blob            → ArrayBuffer-backed
 //   • atob / btoa     → Pure JS base64 (plus base64url helpers)
 //   • crypto          → getRandomValues/randomUUID on Godot Crypto,
-//                       subtle.digest (SHA-1, SHA-256) on HashingContext
+//                       subtle.digest (SHA-1, SHA-256) on HashingContext,
+//                       subtle.importKey and verify (ECDSA, P-256)
 //   • TextEncoder     → Pure JS UTF-8 (with native-global fast-path)
 //   • TextDecoder     → Pure JS UTF-8 (with native-global fast-path)
 //   • AbortController → Signal-based
@@ -56,10 +57,13 @@ export {
   getRandomValues,
   randomUUID,
 } from './crypto.js'
+export { GodotCryptoKey } from './crypto-key.js'
 export type {
   GodotAlgorithmIdentifier,
   GodotBufferSource,
   GodotCryptoErrorName,
+  GodotEcdsaImport,
+  GodotEcdsaVerify,
   GodotDigestAlgorithm,
 } from './crypto.js'
 export { GodotBlob } from './blob.js'

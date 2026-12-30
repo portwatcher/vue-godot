@@ -13,12 +13,31 @@ export function load(url, context, nextLoad) {
       format: 'module',
       shortCircuit: true,
       source: `
-        import { createHash, randomBytes } from 'node:crypto'
+        import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto'
 
         export class Crypto {
           generate_random_bytes(size) {
             globalThis.__godotCryptoCalls = (globalThis.__godotCryptoCalls ?? 0) + 1
             return new MockByteArray(new Uint8Array(randomBytes(size)))
+          }
+
+          // Node cannot check a finished hash, so the tests give the data of the last one.
+          verify(type, hash, signature, key) {
+            const data = globalThis.__godotLastHashed
+            if (type !== 2 || Buffer.compare(createHash('sha256').update(data).digest(), Buffer.from(hash))) return false
+            return verify('sha256', data, key.key, signature)
+          }
+        }
+
+        export class CryptoKey {
+          load_from_string(text, publicOnly) {
+            if (!publicOnly) return 1
+            try {
+              this.key = createPublicKey(text)
+              return 0
+            } catch {
+              return 1
+            }
           }
         }
 
@@ -37,6 +56,7 @@ export function load(url, context, nextLoad) {
             if (bytes.byteLength === 0) return 1
             this.updates++
             this.hash.update(bytes)
+            globalThis.__godotLastHashed = Buffer.from(bytes)
             return 0
           }
 

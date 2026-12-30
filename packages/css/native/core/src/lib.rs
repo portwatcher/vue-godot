@@ -1,6 +1,7 @@
 //! Cascade, layout and paint of `@vue-godot/css`, independent of Godot.
 
 pub mod atoms;
+pub mod backdrop;
 pub mod background;
 pub mod bars;
 pub mod computed;

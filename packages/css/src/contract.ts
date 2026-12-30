@@ -183,6 +183,16 @@ export type HostEvent =
 
 export type HostEventType = HostEvent['type']
 
+/** A `background-image` from an address begins to show, needs more pixels, or shows nowhere any more. */
+export interface BackdropRequest {
+  id: number
+  /** As in the style, so it can be relative. Null: nothing shows the picture any more, let it go. */
+  url: string | null
+  /** The box that the picture fills, in physical pixels. 0 for the full size of the picture. */
+  width: number
+  height: number
+}
+
 /** What the caller decided after it dispatched an event through its own tree. */
 export interface EventAnswer {
   /** `preventDefault()`: the engine skips its own reaction. */
@@ -305,6 +315,12 @@ export interface ElementHost {
   /** Paints the element and its `::backdrop` above the whole document, in the order of the calls. */
   showTopLayer(id: NodeId, kind: TopLayerKind): void
   hideTopLayer(id: NodeId): void
+
+  // ------------------------------------------------------------- pictures
+  /** Loads the pictures of backgrounds. Answer with `setBackdrop`, also later. */
+  onBackdrop: ((request: BackdropRequest) => void) | null
+  /** `texture` can be smaller than the picture: `width` and `height` are the natural size. */
+  setBackdrop(id: number, texture: object | null, width: number, height: number): void
 
   // ----------------------------------------------------- replaced elements
   /** Shows a Godot texture in the content box; `object-fit` applies. */

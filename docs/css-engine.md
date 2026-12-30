@@ -128,7 +128,9 @@ of a system font has no part for Linux.
 
 ### Masks and SVG pictures
 
-- `mask-image` and `background-image` take gradients and SVG documents in `data:` addresses. An address of a file draws nothing.
+- `mask-image` and `background-image` take gradients and SVG documents in `data:` addresses. `background-image` also takes the address
+  of a picture: the paint asks the host for it with `onBackdrop`, in the size of the box for `cover` and `contain`, and the host lets it go
+  when no box shows it any more. In `mask-image` such an address draws nothing.
 - A box with only a background colour and one mask layer is a silhouette: the engine draws the shape in that colour, which costs
   no more than an icon. Any other mask cuts the box and all that is inside with a canvas group of Godot.
 - `animate` and `animateTransform` in such a document run about 30 times each second while the box is on the screen.

@@ -342,6 +342,8 @@ export function load(url, context, nextLoad) {
           return { to_array_buffer: () => bytes.buffer }
         }
       }
+      export class CryptoKey {}
+
       export class HashingContext {
         static HashType = { HASH_MD5: 0, HASH_SHA1: 1, HASH_SHA256: 2 }
         start() { return 0 }

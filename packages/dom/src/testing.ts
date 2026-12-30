@@ -150,6 +150,7 @@ const POINTER: Omit<PointerHostEvent, 'type' | 'target'> = {
 export class FakeHost implements ElementHost {
   readonly batch = new MirrorBatch()
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
+  onBackdrop: ElementHost['onBackdrop'] = null
   onWindowBlur: (() => void) | null = null
   onWindowFocus: (() => void) | null = null
   isWindowFocused = true
@@ -162,6 +163,7 @@ export class FakeHost implements ElementHost {
   /** `id property` to value. Without an entry the inline style answers. */
   readonly computed = new Map<string, string>()
   readonly texts = new Map<NodeId, TextControlState>()
+  readonly backdrops = new Map<number, { texture: object; width: number; height: number }>()
   readonly textures = new Map<NodeId, object>()
   readonly controls = new Map<NodeId, object>()
   readonly topLayer: { id: NodeId; kind: TopLayerKind }[] = []
@@ -278,6 +280,10 @@ export class FakeHost implements ElementHost {
   hideTopLayer(id: NodeId): void {
     const at = this.topLayer.findIndex((entry) => entry.id === id)
     if (at >= 0) this.topLayer.splice(at, 1)
+  }
+  setBackdrop(id: number, texture: object | null, width: number, height: number): void {
+    if (texture) this.backdrops.set(id, { texture, width, height })
+    else this.backdrops.delete(id)
   }
   setTexture(id: NodeId, texture: object | null): void {
     this.put(this.textures, id, texture)
