@@ -214,7 +214,7 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
       host.dispose()
       assert.deepEqual(flushQueue().errors, ['of a task'])
       host.queueTask(() => log.push('late'))
-      assert.deepEqual([flushQueue().errors, log.splice(0), names()], [[], ['a', 'b', 'late'], ['set_event_listener', 'queue_free']])
+      assert.deepEqual([flushQueue().errors, log.splice(0), names()], [[], ['a', 'b', 'late'], ['set_event_listener', 'set_backdrop_listener', 'queue_free']])
     }
   })
 
@@ -236,7 +236,7 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     host.dispose()
     host.batch.createElement(1, 'div')
     host.flush()
-    assert.deepEqual(names(), ['set_event_listener', 'queue_free'])
+    assert.deepEqual(names(), ['set_event_listener', 'set_backdrop_listener', 'queue_free'])
     assert.throws(() => host.getRect(1), /disposed/)
   })
 
