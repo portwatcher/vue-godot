@@ -786,7 +786,9 @@ impl Engine {
         let own = slot.style.layout.size.width;
         if self.is_block_in_line(child) && own.is_auto() && slot.flags & flag::REPLACED == 0 && space.is_finite() && room != AvailableSpace::MinContent {
             let limit = |v: LengthPercentageAuto| v.resolve_to_option(line.unwrap_or(0.0), |h, b| self.calcs.borrow().resolve(h, b));
-            let limits = (limit(slot.style.layout.max_size.width.into()), limit(slot.style.layout.min_size.width.into()));
+            // A keyword as a limit is a length there.
+            let style = self.box_style(child as usize);
+            let limits = (limit(style.max_size.width), limit(style.min_size.width));
             let width = space.min(limits.0.unwrap_or(f32::INFINITY)).max(limits.1.unwrap_or(0.0));
             let out = taffy::LayoutPartialTree::compute_child_layout(self, id, inputs(Some(width), AvailableSpace::Definite(width))).size;
             return Size { width: out.width + margin.left + margin.right, height: out.height + margin.top + margin.bottom };

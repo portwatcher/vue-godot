@@ -2638,3 +2638,18 @@ fn a_block_in_an_inline_element_has_its_lines_for_itself() {
     assert_eq!(page.rect(7), [0.0, 34.0, 300.0, 10.0]);
     assert_eq!(page.rect(8)[3], 10.0, "white space at the end makes no line");
 }
+
+#[test]
+fn a_block_in_an_inline_element_takes_a_keyword_as_its_limit() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "width: 300px"),
+        (2, 1, "a", "", ""),
+        (3, 2, "div", "", "min-width: max-content"),
+        (4, 3, "div", "", "width: 400px; height: 10px"),
+        (5, 1, "a", "", ""),
+        (6, 5, "div", "", "max-width: max-content"),
+        (7, 6, "div", "", "width: 80px; height: 10px"),
+    ]);
+    page.flush();
+    assert_eq!([page.rect(3)[2], page.rect(6)[2]], [400.0, 80.0]);
+}
