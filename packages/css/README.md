@@ -12,9 +12,9 @@ npm install @vue-godot/css
 ```
 
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
-`vuegodot_css`. Unpack `vuegodot-css-v0.0.18.zip` of the GitHub release
-[`vuegodot_css-v0.0.18`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.18) (Android arm64
-and x86_64, iOS device and simulator, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
+`vuegodot_css`. Unpack `vuegodot-css-v0.0.19.zip` of the GitHub release
+[`vuegodot_css-v0.0.19`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.19) (Android arm64
+and x86_64, iOS device and simulator, Linux x86_64, macOS universal, web, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
 npm install
@@ -42,7 +42,7 @@ Japanese and other text without spaces.
 
 ### Linux and web
 
-Releases have the libraries for Linux x86_64 and for the web since the one after 0.0.18.
+Releases have the libraries for Linux x86_64 and for the web since 0.0.19.
 
 - **Linux** needs glibc 2.35 or later, as Ubuntu 22.04 has. Fonts come from fontconfig through Godot.
 - **The web** needs an export with `variant/extensions_support` and `variant/thread_support`, as the JavaScript runtime does. A browser

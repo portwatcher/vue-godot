@@ -19,10 +19,10 @@ In a project of `vue-godot integrate`:
    npm install @vue-godot/webrtc @vue-godot/browser
    ```
 
-2. Add the native add-on `vuegodot_webrtc`: unpack `vuegodot-webrtc-v0.0.1.zip` of the GitHub release
-   [`vuegodot_webrtc-v0.0.1`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_webrtc-v0.0.1) into `addons/`, and
-   check it against `SHA256SUMS`, or [build it](#building-the-add-on). It has libraries for macOS (universal) and Android (arm64
-   and x86_64). The ones for Windows, Linux, iOS and the web are newer: until the next release, build them.
+2. Add the native add-on `vuegodot_webrtc`: unpack `vuegodot-webrtc-v0.0.2.zip` of the GitHub release
+   [`vuegodot_webrtc-v0.0.2`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_webrtc-v0.0.2) into `addons/`, and
+   check it against `SHA256SUMS`, or [build it](#building-the-add-on). It has libraries for macOS (universal), Windows and
+   Linux (x86_64), Android (arm64 and x86_64), iOS (not tried on an iPhone yet) and the web.
 3. Open the project once in the editor of Godot, or run `godot --headless --path . --import`. Godot then knows the add-on.
 4. For Android, turn on `permissions/internet` in the export preset.
 5. Run `npx vue-godot doctor`. It says when the add-on or one of its libraries is missing, and names export presets for platforms

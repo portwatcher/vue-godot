@@ -20,8 +20,8 @@ npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
 The native features need the add-on in `addons/vuegodot_desktop/`.
-Download `vuegodot-desktop-v0.0.8.zip` from the
-[`vuegodot_desktop-v0.0.8`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.8)
+Download `vuegodot-desktop-v0.0.9.zip` from the
+[`vuegodot_desktop-v0.0.9`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.9)
 GitHub release (check it against the release's `SHA256SUMS`) and unpack it
 into `addons/`, or build it with `npm run build:native --workspace=packages/desktop`
 in this repository. Without it these features report `missing-plugin`;
@@ -30,7 +30,7 @@ everything else works.
 | `@vue-godot/desktop` | Native add-on |
 | --- | --- |
 | 0.0.8 | `vuegodot_desktop-v0.0.7` (its `get_version()` says 0.0.8, the version of the package that it was built from) |
-| 0.0.9 to 0.0.12 | `vuegodot_desktop-v0.0.8` (its `get_version()` says 0.0.9; the first with the list of microphones, and on macOS with input before the next frame and file dialogs that end with a hidden main window) |
+| 0.0.9 to 0.0.12 | `vuegodot_desktop-v0.0.9` (its `get_version()` says 0.0.12; the first with a library for Linux) or `vuegodot_desktop-v0.0.8` (its `get_version()` says 0.0.9; the first with the list of microphones, and on macOS with input before the next frame and file dialogs that end with a hidden main window) |
 
 With an older add-on `@vue-godot/desktop` reports the features that add-on
 lacks (for example `microphone-list` and `input-before-frame`) as not available
@@ -180,7 +180,7 @@ capture and a real microphone need a person and are not in this check.
 
 ## Linux
 
-The Linux x86_64 build of the add-on (`native/src/linux/`) is in releases after 0.0.8. It needs glibc 2.35 or later, as Ubuntu 22.04
+The Linux x86_64 build of the add-on (`native/src/linux/`) is in releases since 0.0.9. It needs glibc 2.35 or later, as Ubuntu 22.04
 has. It opens the libraries of the system at run time: where one is missing, only its features are not there.
 
 | Feature | Needs | Behavior |
