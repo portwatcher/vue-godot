@@ -95,12 +95,13 @@
     }
 
     listen(key, channel) {
-      const entry = { channel, waiting: [], waitingBytes: 0, isEnding: false, queued: 0, sent: 0, sentMessages: 0, receivedMessages: 0, received: 0 }
+      const entry = { channel, waiting: [], waitingBytes: 0, isOpen: false, isEnding: false, queued: 0, sent: 0, sentMessages: 0, receivedMessages: 0, received: 0 }
       this.channels.set(key, entry)
       channel.binaryType = 'arraybuffer'
       // The JavaScript part of the package opens a channel of the other side itself.
       let isKnown = key % 2 === 1
       const open = () => {
+        entry.isOpen = true
         if (!isKnown) this.tell({ type: 'channelOpen', key, stream: channel.id })
         isKnown = true
       }
@@ -124,7 +125,8 @@
 
     send(key, isBinary, bytes) {
       const entry = this.channels.get(key)
-      if (entry?.channel.readyState !== 'open') return
+      // What comes while it is not open yet waits: `lookAtChannels` tries again.
+      if (!entry || entry.channel.readyState === 'closing' || entry.channel.readyState === 'closed') return
       entry.waiting.push({ data: isBinary ? bytes : decoder.decode(bytes), size: bytes.length })
       entry.waitingBytes += bytes.length
       entry.queued += bytes.length
@@ -148,6 +150,12 @@
     /** Once for each frame. The browser tells how much waits, but not each change. */
     lookAtChannels() {
       for (const [key, entry] of this.channels) {
+        if (entry.waiting.length > 0) this.empty(entry)
+        // Chrome 159 does this now and then to a channel that is open, and then it takes no message any more.
+        if (entry.isOpen && entry.channel.readyState === 'connecting') {
+          entry.isOpen = false
+          console.warn(`[vuegodot_webrtc] the browser no longer sends on the open channel "${entry.channel.label}"`)
+        }
         const sent = entry.queued - entry.waitingBytes - entry.channel.bufferedAmount
         if (sent > entry.sent) this.tell({ type: 'channelSent', key, bytes: sent - entry.sent })
         entry.sent = Math.max(sent, entry.sent)

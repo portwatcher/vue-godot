@@ -202,21 +202,38 @@ export class Session {
   }
 }
 
+/** A fault of Chrome, see `stuck` in chrome.html. The connection counts for nothing then. */
+class ChromeIsStuck extends Error {}
+
 export function withChrome(
   run: (session: Session) => Promise<unknown>,
   configuration?: GodotRTCConfiguration,
   hideNames?: boolean,
   batch?: number,
 ): () => Promise<unknown> {
-  return async () => {
+  const once = async () => {
     await chrome('open')
     const session = new Session(configuration, hideNames, batch)
     const carrying = session.carry()
     try {
       // An error on the way of the candidates ends the test too.
       return await Promise.race([run(session), carrying.then(() => new Promise(() => undefined))])
+    } catch (error) {
+      const stuck = await chrome<string[]>('stuck').catch(() => [])
+      if (stuck.length > 0) throw new ChromeIsStuck(`${(error as Error).message}, and Chrome cannot send on ${stuck.join()}`)
+      throw error
     } finally {
       session.end()
+    }
+  }
+  return async () => {
+    for (let again = 2; ; again--) {
+      try {
+        return await once()
+      } catch (error) {
+        if (!(error instanceof ChromeIsStuck) || again === 0) throw error
+        console.log(`[runtime-suite] once more: ${error.message}`)
+      }
     }
   }
 }

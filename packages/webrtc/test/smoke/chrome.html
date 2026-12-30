@@ -7,7 +7,7 @@
   const canvas = document.getElementById('canvas')
   const context = canvas.getContext('2d', { alpha: false })
   const FRAMES = 30
-  let pc, channel, sound, picture, events, audio, mouth, hearing, greeting, flooded
+  let pc, channel, all, sound, picture, events, audio, mouth, hearing, greeting, flooded
   /** `flash` is for a person: white while a beep lasts, once in a second. `nothing` has no beep. */
   let pattern = 'beeps'
 
@@ -88,6 +88,7 @@
 
   function listen(target) {
     channel = target
+    all.push(channel)
     channel.binaryType = 'arraybuffer'
     channel.onopen = () => events.push(['open', target.label])
     channel.onclose = () => events.push(['close', channel.label])
@@ -99,9 +100,7 @@
     }
   }
 
-  /** In `ondatachannel` a channel can still be on its way to `open`, and does not take a message then. */
   function greet(target) {
-    if (target.readyState === 'connecting') return target.addEventListener('open', () => greet(target), { once: true })
     for (const text of greeting) target.send(text)
   }
 
@@ -109,6 +108,7 @@
     open() {
       pc?.close()
       events = []
+      all = []
       greeting = []
       pc = new RTCPeerConnection()
       pc.onicecandidate = ({ candidate }) => candidate && events.push(['candidate', candidate.toJSON()])
@@ -149,6 +149,14 @@
     async channels() {
       const lines = [...(await pc.getStats()).values()].filter(({ type }) => type === 'data-channel')
       return lines.map(({ label, state, messagesSent, messagesReceived }) => ({ label, state, messagesSent, messagesReceived }))
+    },
+    /**
+     * Chrome 159 now and then takes an open channel for `connecting` from then on, and refuses to send. Its statistics
+     * still say `open`. It happens between two pages of Chrome too.
+     */
+    async stuck() {
+      const lines = [...(await pc.getStats()).values()].filter(({ type, state }) => type === 'data-channel' && state === 'open')
+      return all.filter(({ readyState, label }) => readyState === 'connecting' && lines.some((line) => line.label === label)).map(({ label }) => label)
     },
     sendText(text) {
       channel.send(text)
