@@ -26,6 +26,8 @@ fn visit(page: &mut Page, classes: &[&str], next: &mut u32, round: usize) {
         while page.engine.next_event().is_some() {
             page.engine.answer(false);
         }
+        // The surface takes these every frame too. Nobody else empties the queue.
+        while page.engine.backdrops.next().is_some() {}
     }
     page.engine.remove(first);
     page.flush();
