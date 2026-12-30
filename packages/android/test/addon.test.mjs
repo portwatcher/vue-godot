@@ -13,3 +13,10 @@ test('the exported app gets the libraries that the add-on was built with', () =>
   assert.ok(built.length > 0)
   assert.deepEqual(exported.sort(), built.sort())
 })
+
+test('a library of one service has the version that the add-on was built with', () => {
+  const built = [...read('native/build.gradle.kts').matchAll(/^\s*compileOnly\("([^"]+)"\)/gm)].map((match) => match[1])
+  const plugin = read('addon/vuegodot_android/plugin.gd')
+  const exported = [...plugin.matchAll(/_LIBRARIES: Array\[String\] = \[(.*?)\]/g)].flatMap((list) => [...list[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]))
+  assert.deepEqual(exported.sort(), built.filter((library) => !library.startsWith('org.godotengine:')).sort())
+})

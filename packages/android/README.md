@@ -79,7 +79,8 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | `getNetworkState()`, `onNetworkChange()` | `@vue-godot/device/network` | `ConnectivityManager` |
 | `hapticFeedback()` | `@vue-godot/device/haptics` | `performHapticFeedback()`; no `VIBRATE` permission |
 | `startSensor()` | `@vue-godot/device/sensors` | Gyroscope and game rotation vector |
-| `showNativeNotification()`, `cancelNativeNotification()`, `setNotificationChannel()` | `@vue-godot/device/system` | `NotificationManager`; no remote push |
+| `showNativeNotification()`, `cancelNativeNotification()`, `setNotificationChannel()` | `@vue-godot/device/system` | `NotificationManager` |
+| `getPushToken()`, `onPushMessage()`, `onPushOpened()`, `onPushTokenChange()` | `@vue-godot/device/push` | Firebase Cloud Messaging |
 
 Without the add-on in the APK each service reports `missing-plugin`.
 
@@ -94,6 +95,8 @@ Without the add-on in the APK each service reports `missing-plugin`.
 | `vue_godot_android/services/notifications` | Adds `POST_NOTIFICATIONS`. Default off |
 | `vue_godot_android/services/network_state` | Adds `ACCESS_NETWORK_STATE`. Default off |
 | `vue_godot_android/services/video` | Adds the libraries `media3-exoplayer` and `media3-exoplayer-hls`. No permission. Default off |
+| `vue_godot_android/services/push` | Adds `firebase-messaging` with the permissions that it brings, and its service. Turn on `services/notifications` too. Default off |
+| `vue_godot_android/push/google_services` | The `google-services.json` of the Firebase project. It must have the package name of the export preset |
 | `vue_godot_android/notifications/icon` | A white PNG with transparency for the status bar. Default: a bell |
 
 The export plugin writes one intent filter for each entry and stops the export with
@@ -363,6 +366,24 @@ onBeforeUnmount(() => camera.value?.stop())
 
 - When the user changes the wallpaper colors while the app runs, Android starts the
   activity again and Godot's Android template ends the app. Store what must survive.
+
+## Push Messages
+
+```ts
+import { getPushToken, onPushOpened, onPushTokenChange } from '@vue-godot/device/push'
+
+onPushOpened(({ data }) => openPage(data))
+onPushTokenChange(sendToServer)
+if ((await requestDevicePermission('notifications')) === 'granted') await sendToServer(await getPushToken())
+```
+
+- The export plugin reads the `google-services.json` and writes the four values that Firebase needs.
+  Google's Gradle plugin is not necessary.
+- While the app is behind, Firebase shows a message with a `notification` itself. The add-on shows all
+  others that have a `title` or a `message` in their `data`, as Expo's push service sends them, also while
+  the app does not run. `channelId` names the channel; without a known one it is the channel `default`.
+- `onPushMessage()` runs only while the app runs.
+- Not yet checked on a phone.
 
 ## Finding Faults
 

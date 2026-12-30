@@ -18,6 +18,7 @@
 #import "network_watch.h"
 #import "notifications.h"
 #import "permissions.h"
+#import "push_tokens.h"
 #import "secure_store.h"
 #import "video_player.h"
 #import "window_insets.h"
@@ -83,6 +84,7 @@ struct VueGodotIos::Services {
 	VGIFileExchange *files = nil;
 	VGIPermissions *permissions = nil;
 	VGIDownloads *downloads = nil;
+	VGIPushTokens *push = nil;
 	VGIAudioSession *audio = nil;
 	VGIMicrophoneCapture *microphone = nil;
 	VGICameraStream *camera = nil;
@@ -101,7 +103,7 @@ void VueGodotIos::listen_for_links() {
 		on_singleton(^(VueGodotIos *object) { object->emit_signal("events_pending"); });
 	}];
 	links = [[VGIAppLinks alloc] initWithLater:link_from(@"link")];
-	notifications = [[VGINotifications alloc] initWithOpened:link_from(@"notification")];
+	notifications = [[VGINotifications alloc] initWithOpened:link_from(@"notification") pushed:each(@"push-message") pushOpened:each(@"push-opened")];
 }
 
 VueGodotIos::VueGodotIos() :
@@ -117,6 +119,7 @@ VueGodotIos::VueGodotIos() :
 	services.files = [[VGIFileExchange alloc] initWithReport:reply(@"files")];
 	services.permissions = [[VGIPermissions alloc] initWithReport:reply(@"permission")];
 	services.downloads = [[VGIDownloads alloc] initWithProgress:latest(@"download-progress") report:reply(@"download")];
+	services.push = [[VGIPushTokens alloc] initWithReport:reply(@"push-token")];
 	services.audio = [[VGIAudioSession alloc] initWithFocus:each(@"audio-focus") route:each(@"audio-route")];
 	services.network = [[VGINetworkWatch alloc] initWithReport:latest(@"network")];
 	services.sensors = [VGIMotionSensors new];
@@ -395,6 +398,10 @@ void VueGodotIos::cancel_notification(const String &id) {
 	[notifications cancel:text(id)];
 }
 
+void VueGodotIos::request_push_token() {
+	[services_->push request];
+}
+
 void VueGodotIos::start_download(int64_t id, const String &json) {
 	[services_->downloads start:id options:options(json)];
 }
@@ -454,6 +461,7 @@ void VueGodotIos::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("setNotificationChannel", "options"), &VueGodotIos::set_notification_channel);
 	ClassDB::bind_method(D_METHOD("showNotification", "options"), &VueGodotIos::show_notification);
 	ClassDB::bind_method(D_METHOD("cancelNotification", "id"), &VueGodotIos::cancel_notification);
+	ClassDB::bind_method(D_METHOD("requestPushToken"), &VueGodotIos::request_push_token);
 	ClassDB::bind_method(D_METHOD("startDownload", "id", "options"), &VueGodotIos::start_download);
 	ClassDB::bind_method(D_METHOD("cancelDownload", "id"), &VueGodotIos::cancel_download);
 

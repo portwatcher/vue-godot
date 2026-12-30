@@ -22,6 +22,7 @@ export const MOBILE_FEATURES = [
   'haptics',
   'sensors',
   'notifications',
+  'push',
 ] as const
 
 export type MobileFeature = (typeof MOBILE_FEATURES)[number]
@@ -39,6 +40,8 @@ const SERVICES: Partial<Record<MobileFeature, { service: MobileService; permissi
   video: { service: 'video' },
   network: { service: 'network_state' },
   notifications: { service: 'notifications', permission: 'notifications' },
+  // Android: Firebase is a library that the export adds.
+  push: { service: 'push' },
 }
 
 export function createMobileStatus({ os, packageName, pluginName, native, setup }: MobileDescription): MobileStatus {

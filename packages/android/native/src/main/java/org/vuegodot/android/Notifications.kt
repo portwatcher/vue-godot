@@ -10,7 +10,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import org.json.JSONObject
 
-/** Notifications of the app itself; there is no remote push. */
+/** Notifications of the app itself, and the ones of messages that Firebase leaves to the app. */
 internal class Notifications(private val context: Context) {
     private val manager = NotificationManagerCompat.from(context)
 
@@ -29,24 +29,44 @@ internal class Notifications(private val context: Context) {
     }
 
     /** `{ id, channel, title, body, openUrl }`; false when the user has turned notifications off. */
-    @SuppressLint("MissingPermission")
     fun show(options: JSONObject): Boolean {
-        if (!manager.areNotificationsEnabled()) return false
-        val id = options.getString("id")
         val url = options.optString("openUrl")
-        val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent()
+        val open = openApp()
         if (url.isNotEmpty()) NotificationMark.put(context, open.setAction(Intent.ACTION_VIEW).setData(Uri.parse(url)))
+        return post(options.getString("id"), options.getString("channel"), options.getString("title"), options.optString("body"), open)
+    }
+
+    /** In `channel`, or in the default one when the app has not made that. */
+    fun showPush(message: PushMessage, channel: String) {
+        val known = channel.isNotEmpty() && manager.getNotificationChannelCompat(channel) != null
+        if (!known && manager.getNotificationChannelCompat(DEFAULT_CHANNEL) == null) {
+            setChannel(JSONObject(mapOf("id" to DEFAULT_CHANNEL, "name" to "Notifications")))
+        }
+        // An action of its own: Android would only bring a running app to the front for the one of the launcher.
+        val open = PushMessage.put(context, openApp().setAction(PUSH_ACTION), message)
+        post(message.id, if (known) channel else DEFAULT_CHANNEL, message.title, message.body, open)
+    }
+
+    fun cancel(id: String) = manager.cancel(id, 0)
+
+    private fun openApp() = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent()
+
+    @SuppressLint("MissingPermission")
+    private fun post(id: String, channel: String, title: String, body: String, open: Intent): Boolean {
+        if (!manager.areNotificationsEnabled()) return false
         // The id keeps the targets of two notifications apart.
         val target = PendingIntent.getActivity(context, id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val body = options.optString("body")
-        val notification = NotificationCompat.Builder(context, options.getString("channel"))
+        val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.vuegodot_notification)
-            .setContentTitle(options.getString("title")).setContentText(body)
+            .setContentTitle(title).setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(target).setAutoCancel(true).build()
         manager.notify(id, 0, notification)
         return true
     }
 
-    fun cancel(id: String) = manager.cancel(id, 0)
+    private companion object {
+        const val DEFAULT_CHANNEL = "default"
+        const val PUSH_ACTION = "org.vuegodot.android.PUSH"
+    }
 }

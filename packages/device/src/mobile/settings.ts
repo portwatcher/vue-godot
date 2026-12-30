@@ -6,7 +6,7 @@ export interface DeepLinkSettings {
 }
 
 /** Services that are off until the project turns them on. */
-export type MobileService = 'camera' | 'microphone' | 'network_state' | 'notifications' | 'video'
+export type MobileService = 'camera' | 'microphone' | 'network_state' | 'notifications' | 'push' | 'video'
 
 /** Can the phone open the app with an address that starts with `prefix`? */
 export function isDeepLinkConfigured(prefix: string, settings: DeepLinkSettings): boolean {

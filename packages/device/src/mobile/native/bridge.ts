@@ -408,6 +408,10 @@ export function createMobileNative(os: string, singletonName: string) {
     cancelNotification(id: string): void {
       call('cancelNotification', id)
     },
+    /** The answer is the event `push-token`, which also comes when the token changes. */
+    requestPushToken(): void {
+      call('requestPushToken')
+    },
     startDownload(id: number, request: { url: string; key: string; path: string; title: string }): void {
       call('startDownload', id, JSON.stringify(request))
     },

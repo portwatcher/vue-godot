@@ -14,6 +14,7 @@ export type CoreDeviceCapabilityName =
   | 'media-devices'
   | 'notifications'
   | 'permissions'
+  | 'push'
   | 'clipboard'
   | 'haptics'
   | 'insets'

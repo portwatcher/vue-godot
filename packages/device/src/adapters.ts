@@ -3,6 +3,7 @@ import type {
   PluginBackedDeviceAdapter,
 } from './types.js'
 import type { DownloadsAdapter } from './downloads.js'
+import type { PushAdapter } from './push.js'
 import type { VideoAdapter } from './video.js'
 
 export interface DevicePermissionDescriptor {
@@ -538,6 +539,7 @@ export type DeviceAdapter =
   | NetworkAdapter
   | NotificationAdapter
   | PermissionAdapter
+  | PushAdapter
   | SecureStorageAdapter
   | ShareAdapter
   | SystemAdapter

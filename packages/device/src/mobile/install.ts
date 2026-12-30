@@ -18,6 +18,7 @@ import { createNetwork } from './services/network.js'
 import { createNotifications } from './services/notifications.js'
 import type { MobileServicePart } from './services/part.js'
 import { createPermissions } from './services/permissions.js'
+import { createPush } from './services/push.js'
 import { createSecureStorage } from './services/secure-storage.js'
 import { createSensors } from './services/sensors.js'
 import { createSystem } from './services/system.js'
@@ -67,6 +68,7 @@ function connectServices(platform: MobilePlatform, storageName: string): () => v
     createHaptics(platform),
     createSensors(platform),
     createNotifications(platform),
+    createPush(platform),
   ]
   const events = createNativeEventSource(platform)
   events.on('link', (data) => {

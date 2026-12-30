@@ -23,9 +23,9 @@ For Android there is `vuegodot_android`, an Android plugin (AAR) with an export
 plugin that writes the manifest entries. [`@vue-godot/android`](../packages/android/README.md)
 registers it as the `browser-session`, `deep-links`, `secure-storage`, `insets`, `back`,
 `files`, `share`, `permissions`, `microphone-capture`, `media-devices` (the microphone), `audio-session`, `system`,
-`network`, `haptics`, `sensors`, `notifications`, `camera` and `video` adapter. It needs a Gradle
+`network`, `haptics`, `sensors`, `notifications`, `push`, `camera` and `video` adapter. It needs a Gradle
 export; without the add-on in the APK these report `missing-plugin`. Camera, microphone,
-notifications, network state and video are off until a project setting turns them on.
+notifications, push, network state and video are off until a project setting turns them on.
 Geolocation is not in it.
 
 For iOS the add-on `vuegodot_ios` has the same services, with Objective-C++ libraries in
@@ -110,6 +110,7 @@ Current first-party contracts:
 | `media-devices` | `MediaDevicesAdapter` | `navigator.mediaDevices.getUserMedia()`, `enumerateDevices()` and `MediaStream` subset |
 | `notifications` | `NotificationAdapter` | `Notification` and direct `@vue-godot/device/system` helper |
 | `permissions` | `PermissionAdapter` | `navigator.permissions.query()` adapter-first lookup, `Notification.requestPermission()`, `requestDevicePermission()` |
+| `push` | `PushAdapter` | `getPushToken()`, `onPushMessage()`, `onPushOpened()` from `@vue-godot/device/push`; Firebase in `@vue-godot/android`, APNs in `@vue-godot/ios` |
 | `share` | `ShareAdapter` | Direct `@vue-godot/device/system` helper |
 | `secure-storage` | `SecureStorageAdapter` | `getSecureItem()` / `setSecureItem()` / `removeSecureItem()`; macOS Keychain implementation in `@vue-godot/desktop`, Android Keystore in `@vue-godot/android`, iOS Keychain in `@vue-godot/ios` |
 | `browser-session` | `BrowserSessionAdapter` | `openBrowserSession()` / `openInAppBrowser()` from `@vue-godot/device/browser-session` |

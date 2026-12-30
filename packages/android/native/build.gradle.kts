@@ -38,5 +38,7 @@ dependencies {
     // Only the apps that turn on videos get it.
     compileOnly("androidx.media3:media3-exoplayer:1.9.0")
     compileOnly("androidx.media3:media3-exoplayer-hls:1.9.0")
+    // Only the apps that turn on push get it.
+    compileOnly("com.google.firebase:firebase-messaging:25.0.1")
     testImplementation("junit:junit:4.13.2")
 }
