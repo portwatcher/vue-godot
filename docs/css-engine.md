@@ -56,6 +56,9 @@ library through the shipped `.gdextension`, and sends real input events. It does
 web export, next to the JavaScript runtime. The Rust standard library is built again for the web, because the one of Rust has no
 threads, and only the entry function of the module is visible.
 
+The tools that compare pages with Chrome also work on a Linux computer without a screen: `xvfb-run -a npm run parity …`. The choice
+of a system font has no part for Linux.
+
 ### Fonts and lines
 
 - A family can have several files, each with its `unicode-range`. The engine splits a text into parts by file.
@@ -99,6 +102,10 @@ threads, and only the entry function of the module is visible.
   `text-underline-offset`. It has whole pixels of the screen, by the rules of Chrome.
 - When the file for a weight is bold already, the engine draws no second bold over it. For a weight without a file of its own it takes
   the bold file, as Chrome does.
+- A block in an inline element, such as `<a><div>…</div></a>`, has its lines for itself and fills their width. The inline element stays one
+  element around it, with its own background only on its text. The margins of the block do not collapse.
+- `height: 100%` of a box in a line, such as an icon in a bar, counts from the block around the line when that has a height.
+- An `inline-block` stands on its last line. A block in it that clips or scrolls counts with its bottom edge, as in Chrome.
 - The background, border and padding of an inline element belong to its lines: the first line has the left edge and the last one has the
   right edge (`box-decoration-break: slice`). `position: relative` moves its content without a new layout.
 
@@ -106,6 +113,9 @@ threads, and only the entry function of the module is visible.
 
 - `list-style-type` knows `none`, `disc`, `circle`, `square`, the number styles of the counters and a text in quotes; `list-style-position` is `outside` or
   `inside`. The marker has the font and the colour of the item, or those of the rules for `::marker` (`color`, `font`, `line-height`).
+- `width` and `height` of an `<svg>` are also its natural size, so a drawing whose style says `inherit` or `auto` keeps it. Without them the
+  `viewBox` gives the ratio.
+- A text field, a `<textarea>` and a `<select>` fill a grid area and the space between two insets, as in Chrome.
 - `summary` has the triangle of Chrome (`disclosure-closed`, `disclosure-open`). A closed `details` shows only its first `summary`
   and hides its own text too. Chrome moves this `summary` to the top, and writes "Details" where there is none. Both are missing here.
 - Numbers follow `start` and `reversed` of `ol` and `value` of `li`.
@@ -775,7 +785,8 @@ the first took 23 ms).
 
 ## Known gaps of the prototype
 
-- **Paint**: background pictures by address, double and 3D borders, group opacity, inset
+- **Layout**: `float`. A box that floats is a block below the content before it.
+- **Paint**: background pictures by address, triangles made of the borders of an empty box, double and 3D borders, group opacity, inset
   blur, `backdrop-filter`, `filter` other than `blur()` of a picture, and `clip-path` other than `polygon()`.
   `backdrop-filter` draws nothing on purpose: Godot has to copy the screen for each such element in every frame. On an
   Android emulator one panel took about 0.5 ms and four took 2 to 4 ms of processor time (the graphics chip was not measured).

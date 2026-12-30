@@ -52,8 +52,8 @@ export function bundle(entry, outfile, format = 'cjs', alias = {}) {
 
 const libraries = (platform) => new RegExp(`\\.${platform}\\.|^(?!lib)`)
 /** The computer that runs this: its platform and architecture as in the names of the libraries. */
-const HERE = process.platform === 'win32' ? { platform: 'windows', arch: 'x86_64' } : { platform: 'macos', arch: 'arm64' }
-const libraryEnd = (platform, arch) => ({ macos: 'dylib', windows: `${arch}.dll`, android: `${arch}.so` })[platform]
+const HERE = { win32: { platform: 'windows', arch: 'x86_64' }, linux: { platform: 'linux', arch: 'x86_64' } }[process.platform] ?? { platform: 'macos', arch: 'arm64' }
+const libraryEnd = (platform, arch) => ({ macos: 'dylib', windows: `${arch}.dll`, linux: `${arch}.so`, android: `${arch}.so` })[platform]
 
 /**
  * A Godot project with the runtime, the engine and one script. Returns the size of the script.
@@ -79,7 +79,7 @@ export async function createProject(entry, { platform = HERE.platform, arch = HE
     const keep = [libraries(HERE.platform), libraries(platform)]
     fs.cpSync(folder, addon, { recursive: true, filter: (file) => !file.includes(`${path.sep}bin${path.sep}`) || file.includes('.framework') || keep.some((rule) => rule.test(path.basename(file))) })
     const descriptor = path.join(addon, `${name}.gdextension`)
-    fs.writeFileSync(descriptor, fs.readFileSync(descriptor, 'utf8').replace(/^(macos|windows|android)\.debug.*$/gm, (line) => line.replace(/template_debug/g, 'template_release')))
+    fs.writeFileSync(descriptor, fs.readFileSync(descriptor, 'utf8').replace(/^(macos|windows|linux|android)\.debug.*$/gm, (line) => line.replace(/template_debug/g, 'template_release')))
   }
   fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), all.map(([, name]) => `res://addons/${name}/${name}.gdextension\n`).join(''))
   fs.writeFileSync(path.join(project, 'project.godot'), `config_version=5\n[application]\nconfig/name="dom bench"\nrun/main_scene="res://main.tscn"\n[internationalization]\nlocale/include_text_server_data=true\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\ntextures/vram_compression/import_etc2_astc=true\nenvironment/defaults/default_clear_color=Color(1, 1, 1, 1)\n${settings}`)

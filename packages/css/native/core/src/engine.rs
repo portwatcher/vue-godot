@@ -1360,9 +1360,9 @@ impl Engine {
             // The size of a text control does not come from a picture.
             _ if self.nodes[node as usize].control.is_some() => None,
             (Some(natural), ..) if !self.shows_alt(node) => ratio(natural.width, natural.height),
-            // The view box of a drawing says more than its attributes.
-            _ if self.is_drawing(node) && self.view_box(node).is_some() => self.view_box(node).and_then(|b| ratio(b[2], b[3])),
             (_, Some(w), Some(h)) => ratio(w, h),
+            // The view box of a drawing helps out where an attribute is missing.
+            _ if self.is_drawing(node) => self.view_box(node).and_then(|b| ratio(b[2], b[3])),
             _ => None,
         };
         [width, height, ratio]
@@ -1464,7 +1464,14 @@ impl Engine {
                 style.outline_color = style.text.color;
             }
         }
-        if style.layout.aspect_ratio.is_none() {
+        // A picture out of the flow that has two sizes of its own needs no ratio, and Taffy would carry `max-width` over to
+        // its height. Percentages count from a known height there.
+        let sized = style.layout.position.is_out_of_flow()
+            && [style.layout.size.width, style.layout.size.height].iter().all(|v| {
+                let raw = v.into_raw();
+                raw.tag() == taffy::CompactLength::LENGTH_TAG || raw.uses_percentage()
+            });
+        if style.layout.aspect_ratio.is_none() && !sized {
             style.layout.aspect_ratio = hints[2];
         }
         if pseudo == 0 && self.element(node).is_some_and(|e| e.tag == self.names.progress) {
@@ -1474,7 +1481,10 @@ impl Engine {
             style.plain |= inline.is_some_and(|l| l.iter().any(looks))
                 || decls.iter().enumerate().any(|(index, (list, _))| by_page(index) && list.iter().any(looks));
         }
-        style.layout.item_is_replaced = replaced;
+        // Controls fill the area of a grid and the space between two insets as other boxes do, and pictures keep their size.
+        let fills = style.layout.position.is_out_of_flow() || parent.layout.display == Display::Grid;
+        let control = self.nodes[node as usize].control.is_some();
+        style.layout.item_is_replaced = replaced && !(fills && control);
         style.layout.item_is_compressible_replaced = replaced;
         let blockified = matches!(parent.layout.display, Display::Flex | Display::Grid) || is_root;
         style::finish(&mut style, blockified, self.pixel_ratio);
@@ -1735,7 +1745,7 @@ impl Engine {
                     let visible = |e: &Engine, run: &[NodeId]| {
                         run.iter().any(|n| {
                             let s = &e.nodes[*n as usize];
-                            s.kind != Kind::Text || s.style.text.preserve || s.text.as_deref().is_some_and(|t| !t.trim().is_empty())
+                            s.kind != Kind::Text || s.text.as_deref().is_some_and(|t| !t.trim().is_empty() || s.style.text.preserve && !t.is_empty())
                         })
                     };
                     let mut flush = |e: &mut Engine, run: &mut Vec<NodeId>, boxes: &mut Vec<NodeId>| {
