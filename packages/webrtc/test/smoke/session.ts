@@ -202,8 +202,8 @@ export class Session {
   }
 }
 
-/** A fault of Chrome, see `stuck` in chrome.html. The connection counts for nothing then. */
-class ChromeIsStuck extends Error {}
+/** A fault of Chrome, see `lost` in chrome.html. The connection counts for nothing then. */
+class LostByChrome extends Error {}
 
 export function withChrome(
   run: (session: Session) => Promise<unknown>,
@@ -219,8 +219,8 @@ export function withChrome(
       // An error on the way of the candidates ends the test too.
       return await Promise.race([run(session), carrying.then(() => new Promise(() => undefined))])
     } catch (error) {
-      const stuck = await chrome<string[]>('stuck').catch(() => [])
-      if (stuck.length > 0) throw new ChromeIsStuck(`${(error as Error).message}, and Chrome cannot send on ${stuck.join()}`)
+      const lost = await chrome<string[]>('lost').catch(() => [])
+      if (lost.length > 0) throw new LostByChrome(`${(error as Error).message}, and Chrome did not send all on ${lost.join()}`)
       throw error
     } finally {
       session.end()
@@ -231,7 +231,7 @@ export function withChrome(
       try {
         return await once()
       } catch (error) {
-        if (!(error instanceof ChromeIsStuck) || again === 0) throw error
+        if (!(error instanceof LostByChrome) || again === 0) throw error
         console.log(`[runtime-suite] once more: ${error.message}`)
       }
     }

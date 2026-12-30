@@ -233,6 +233,7 @@ export template with threads, as the runtime does. Checked in headless Chrome on
 - There is no `getUserMedia()` of a package for the web yet. A track of your own with `connectAudio()` works.
 - Chrome 159 cannot start the data channels when it takes back an offer with video and a channel for one with only a channel. This
   happens in a plain page too. Let one side make the first offer.
+- The first message of a data channel waits for one frame: Chrome 158 loses now and then what a page sends as soon as it has a channel.
 - Chrome 159 now and then takes an open data channel for one that still connects, and no longer sends on it: 4 of about 16000 channels
   between two plain connections in one page, on a busy computer. The console has a warning then, and `bufferedAmount` keeps what waits. Open another channel.
 

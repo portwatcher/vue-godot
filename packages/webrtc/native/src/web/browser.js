@@ -95,7 +95,7 @@
     }
 
     listen(key, channel) {
-      const entry = { channel, waiting: [], waitingBytes: 0, isOpen: false, isEnding: false, queued: 0, sent: 0, sentMessages: 0, receivedMessages: 0, received: 0 }
+      const entry = { channel, waiting: [], waitingBytes: 0, isOpen: false, openedAt: Infinity, takesMessages: false, isEnding: false, queued: 0, sent: 0, sentMessages: 0, receivedMessages: 0, received: 0 }
       this.channels.set(key, entry)
       channel.binaryType = 'arraybuffer'
       // The JavaScript part of the package opens a channel of the other side itself.
@@ -105,7 +105,11 @@
         if (!isKnown) this.tell({ type: 'channelOpen', key, stream: channel.id })
         isKnown = true
       }
-      channel.onopen = open
+      channel.onopen = () => {
+        // Chrome can send this event again.
+        entry.openedAt = Math.min(entry.openedAt, performance.now())
+        open()
+      }
       channel.onmessage = ({ data }) => {
         // Chrome can give the first message before this event.
         open()
@@ -137,6 +141,7 @@
     /** Gives the browser as much as it takes. */
     empty(entry) {
       const { channel, waiting } = entry
+      if (!entry.takesMessages && waiting.length > 0) return
       let count = 0
       while (count < waiting.length && channel.readyState === 'open' && channel.bufferedAmount < MAX_BUFFERED) {
         const { data, size } = waiting[count++]
@@ -150,6 +155,9 @@
     /** Once for each frame. The browser tells how much waits, but not each change. */
     lookAtChannels() {
       for (const [key, entry] of this.channels) {
+        // Chrome 158 loses now and then what a page sends as soon as it has a channel, without an error: of 30150 messages 22 in
+        // `ondatachannel`, 3 in `onopen`, and none a frame later.
+        entry.takesMessages ||= performance.now() - entry.openedAt >= 16
         if (entry.waiting.length > 0) this.empty(entry)
         // Chrome 159 does this now and then to a channel that is open, and then it takes no message any more.
         if (entry.isOpen && entry.channel.readyState === 'connecting') {

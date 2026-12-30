@@ -7,7 +7,7 @@
   const canvas = document.getElementById('canvas')
   const context = canvas.getContext('2d', { alpha: false })
   const FRAMES = 30
-  let pc, channel, all, sound, picture, events, audio, mouth, hearing, greeting, flooded
+  let pc, channel, all, greeted, sound, picture, events, audio, mouth, hearing, greeting, flooded
   /** `flash` is for a person: white while a beep lasts, once in a second. `nothing` has no beep. */
   let pattern = 'beeps'
 
@@ -101,7 +101,10 @@
   }
 
   function greet(target) {
-    for (const text of greeting) target.send(text)
+    for (const text of greeting) {
+      greeted[target.label] = (greeted[target.label] ?? 0) + 1
+      target.send(text)
+    }
   }
 
   const calls = {
@@ -109,6 +112,7 @@
       pc?.close()
       events = []
       all = []
+      greeted = {}
       greeting = []
       pc = new RTCPeerConnection()
       pc.onicecandidate = ({ candidate }) => candidate && events.push(['candidate', candidate.toJSON()])
@@ -148,15 +152,19 @@
     },
     async channels() {
       const lines = [...(await pc.getStats()).values()].filter(({ type }) => type === 'data-channel')
-      return lines.map(({ label, state, messagesSent, messagesReceived }) => ({ label, state, messagesSent, messagesReceived }))
+      return lines.map(({ label, state, messagesSent, messagesReceived }) => {
+        // `null` when the page was never told about the channel.
+        const readyState = all.find((one) => one.label === label)?.readyState ?? null
+        return { label, state, readyState, messagesSent, messagesReceived }
+      })
     },
     /**
-     * Chrome 159 now and then takes an open channel for `connecting` from then on, and refuses to send. Its statistics
-     * still say `open`. It happens between two pages of Chrome too.
+     * The channels on which Chrome has sent less than this page gave it. Chrome 158 loses now and then what a page sends as soon
+     * as it has the channel, and 159 refuses it: both also between two plain connections in one page.
      */
-    async stuck() {
-      const lines = [...(await pc.getStats()).values()].filter(({ type, state }) => type === 'data-channel' && state === 'open')
-      return all.filter(({ readyState, label }) => readyState === 'connecting' && lines.some((line) => line.label === label)).map(({ label }) => label)
+    async lost() {
+      const lines = [...(await pc.getStats()).values()].filter(({ type }) => type === 'data-channel')
+      return lines.filter(({ label, messagesSent }) => messagesSent < (greeted[label] ?? 0)).map(({ label }) => label)
     },
     sendText(text) {
       channel.send(text)
