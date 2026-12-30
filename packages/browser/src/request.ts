@@ -43,16 +43,19 @@ function resolveRequestUrl(input: string): string {
   return url.href
 }
 
-export class GodotRequest extends GodotBody {
+interface RequestParts {
   readonly method: string
   readonly url: string
-  readonly signal?: GodotAbortSignal
+  readonly signal: GodotAbortSignal | undefined
   readonly redirect: GodotRequestRedirect
   readonly keepalive: boolean
   readonly cache: string
   readonly credentials: string
   readonly mode: string
+}
 
+export class GodotRequest extends GodotBody {
+  private readonly _parts: RequestParts
   private readonly _hasBody: boolean
 
   constructor(input: GodotRequestInput, init: GodotRequestInit = {}) {
@@ -71,15 +74,43 @@ export class GodotRequest extends GodotBody {
 
     super(new GodotHeaders(init.headers ?? source?.headers), body)
     this._hasBody = hasBody
-    this.method = method
-    this.url = source?.url ?? resolveRequestUrl(String(input))
-    this.signal =
-      (init.signal === undefined ? source?.signal : init.signal) ?? undefined
-    this.redirect = init.redirect ?? source?.redirect ?? 'follow'
-    this.keepalive = init.keepalive ?? source?.keepalive ?? false
-    this.cache = init.cache ?? source?.cache ?? 'default'
-    this.credentials = init.credentials ?? source?.credentials ?? 'same-origin'
-    this.mode = init.mode ?? source?.mode ?? 'cors'
+    this._parts = {
+      method,
+      url: source?.url ?? resolveRequestUrl(String(input)),
+      signal:
+        (init.signal === undefined ? source?.signal : init.signal) ?? undefined,
+      redirect: init.redirect ?? source?.redirect ?? 'follow',
+      keepalive: init.keepalive ?? source?.keepalive ?? false,
+      cache: init.cache ?? source?.cache ?? 'default',
+      credentials: init.credentials ?? source?.credentials ?? 'same-origin',
+      mode: init.mode ?? source?.mode ?? 'cors',
+    }
+  }
+
+  // On the prototype, as in browsers: axios looks for `credentials` there before it sends them.
+  get method(): RequestParts['method'] {
+    return this._parts.method
+  }
+  get url(): RequestParts['url'] {
+    return this._parts.url
+  }
+  get signal(): RequestParts['signal'] {
+    return this._parts.signal
+  }
+  get redirect(): RequestParts['redirect'] {
+    return this._parts.redirect
+  }
+  get keepalive(): RequestParts['keepalive'] {
+    return this._parts.keepalive
+  }
+  get cache(): RequestParts['cache'] {
+    return this._parts.cache
+  }
+  get credentials(): RequestParts['credentials'] {
+    return this._parts.credentials
+  }
+  get mode(): RequestParts['mode'] {
+    return this._parts.mode
   }
 
   get hasBody(): boolean {
