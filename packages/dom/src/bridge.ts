@@ -33,6 +33,9 @@ import { opensBeside, type Overlay } from './overlay.js'
 import { Tooltip } from './tooltip.js'
 import { type CharacterData, Element, ELEMENT, Node, TEXT } from './tree.js'
 
+/** `CLICK_BIT` in `@vue-godot/css`. A test compares it. */
+export const CLICK_BIT = 1 << 15
+
 /** DOM event types that need another event type of the engine. */
 const SOURCES = new Map<string, readonly HostEventType[]>(Object.entries({
   pointerenter: ['pointerover', 'pointerout'],
@@ -237,6 +240,7 @@ export class Bridge {
         if (element) {
           batch.addElement(id, element.localName, element._attributes, into, before)
           if (element._hasState) element._writeState(this)
+          if (element._listeners) this.tellClicks(element)
           if (element._observed) this.watchSize(element)
           if (!element._leaf) next = element.firstChild
           if (next) into = id
@@ -256,6 +260,11 @@ export class Bridge {
       }
       node = next
     }
+  }
+
+  /** A screen reader has to know what a click can do. A listener that goes later leaves the element as it is. */
+  tellClicks(element: Element): void {
+    if (element._listeners?.some(({ type }) => type === 'click')) this.batch.setState(element._id, CLICK_BIT, true)
   }
 
   /** An extra node that only the engine has. Its events go to `owner`. */

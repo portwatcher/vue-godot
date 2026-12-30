@@ -217,7 +217,7 @@ have none for iOS. No release up to now has the one for Linux.
 | Scroll bars for the mouse, `scrollbar-width`, `scrollbar-color` | `css` | `partial` | CSS engine | macOS, Windows | None | Rust tests, looks and drags compared with Chrome, input smoke | Over the content on every system, as Chrome has them on a Mac by default. See the [rules](./css-engine.md#scroll-bars-for-a-mouse-work). `::-webkit-scrollbar` can only hide them. |
 | Scroll bars that take room, with `scrollbar-gutter` | `css` | `planned` | N/A | macOS, Windows | None | N/A | Chrome has them on Windows, and on a Mac with "always show scroll bars". `scrollbar-gutter` does nothing, and a value that the engine cannot read leaves the rest of its rule in place. |
 | Sizes, colours and parts of `::-webkit-scrollbar` | `css` | `planned` | N/A | macOS, Windows | None | N/A | `::-webkit-scrollbar-thumb` and the other parts are left out with a warning at build time. |
-| Screen-reader semantics of the page | `css` | `planned` | Godot accessibility properties | macOS, Windows, Android, iOS | None | N/A | Designed only; `role` and `aria-*` are kept as attributes and match selectors. |
+| Screen-reader semantics of the page: `role`, `aria-*`, names, states, live regions | `css`, `dom` | `partial` | `AccessibilityServer` (AccessKit) | macOS, Windows, Linux, Android, iOS | None | Rust and unit tests; read and clicked through AT-SPI on Linux; not tried with TalkBack or VoiceOver yet | Headings are read as text, and a text field as a whole. See the [rules](./css-engine.md#screen-readers). |
 
 ## Skipped Browser APIs
 

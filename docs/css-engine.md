@@ -592,21 +592,34 @@ Rules for the controls with parts:
   icon is drawn once for the whole surface, and a colour change on hover or with the theme draws no new picture.
 - The target of an event is the `svg` element, not a shape in it.
 
-### Accessibility (planned, built last)
+### Screen readers
 
-There are no extra calls. The engine reads the attributes and maps them to Godot's accessibility properties:
+TalkBack, VoiceOver, Narrator and Orca read the page. There are no extra calls. The engine reads the elements and their attributes, and
+gives them to `AccessibilityServer` of Godot:
 
 | Source | Godot |
 |---|---|
 | Tag, or `role` if it is set | Role of the accessibility element |
-| `aria-label`, `aria-labelledby`, `<label>`, `alt`, `title`, then the text of the subtree | Name |
-| `aria-describedby`, `aria-description` | Description |
-| `aria-hidden="true"`, `display: none`, `visibility: hidden`, inert content | Not in the accessibility tree |
-| `aria-checked`, `aria-selected`, `aria-expanded`, `aria-pressed`, `aria-disabled`, `aria-current` and the native states | State |
-| `aria-valuenow`, `aria-valuemin`, `aria-valuemax`, `aria-valuetext`, the value of an input | Value |
-| `aria-live`, `role="status"`, `role="alert"` | Live region |
+| `aria-labelledby`, `aria-label`, `<label>`, `alt`, the text in it, `placeholder` of a field, then `title` | Name |
+| `aria-describedby`, `aria-description`, `title` | Description |
+| `aria-hidden="true"`, `inert`, `display: none`, `visibility: hidden`, what is behind a modal dialog or an `aria-modal` element | Not told |
+| `aria-checked`, `aria-pressed`, `aria-selected`, `aria-current`, `aria-expanded`, `aria-disabled`, `aria-required`, `aria-readonly`, `aria-busy` and the native states | State |
+| `aria-valuenow`, `aria-valuemin`, `aria-valuemax`, `aria-valuetext`, the value of a control. A password is dots | Value |
+| `aria-live`, `role="status"`, `role="alert"`, `<output>` | Live region |
+| `aria-posinset`, `aria-setsize`, `aria-level`, or the place in the list | Place in a list |
 
-An activation from an assistive tool arrives as `click` with `pointerId` -1. A focus request arrives as `focusin`.
+- Text next to each other is one item. The text in a button or a link is its name, and is not told again.
+- An element without a role that has a click listener and a name is a button for the tool. Text in an element with a click listener can
+  be clicked. Chrome does the same with the text. The DOM layer tells the engine about the listeners with `CLICK_BIT` in `setState`.
+- An activation arrives as `click` with `pointerId` -1, after the focus. A request for the focus arrives as `focusin`. A slider takes more,
+  less and a value, a text field takes a text, and a box that scrolls takes a page up, down, left and right.
+- It costs nothing without a tool. While one listens, the engine reads the changed page at most ten times in a second, and Godot gets
+  only the elements that changed.
+- `CssSurface.get_accessibility_tree()` gives the same list to a test, also without a tool. `godot --accessibility always` starts Godot as
+  if a tool listened.
+
+Known gaps: the name of a role such as "heading" is not told, because Godot has no role for it. A tool reads the text of a field as a
+whole, not letter by letter. The relations of the cells of a table are not told.
 
 ### Changes after the freeze
 
@@ -651,6 +664,7 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   frame. A host of your own needs the member too, and can leave it `null`. It is only TypeScript, so the library stays as it is.
 - 2026-12-29: `onWindowFocus` and `isWindowFocused` on the host, asked by the DOM layer for `document.hasFocus()` and the `focus` and
   `blur` of `window`. A host of your own needs both. One that knows no window says `true`. It is only TypeScript again.
+- 2026-12-30: the page is told to screen readers. `CLICK_BIT` in `setState`, which only the DOM layer sends. No call has changed.
 
 ### Errors
 

@@ -185,6 +185,8 @@ pub struct Engine {
     pub(crate) boxes_moved: bool,
     /// Text that the last call through the C ABI returned.
     pub answer: String,
+    /// What the last `vgcss_access_tree` returned.
+    pub told: crate::access::AccessTree,
     pub names: Names,
     pub backdrops: crate::backdrop::Backdrops,
     /// Every `<symbol>` that ever had this id last. Who reads it checks the element.
@@ -360,6 +362,7 @@ impl Engine {
             stats: Stats::default(),
             boxes_moved: false,
             answer: String::new(),
+            told: Default::default(),
             names,
             backdrops: Default::default(),
             symbols: QuickMap::default(),

@@ -547,6 +547,11 @@ impl Engine {
         self.modal().map(|index| self.input.top[index].node)
     }
 
+    /// The topmost modal dialog and what is above it, or nothing when the whole page can be used.
+    pub fn in_front(&self) -> Option<Vec<NodeId>> {
+        self.modal().map(|index| self.input.top[index..].iter().map(|t| t.node).collect())
+    }
+
     pub fn is_inside(&self, node: NodeId, ancestor: NodeId) -> bool {
         let mut up = node;
         while up != NONE {

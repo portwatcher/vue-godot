@@ -3,6 +3,7 @@
 #include "blurs.h"
 #include "core.h"
 #include "fonts.h"
+#include "semantics.h"
 #include "shapes.h"
 #include "text_cache.h"
 
@@ -204,6 +205,13 @@ class CssSurface : public Control {
 	bool render_queued = false;
 	/// Whether a canvas item is another one than at the last `picture_changed`.
 	bool changed = false;
+	Semantics semantics;
+	/// A screen reader listens.
+	bool telling = false;
+	/// The document may be another one than `semantics` knows.
+	bool untold = false;
+	/// When it last read the document, in seconds.
+	double told_at = 0.0;
 	/// The last gesture of the window, see `watch_gesture`.
 	Ref<InputEvent> gesture;
 #ifdef ANDROID_ENABLED
@@ -230,6 +238,8 @@ class CssSurface : public Control {
 	void watch_gestures(bool on);
 	void watch_gesture(const Ref<InputEvent> &event);
 	void touch_clock();
+	void tell_changes();
+	void access_action(const Variant &data, int64_t id, int64_t action);
 	void text_input(const VgcssTextInput &input);
 	void follow_typing();
 	template <typename F>
@@ -315,6 +325,7 @@ public:
 	void _gui_input(const Ref<InputEvent> &event) override;
 	void _input(const Ref<InputEvent> &event) override;
 	bool _has_point(const Vector2 &point) const override;
+	RID _get_focused_accessibility_element() const override;
 
 	void set_event_listener(const Callable &callable);
 	void set_backdrop_listener(const Callable &callable);
@@ -356,6 +367,9 @@ public:
 	PackedFloat32Array get_text_rects(int64_t start, int64_t start_offset, int64_t end, int64_t end_offset);
 	/// Resolved value of a property. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after`.
 	String get_computed_value(int64_t id, const String &property, int64_t pseudo);
+	/// What a screen reader gets, in the order of the reading: for each element `id`, `parent`, `role`, `name`, `description`, `value`,
+	/// `flags`, `rect` and more. For tests and tools.
+	Array get_accessibility_tree();
 	/// Shows a texture in the content box of an element; null takes it away.
 	void set_texture(int64_t id, const Ref<Texture2D> &texture);
 	/// Keeps a control on the content box of an element. The caller still owns it.
