@@ -34,7 +34,10 @@ const all: [string, () => Promise<unknown>][] = [
     async () => {
       const times: string[] = []
       let slowest = 0
-      for (const transport of ['udp', 'lossy', 'tcp', 'lossy', 'tls', 'lossy', 'udp', 'lossy', 'udp', 'lossy'] as const) {
+      // The first picture of the app also starts the decoder and compiles the shader. A Mac of the CI without a graphics
+      // processor took 450 to 2700 ms for it, and about 100 ms from then on.
+      let cold = 0
+      for (const transport of ['udp', 'udp', 'lossy', 'tcp', 'lossy', 'tls', 'lossy', 'udp', 'lossy', 'udp', 'lossy'] as const) {
         // A browser takes only certificates that the system trusts.
         if (isWeb && transport === 'tls') continue
         await withChrome(async (session) => {
@@ -48,12 +51,17 @@ const all: [string, () => Promise<unknown>][] = [
           const time = Math.round(performance.now() - start)
           const line = await session.line('video')
           times.push(`${transport} ${time} (Chrome has one after ${await encoded}, PLI ${String(line?.pliCount)}, NACK ${String(line?.nackCount)})`)
-          slowest = Math.max(slowest, time)
+          if (cold === 0) {
+            cold = Math.max(time, 1)
+            await until('ten pictures', () => player.frames >= 10)
+          } else {
+            slowest = Math.max(slowest, time)
+          }
           player.close()
         }, turn(transport))()
       }
       const text = `${times.join(', ')} ms after the connection`
-      check(slowest < 1500, text)
+      check(cold < 5000 && slowest < 1500, text)
       return text
     },
   ],
