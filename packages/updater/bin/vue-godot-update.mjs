@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Makes the pack of an exported APK, and checks a signed one.
+// Makes the pack of an exported app, and checks a signed one.
 //
-//   vue-godot-update pack <app.apk> --out <folder> [--exclude <pattern>]...
+//   vue-godot-update pack <app.apk or project.zip> --out <folder> [--exclude <pattern>]...
 //   vue-godot-update verify <folder> --key <public key.pem>...
 //
+// project.zip is what Godot writes with --export-pack, for an app that is no APK.
 // `pack` writes three files: pack.zip, manifest.json, and manifest.signed, the exact bytes to sign:
 //   openssl dgst -sha256 -sign <private key.pem> -out manifest.sig manifest.signed
 // `verify` reads the same folder with manifest.sig, and does what the app will do.
@@ -47,12 +48,14 @@ function checkConfig(config) {
   }
 }
 
-/** The pack and the manifest of an exported APK. The files are byte for byte those of the APK. */
-export function makePack(apk, exclude = []) {
-  const assets = new Map([...readZip(apk)]
-    .filter(([name]) => name.startsWith('assets/') && !name.endsWith('/'))
-    .map(([name, read]) => [name.slice('assets/'.length), read]))
-  if (!assets.has(CONFIG)) throw new Error(`The APK has no ${CONFIG}. Add it to the include filter of the export preset.`)
+/** The pack and the manifest of an APK, or of a ZIP of --export-pack. The files are byte for byte those of the export. */
+export function makePack(exported, exclude = []) {
+  const entries = readZip(exported)
+  const folder = entries.has(CONFIG) ? '' : 'assets/'
+  const assets = new Map([...entries]
+    .filter(([name]) => name.startsWith(folder) && !name.endsWith('/'))
+    .map(([name, read]) => [name.slice(folder.length), read]))
+  if (!assets.has(CONFIG)) throw new Error(`The export has no ${CONFIG}. Add it to the include filter of the export preset.`)
   const config = JSON.parse(assets.get(CONFIG)().toString('utf-8'))
   checkConfig(config)
   const patterns = [...NEVER, ...exclude].map(toRegExp)
@@ -100,7 +103,7 @@ function main() {
     })
     console.log('ok')
   } else {
-    console.error('Usage: vue-godot-update pack <app.apk> --out <folder> [--exclude <pattern>]...\n       vue-godot-update verify <folder> --key <public key.pem>...')
+    console.error('Usage: vue-godot-update pack <app.apk or project.zip> --out <folder> [--exclude <pattern>]...\n       vue-godot-update verify <folder> --key <public key.pem>...')
     process.exitCode = 2
   }
 }

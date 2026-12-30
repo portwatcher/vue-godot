@@ -58,6 +58,14 @@ test('the pack holds the files of the APK that a pack can replace', () => {
   })
 })
 
+test('a project that Godot exported as a ZIP makes the same pack as the APK', () => {
+  const source = apk()
+  const project = writeZip([...readZip(source)]
+    .filter(([name]) => name.startsWith('assets/'))
+    .map(([name, read]) => [name.slice('assets/'.length), read()]))
+  assert.deepEqual(makePack(project, ['*.dat']).pack, makePack(source, ['*.dat']).pack)
+})
+
 test('an APK without good settings makes no pack', () => {
   assert.throws(() => makePack(writeZip([['assets/a', Buffer.from('a')]])), /include filter/)
   for (const wrong of [{ version: 1.5 }, { version: 0 }, { nativeId: '' }, { app: undefined }, { publicKeys: [] }, { publicKeys: [key.privateKey] }]) {
