@@ -49,10 +49,12 @@ transform on that item, without JavaScript, cascade or layout.
 
 ### Platforms
 
-macOS (arm64 and x86_64), Windows x64, Android (arm64 and x86_64) and iOS (device and simulator). The core has no code for one
+macOS (arm64 and x86_64), Windows x64, Linux x86_64, the web (with threads), Android (arm64 and x86_64) and iOS (device and simulator). The core has no code for one
 system. The shell has parts for Android, for Windows and for the systems of Apple, the choice of a system font. On Windows both link the C++ runtime statically, and the build fails when the library
 asks for its DLL. CI draws pages on Windows with the release library, compares the boxes and the pictures with Chrome, loads the debug
-library through the shipped `.gdextension`, and sends real input events.
+library through the shipped `.gdextension`, and sends real input events. It does the same on Linux. For the web it draws pages in a
+web export, next to the JavaScript runtime. The Rust standard library is built again for the web, because the one of Rust has no
+threads, and only the entry function of the module is visible.
 
 ### Fonts and lines
 

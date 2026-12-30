@@ -3,6 +3,7 @@
 // Input Monitoring permission. Since macOS 15 a hotkey needs Cmd or Ctrl.
 // Windows: RegisterHotKey through the add-on; it reports only the press, so
 // the add-on looks for the release every 20 ms while the hotkey is held.
+// Linux: XGrabKey on an X server through the add-on. Wayland has none.
 //
 // Carbon answers noErr for a combination that an enabled macOS keyboard
 // shortcut uses (Control+Space selects the previous input source when two or
@@ -32,6 +33,7 @@ export interface GlobalHotkey {
  * - `unknown-key`: the add-on has no key code for the key.
  * - `system-shortcut`: an enabled macOS keyboard shortcut uses the combination
  *   (System Settings › Keyboard › Keyboard Shortcuts); the system would take the key.
+ *   On Linux these are Ctrl+Alt+F1 to F12.
  * - `in-use`: the system refused it as registered already.
  * - `failed`: any other refusal; `status` has the system's code.
  */
@@ -44,7 +46,7 @@ export type GlobalHotkeyFailureReason = 'needs-cmd-or-ctrl' | 'unknown-key' | 's
 export class GlobalHotkeyError extends DeviceCapabilityError {
   readonly reason: GlobalHotkeyFailureReason
   readonly accelerator: string
-  /** The macOS OSStatus or the Windows error code, 0 when there is none. */
+  /** The macOS OSStatus, or the error code of Windows or the X server, 0 when there is none. */
   readonly status: number
 
   constructor(reason: GlobalHotkeyFailureReason, accelerator: string, status: number, message: string) {
@@ -94,6 +96,9 @@ function failureMessage(accelerator: string, reason: GlobalHotkeyFailureReason, 
     case 'needs-cmd-or-ctrl':
       return `Global hotkey "${accelerator}" needs Cmd or Ctrl: macOS refuses hotkeys with only Option or Shift.`
     case 'system-shortcut':
+      if (currentDesktopPlatform() === 'linux') {
+        return `Global hotkey "${accelerator}" switches to another console on Linux: the X server takes the key, so the hotkey would never fire.`
+      }
       return (
         `Global hotkey "${accelerator}" is a macOS keyboard shortcut that is turned on ` +
         '(System Settings › Keyboard › Keyboard Shortcuts; Control+Space selects the previous input source): ' +

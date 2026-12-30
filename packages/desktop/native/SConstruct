@@ -38,8 +38,13 @@ elif env["platform"] == "windows":
     env.Append(CXXFLAGS=["/std:c++20", "/permissive-", "/utf-8", "/bigobj"])
     env.Append(LIBS=["user32", "advapi32", "winmm", "comctl32", "d3d11", "windowsapp"])
     env["no_import_lib"] = True
+elif env["platform"] == "linux":
+    # The libraries of the system are opened at run time, so only their headers are needed here.
+    sources += Glob("src/linux/*.cpp") + ["src/stub/macos_only_stub.cpp"]
+    env.ParseConfig("pkg-config --cflags dbus-1")
+    env.Append(LIBS=["dl", "pthread"], LINKFLAGS=["-Wl,--exclude-libs,ALL", "-Wl,-Bsymbolic"])
 else:
-    sources += Glob("src/stub/*.cpp")
+    raise SystemExit("vuegodot_desktop is for macOS, Windows and Linux")
 
 addon_bin_dir = env.Dir("../addon/vuegodot_desktop/bin").abspath
 library_base = "libvuegodot_desktop" + env["suffix"]

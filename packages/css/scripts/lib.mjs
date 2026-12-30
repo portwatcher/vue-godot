@@ -227,6 +227,7 @@ const ADDON = path.join(packageRoot, 'addon/vuegodot_css')
 const LIBRARIES = {
   darwin: ['macos', 'libvuegodot_css.macos.template_release.dylib'],
   win32: ['windows', 'libvuegodot_css.windows.template_release.x86_64.dll'],
+  linux: ['linux', 'libvuegodot_css.linux.template_release.x86_64.so'],
 }
 
 /**
@@ -275,11 +276,35 @@ export function runGodot(job, { draw = false, shipped = false, count = false, ti
   if (!fs.existsSync(outFile)) {
     throw new Error(`Godot gave no answer (${result.status ?? result.signal})\n${result.stdout}\n${result.stderr}`)
   }
-  const noise = `${result.stdout}\n${result.stderr}`.split(/\r?\n/).filter((l) => /ERROR|WARNING|SCRIPT/.test(l))
+  // A virtual display (Xvfb) has no V-Sync to turn off.
+  const noise = `${result.stdout}\n${result.stderr}`.split(/\r?\n/).filter((l) => /ERROR|WARNING|SCRIPT/.test(l) && !l.includes('Could not set V-Sync mode'))
   const answer = JSON.parse(fs.readFileSync(outFile, 'utf8'))
   if (!Object.keys(answer).length) throw new Error(`The harness failed\n${noise.slice(0, 10).join('\n')}`)
   const instructions = Number(/(\d+)\s+instructions retired/.exec(result.stderr)?.[1])
   return { ...answer, ...(count && { instructions }), log: noise }
+}
+
+/** Copies files into a folder of a project that is exported, and gives their names there. */
+export function fileCopier(folder) {
+  fs.mkdirSync(folder, { recursive: true })
+  return (file) => {
+    // Godot would import a font file and leave the original out, so every file gets a neutral name.
+    const target = `${path.basename(file)}.bin`
+    fs.copyFileSync(file, path.join(folder, target))
+    return target
+  }
+}
+
+/** The job of an exported app, with its files copied by `inside`. */
+export function installedJob({ fonts, ua, table, batch, pictures, ...job }, inside) {
+  return {
+    ...job,
+    fonts: fonts.map((font) => ({ ...font, file: inside(font.file) })),
+    ua: inside(ua),
+    table: inside(table),
+    batch: inside(batch),
+    pictures: pictures.map((picture) => ({ ...picture, file: inside(picture.file) })),
+  }
 }
 
 /** Compiles one page and writes everything the harness needs. */

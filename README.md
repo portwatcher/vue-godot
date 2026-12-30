@@ -146,7 +146,7 @@ Electron, Tauri, Capacitor and React Native are the mature choices.
 
 | Framework                                                  | You write the interface in                                      | Who draws it                                   | Platforms                                                                             | 3D                       | Screen readers                    |
 | ---------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------ | --------------------------------- |
-| **Vue Godot**                                              | Vue, with Godot nodes or with web templates and CSS (prototype) | Godot, or our CSS engine inside Godot          | macOS, Windows, Linux, Android, iOS, web. Web templates: macOS, Windows, Android, iOS | Godot, in the same scene | Only for Godot nodes, set by hand |
+| **Vue Godot**                                              | Vue, with Godot nodes or with web templates and CSS (prototype) | Godot, or our CSS engine inside Godot          | macOS, Windows, Linux, Android, iOS, web. Web templates: macOS, Windows, Linux, Android, iOS, web | Godot, in the same scene | Only for Godot nodes, set by hand |
 | [Electron](https://www.electronjs.org/docs/latest/)        | Any web framework                                               | Its own Chromium                               | macOS, Windows, Linux                                                                 | WebGL, WebGPU            | Yes                               |
 | [Tauri](https://v2.tauri.app/start/)                       | Any web framework                                               | The web view of the system                     | macOS, Windows, Linux, iOS, Android                                                   | WebGL                    | Through the web view              |
 | [Capacitor](https://capacitorjs.com/docs), also with Ionic | Any web framework                                               | The web view of the system                     | iOS, Android, web                                                                     | WebGL                    | Through the web view              |
@@ -277,7 +277,7 @@ builds, exports, and platform constraints.
 | [`@vue-godot/css`](./packages/css/README.md)                   | Style Godot apps with a native CSS engine (prototype)       |
 | [`@vue-godot/dom`](./packages/dom/README.md)                   | Run Vue web templates on the native CSS engine (prototype)  |
 | [`@vue-godot/browser`](./packages/browser/README.md)           | Use browser-like APIs such as `fetch`, `URL`, and `history` |
-| [`@vue-godot/webrtc`](./packages/webrtc/README.md)             | WebRTC with `RTCPeerConnection`, on macOS and Android       |
+| [`@vue-godot/webrtc`](./packages/webrtc/README.md)             | WebRTC with `RTCPeerConnection`                             |
 | [`@vue-godot/intl`](./packages/intl/README.md)                 | Format numbers, dates, and lists with `Intl`                |
 | [`@vue-godot/device`](./packages/device/README.md)             | Register typed native capability adapters                   |
 | [`@vue-godot/desktop`](./packages/desktop/README.md)           | Desktop windows, click passthrough, tray, browser sign-in   |

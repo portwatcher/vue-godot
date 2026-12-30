@@ -4,10 +4,12 @@ import { GodotMediaStreamPlayer } from '@vue-godot/browser/media-player'
 import { Callable, Engine, RenderingServer, SceneTree, SubViewport, TextureRect, Vector2, Vector2i } from 'godot'
 import { check } from '../../../browser/test/runtime/shared-cases.mjs'
 import { BUS, Ear, reader, readMark, round } from './media'
-import { chrome, delay, performance, until, type Kind, type Session } from './session'
+import { chrome, delay, isWeb, performance, until, type Kind, type Session } from './session'
 
 /** In milliseconds. A busy computer delays single pictures, so not all of them have to be inside. */
-const LIMIT = 45
+const LIMIT = isWeb ? 80 : 45
+/** Of the median. A browser does not say how far its own picture is from its sound. */
+const MIDDLE = isWeb ? 40 : 20
 const INSIDE = 0.95
 
 /** The value below which this share of the sorted values lies. */
@@ -130,7 +132,7 @@ export async function watch(session: Session, seconds: number, note?: (late: num
       await session.path(),
     ].join('; ')
     check(apart.length >= seconds * 20, `too few pictures with their time: ${text}`)
-    check(inside >= INSIDE && at(sorted, 0.5) >= -20 && at(sorted, 0.5) <= 20 + late / 2, `sound and picture are apart: ${text}`)
+    check(inside >= INSIDE && at(sorted, 0.5) >= -MIDDLE && at(sorted, 0.5) <= MIDDLE + late / 2, `sound and picture are apart: ${text}`)
     check(eye.bars.length === BARS.length && eye.bars.flat().every((value, index) => Math.abs(value - BARS.flat()[index]) <= 12), `wrong colors: ${text}`)
     return text
   } finally {
