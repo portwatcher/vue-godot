@@ -2,6 +2,7 @@ import type {
   DeviceCapabilityAdapter,
   PluginBackedDeviceAdapter,
 } from './types.js'
+import type { VideoAdapter } from './video.js'
 
 export interface DevicePermissionDescriptor {
   name: string
@@ -538,3 +539,4 @@ export type DeviceAdapter =
   | SecureStorageAdapter
   | ShareAdapter
   | SystemAdapter
+  | VideoAdapter

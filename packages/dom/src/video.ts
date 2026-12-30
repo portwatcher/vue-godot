@@ -1,7 +1,8 @@
 import { HTMLMediaElement, refuse } from './audio.js'
 import type { Bridge } from './bridge.js'
-import { reportError } from './env.js'
-import type { LoadedAudio, Size } from './platform.js'
+import { absoluteUrl, reportError } from './env.js'
+import { shownSize } from './image.js'
+import type { LoadedAudio, LoadedImage, PlayingVideo, Size } from './platform.js'
 import { reflect } from './reflect.js'
 
 export interface VideoFrameMetadata {
@@ -20,9 +21,10 @@ const NONE: Size = { width: 0, height: 0 }
 const clock = globalThis as unknown as { performance: { now(): number } }
 
 /**
- * `<video>` for a `MediaStream` in `srcObject`. Files, `poster` and controls do not work.
+ * `<video>` for a `MediaStream` in `srcObject`, and for the addresses that `document.platform.loadVideo` can play.
+ * `controls` does nothing.
  *
- * The engine has the texture of the stream, so a new picture costs the page nothing.
+ * The engine has the texture of the video, so a new picture costs the page nothing.
  */
 export class HTMLVideoElement extends HTMLMediaElement {
   declare playsInline: boolean
@@ -35,6 +37,11 @@ export class HTMLVideoElement extends HTMLMediaElement {
   private frames = 0
   private callbacks = new Map<number, FrameCallback>()
   private lastCallback = 0
+  /** Shown until the video plays or seeks. */
+  private cover: LoadedImage | null = null
+  private coverUrl = ''
+  private coverRequest = 0
+  private begun = false
 
   get videoWidth(): number {
     return this.size.width
@@ -49,17 +56,80 @@ export class HTMLVideoElement extends HTMLMediaElement {
   cancelVideoFrameCallback(handle: number): void {
     this.callbacks.delete(handle)
   }
-  override canPlayType(): '' {
-    return ''
+  getVideoPlaybackQuality(): { creationTime: number; totalVideoFrames: number; droppedVideoFrames: number } {
+    const { _playing } = this
+    const dropped = _playing && 'dropped' in _playing ? _playing.dropped : 0
+    return { creationTime: clock.performance.now(), totalVideoFrames: (_playing?.frames ?? 0) + dropped, droppedVideoFrames: dropped }
   }
-  override _loadFile(): Promise<LoadedAudio> {
-    return refuse('<video> plays only a MediaStream in `srcObject`')
+  override canPlayType(type: string): '' | 'maybe' | 'probably' {
+    return this.ownerDocument.platform.canPlayVideo?.(type) ?? ''
+  }
+  override async _loadFile(url: string, onEnd: () => void): Promise<LoadedAudio> {
+    const { platform } = this.ownerDocument
+    if (!platform.loadVideo) refuse('`document.platform.loadVideo` is not set, so <video> plays only a MediaStream in `srcObject`')
+    // A late word of the last video must not reach this one.
+    const own = (work: () => void) => (): void => {
+      if (video && this._playing === video) work()
+    }
+    let video: PlayingVideo | null = null
+    video = platform.loadVideo({
+      url,
+      preload: this.preload === 'metadata' && !this.autoplay && this.paused ? 'metadata' : 'auto',
+      onEnd,
+      onFrame: own(() => this._show()),
+      onChange: own(() => this._changed()),
+      onSeeked: own(() => this._seeked()),
+      onPause: own(() => this.pause()),
+      onError: (reason, message) => own(() => this._broke(reason, message))(),
+    })
+    this._playing = video
+    await video.ready
+    this._show()
+    return video
+  }
+
+  override _attributeChanged(name: string, old: string | null, value: string | null): void {
+    super._attributeChanged(name, old, value)
+    if (name === 'poster') this.loadCover()
+    // Another source has a cover again.
+    if (name === 'src' && value !== null) this.restoreCover()
+  }
+  private restoreCover(): void {
+    this.begun = false
+    this.loadCover()
+  }
+  private loadCover(): void {
+    const poster = this.getAttribute('poster')
+    const url = poster && !this.begun ? absoluteUrl(poster) : ''
+    if (url && url === this.coverUrl) return
+    this.dropCover()
+    const { platform } = this.ownerDocument
+    if (!url || !this._id || !platform.loadImage) return
+    this.coverUrl = url
+    const request = this.coverRequest
+    platform.loadImage(url, (source) => shownSize(this, source)).then(
+      (picture) => {
+        if (request !== this.coverRequest) return picture.release()
+        this.cover = picture
+        this.write()
+      },
+      // As in browsers: no picture and no event.
+      () => undefined,
+    )
+  }
+  private dropCover(): void {
+    this.coverRequest++
+    this.coverUrl = ''
+    if (!this.cover) return
+    this.cover.release()
+    this.cover = null
+    this.write()
   }
 
   override _show(): void {
     const { size, _playing } = this
     const { texture = null, frames = 0 } = _playing ?? {}
-    const { width, height } = _playing && frames ? _playing : this.readyState ? size : NONE
+    const { width, height } = _playing?.width ? _playing : this.readyState ? size : NONE
     const resized = width !== size.width || height !== size.height
     if (resized || texture !== this.texture) {
       this.size = { width, height }
@@ -70,6 +140,10 @@ export class HTMLVideoElement extends HTMLMediaElement {
     const isNew = frames > this.frames
     this.frames = frames
     if (!isNew) return
+    if (!this.begun && (!this.paused || this.seeking || this.currentTime > 0)) {
+      this.begun = true
+      this.dropCover()
+    }
     if (this._id) this.ownerDocument._bridge.screen?.pictureChanged()
     this.callBack({ width, height, presentedFrames: frames })
   }
@@ -91,14 +165,16 @@ export class HTMLVideoElement extends HTMLMediaElement {
   private write(): void {
     if (!this._id) return
     const { _bridge: bridge } = this.ownerDocument
-    bridge.batch.setNaturalSize(this._id, this.size.width || EMPTY.width, this.size.height || EMPTY.height)
+    const { width, height } = this.cover ?? this.size
+    bridge.batch.setNaturalSize(this._id, width || EMPTY.width, height || EMPTY.height)
     bridge.defer(this)
   }
   override _settle(bridge: Bridge): void {
-    bridge.host?.setTexture(this._id, this.texture)
+    bridge.host?.setTexture(this._id, this.cover?.texture ?? this.texture)
   }
   override _writeState(): void {
     this.write()
+    this.loadCover()
     this._reopen()
   }
   override _released(): void {
@@ -107,6 +183,7 @@ export class HTMLVideoElement extends HTMLMediaElement {
       if (this._id) return
       this.pause()
       this._letGo()
+      this.dropCover()
     })
   }
 }

@@ -38,6 +38,41 @@ export interface PlayingStream extends LoadedAudio {
   readonly frames: number
 }
 
+/** Seconds: the start and the end. */
+export type TimeSpan = readonly [number, number]
+
+/** Why a video stopped: the numbers 2 to 4 of `MediaError`. */
+export type VideoFailure = 'network' | 'decode' | 'unsupported'
+
+/** What the element asks for. The functions can run at any time until `release()`. */
+export interface VideoRequest {
+  url: string
+  /** `metadata`: only the size, the length and the first picture. More comes when it plays. */
+  preload: 'metadata' | 'auto'
+  onEnd(): void
+  /** For each new picture, and when `texture` comes or goes. */
+  onFrame(): void
+  /** `duration`, `buffered` or `readyState` is different. */
+  onChange(): void
+  /** The picture of the last `seek()` is there. */
+  onSeeked(): void
+  /** The system stopped it, for example because the app went to the background. */
+  onPause(): void
+  /** It cannot go on. Before `ready` this promise rejects instead. */
+  onError(reason: VideoFailure, message: string): void
+}
+
+/** A video from an address. `ready` resolves when its size and its length are known. A stopped one keeps its picture. */
+export interface PlayingVideo extends PlayingStream {
+  /** What `HTMLMediaElement.readyState` says, 1 to 4: below 3 it cannot go on now. */
+  readonly readyState: number
+  readonly buffered: readonly TimeSpan[]
+  /** Pictures that came too late to be shown. */
+  readonly dropped: number
+  /** Goes there and shows the picture, also while it is stopped. `play()` with the same place does not seek again. */
+  seek(to: number): void
+}
+
 export interface Size {
   width: number
   height: number
@@ -60,6 +95,10 @@ export interface Platform {
    * runs for each new picture, and when `texture` comes or goes. Without it only the sound plays. The `duration` is `Infinity`.
    */
   playStream?(stream: object, onEnd: () => void, onFrame?: () => void): PlayingStream
+  /** Plays the address of a `<video>`, stopped at first. It can throw when there is no player for the address. */
+  loadVideo?(request: VideoRequest): PlayingVideo
+  /** For `video.canPlayType()`. Without it the answer is always no. */
+  canPlayVideo?(type: string): '' | 'maybe' | 'probably'
   /** `<input type="file">`. An empty list or null means that the user picked nothing. A picker that fails counts as cancelled. */
   pickFiles?(input: HTMLInputElement): Promise<readonly unknown[] | null>
   /** `date`, `time`, `datetime-local`, `month` and `week`, in the format of `value`. Null keeps the old value. */

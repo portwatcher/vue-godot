@@ -14,6 +14,7 @@ export const MOBILE_FEATURES = [
   'microphone-capture',
   'media-devices',
   'camera',
+  'video',
   'audio-session',
   'system',
   'network',
@@ -33,6 +34,8 @@ const SERVICES: Partial<Record<MobileFeature, { service: MobileService; permissi
   'media-devices': { service: 'microphone' },
   // openCamera() too.
   camera: { service: 'camera' },
+  // Android: the player is a library that the export adds.
+  video: { service: 'video' },
   network: { service: 'network_state' },
   notifications: { service: 'notifications', permission: 'notifications' },
 }

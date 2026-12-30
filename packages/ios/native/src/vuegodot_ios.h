@@ -1,6 +1,7 @@
 #pragma once
 
 #include <godot_cpp/classes/object.hpp>
+#include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 
@@ -55,6 +56,16 @@ public:
 	godot::Dictionary take_camera_frame(int64_t id);
 	godot::PackedByteArray read_camera_grey(int64_t id, int64_t width, int64_t height);
 	void take_camera_jpeg(int64_t id, int64_t reply, int64_t long_side, int64_t short_side, int64_t quality);
+
+	void open_video(int64_t id, const godot::String &options);
+	void play_video(int64_t id);
+	void pause_video(int64_t id);
+	void seek_video(int64_t id, int64_t ms);
+	void set_video(int64_t id, int64_t volume, int64_t rate);
+	int64_t read_video_position(int64_t id);
+	godot::Array read_video_buffered(int64_t id);
+	godot::Dictionary take_video_frame(int64_t id);
+	void close_video(int64_t id);
 
 	bool request_audio_focus(int64_t id, bool voice, bool may_duck);
 	void release_audio_focus(int64_t id);

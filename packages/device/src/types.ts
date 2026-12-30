@@ -21,6 +21,7 @@ export type CoreDeviceCapabilityName =
   | 'network'
   | 'share'
   | 'system'
+  | 'video'
 
 export type DeviceCapabilityName = CoreDeviceCapabilityName | (string & {})
 

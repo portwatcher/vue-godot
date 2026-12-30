@@ -44,6 +44,9 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     private var permissions: RuntimePermissions? = null
     @Volatile private var microphone: MicrophoneCapture? = null
     @Volatile private var camera: CameraStream? = null
+    private val videos by lazy {
+        VideoPlayers(context!!, handler, { events.add("video-frame", latestOnly = true) }, { events.addReply("video", it) })
+    }
     private val cameraThread by lazy { Handler(HandlerThread("vuegodot-camera").apply { start() }.looper) }
     /** "active", "inactive" or "background". */
     @Volatile private var state = "inactive"
@@ -83,6 +86,7 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     override fun onMainStop() {
         appState("background")
         microphone?.stop("background")
+        videos.pauseAll()
     }
 
     override fun onMainResume() {
@@ -253,6 +257,43 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
         val reply = { data: Map<String, Any> -> events.addReply("camera-jpeg", data + ("id" to replyId)) }
         camera?.takeIf { it.id == id }?.jpeg(long, short, quality, reply) ?: reply(CameraStream.NO_JPEG)
     }
+
+    @UsedByGodot
+    fun openVideo(id: Int, options: String) = videos.open(id, JSONObject(options))
+
+    @UsedByGodot
+    fun playVideo(id: Int) {
+        videos[id]?.play()
+    }
+
+    @UsedByGodot
+    fun pauseVideo(id: Int) {
+        videos[id]?.pause()
+    }
+
+    @UsedByGodot
+    fun seekVideo(id: Int, ms: Int) {
+        videos[id]?.seek(ms)
+    }
+
+    /** Thousandths. */
+    @UsedByGodot
+    fun setVideo(id: Int, volume: Int, rate: Int) {
+        videos[id]?.set(volume, rate)
+    }
+
+    @UsedByGodot
+    fun readVideoPosition(id: Int): Int = videos[id]?.position() ?: 0
+
+    @UsedByGodot
+    fun readVideoBuffered(id: Int): IntArray = videos[id]?.buffered() ?: IntArray(0)
+
+    /** Empty when Godot has the newest picture already. Godot's thread has its graphics context here. */
+    @UsedByGodot
+    fun takeVideoFrame(id: Int): Dictionary = dictionary(videos[id]?.take().orEmpty())
+
+    @UsedByGodot
+    fun closeVideo(id: Int) = videos.close(id)
 
     @UsedByGodot
     fun requestAudioFocus(id: Int, voice: Boolean, mayDuck: Boolean): Boolean = audio.requestFocus(id, voice, mayDuck)

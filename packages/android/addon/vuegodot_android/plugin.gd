@@ -4,6 +4,9 @@ extends EditorPlugin
 const SCHEMES := "vue_godot_android/deep_links/schemes"
 const HOSTS := "vue_godot_android/deep_links/hosts"
 const ICON := "vue_godot_android/notifications/icon"
+## Adds the player library, which has about 1 MB.
+const VIDEO := "vue_godot_android/services/video"
+const VIDEO_LIBRARIES: Array[String] = ["androidx.media3:media3-exoplayer:1.9.0", "androidx.media3:media3-exoplayer-hls:1.9.0"]
 ## Each service adds its permission only when the project turns it on.
 const SERVICES := {
 	"vue_godot_android/services/camera": "android.permission.CAMERA",
@@ -20,6 +23,7 @@ func _enter_tree() -> void:
 		_add_setting(setting, PackedStringArray(), {"type": TYPE_PACKED_STRING_ARRAY})
 	for setting: String in SERVICES:
 		_add_setting(setting, false, {"type": TYPE_BOOL})
+	_add_setting(VIDEO, false, {"type": TYPE_BOOL})
 	_add_setting(ICON, "", {"type": TYPE_STRING, "hint": PROPERTY_HINT_FILE, "hint_string": "*.png"})
 	exporter = AndroidExporter.new()
 	add_export_plugin(exporter)
@@ -51,7 +55,10 @@ class AndroidExporter extends EditorExportPlugin:
 		return PackedStringArray(["vuegodot_android/bin/vuegodot_android-%s.aar" % ("debug" if debug else "release")])
 
 	func _get_android_dependencies(_platform: EditorExportPlatform, _debug: bool) -> PackedStringArray:
-		return PackedStringArray(["androidx.core:core:1.8.0", "androidx.fragment:fragment:1.8.6", "androidx.browser:browser:1.8.0"])
+		var libraries := PackedStringArray(["androidx.core:core:1.8.0", "androidx.fragment:fragment:1.8.6", "androidx.browser:browser:1.8.0"])
+		if ProjectSettings.get_setting(VIDEO, false):
+			libraries.append_array(PackedStringArray(VIDEO_LIBRARIES))
+		return libraries
 
 	func _get_android_manifest_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
 		var contents := ""
