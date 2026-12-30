@@ -56,6 +56,9 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     private val network by lazy { NetworkWatch(context!!) { events.add("network", it, latestOnly = true) } }
     private val sensors by lazy { MotionSensors(context!!) }
     private val notifications by lazy { Notifications(context!!) }
+    private val downloads by lazy {
+        Downloads(context!!, { events.add("download-progress", it, latestOnly = true) }, { events.addReply("download", it) })
+    }
 
     override fun getPluginName() = "VueGodotAndroid"
 
@@ -356,6 +359,12 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
 
     @UsedByGodot
     fun cancelNotification(id: String) = notifications.cancel(id)
+
+    @UsedByGodot
+    fun startDownload(id: Int, options: String) = downloads.start(id, JSONObject(options))
+
+    @UsedByGodot
+    fun cancelDownload(id: Int) = downloads.cancel(id)
 
     private fun dictionary(values: Map<String, Any>): Dictionary = Dictionary().apply {
         for ((key, value) in values) put(key, if (value is List<*>) value.map(::plain).toTypedArray<Any>() else value)

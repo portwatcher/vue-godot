@@ -97,6 +97,11 @@
       "import": "./dist/camera.js",
       "default": "./dist/camera.js"
     },
+    "./downloads": {
+      "types": "./dist/downloads.d.ts",
+      "import": "./dist/downloads.js",
+      "default": "./dist/downloads.js"
+    },
     "./video": {
       "types": "./dist/video.d.ts",
       "import": "./dist/video.js",

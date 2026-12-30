@@ -5,6 +5,7 @@ export type CoreDeviceCapabilityName =
   | 'back'
   | 'browser-session'
   | 'deep-links'
+  | 'downloads'
   | 'files'
   | 'geolocation'
   | 'camera'

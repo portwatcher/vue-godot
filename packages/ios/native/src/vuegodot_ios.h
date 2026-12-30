@@ -86,6 +86,8 @@ public:
 	void set_notification_channel(const godot::String &options);
 	bool show_notification(const godot::String &options);
 	void cancel_notification(const godot::String &id);
+	void start_download(int64_t id, const godot::String &json);
+	void cancel_download(int64_t id);
 
 protected:
 	static void _bind_methods();

@@ -70,3 +70,27 @@ test('shares text, address and files', async () => {
   await shared
   await assert.rejects(device.share({}), TypeError)
 })
+
+test('the system loads a file: progress, the end, a failure and a stop', async () => {
+  const native = installNative()
+  install()
+  const seen = []
+  const request = { url: 'https://example.com/one.mp4', path: 'user://films/one.mp4' }
+  const loaded = device.downloadFile({ ...request, onProgress: (progress) => seen.push(progress) })
+  const { id, options } = last(native, 'startDownload')
+  assert.deepEqual(options, { url: request.url, key: request.path, path: '/data/files/films/one.mp4', title: 'one.mp4' })
+  native.push({ type: 'download-progress', items: godotArray([dictionary({ id, received: 5, total: 10 }), dictionary({ id: 99, received: 1, total: 1 })]) })
+  native.push({ type: 'download', id, ok: true })
+  await loaded
+  assert.deepEqual(seen, [{ received: 5, total: 10 }])
+
+  const failed = device.downloadFile(request)
+  native.push({ type: 'download', id: last(native, 'startDownload').id, ok: false, reason: 'http', error: 'The server answered 403.' })
+  await assert.rejects(failed, { name: 'DownloadError', reason: 'http' })
+
+  const stop = new AbortController()
+  const stopped = device.downloadFile({ ...request, signal: stop.signal })
+  stop.abort()
+  await assert.rejects(stopped, { name: 'AbortError' })
+  assert.deepEqual(native.named('cancelDownload'), [[last(native, 'startDownload').id]])
+})

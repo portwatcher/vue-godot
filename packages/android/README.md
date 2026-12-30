@@ -65,6 +65,7 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | `readInsets()`, `onInsetsChange()`, `setSystemBars()` | `@vue-godot/device/insets` | `WindowInsets`, `WindowInsetsController` |
 | `onBack()`, `leaveApp()` | `@vue-godot/device/back` | `OnBackPressedCallback` with progress; before Android 13 the back key that Godot gets |
 | `pickFiles()`, `saveFile()`, `readFileBytes()` | `@vue-godot/device/files` | Photo picker, document picker, `MediaStore` Downloads, create-document dialog |
+| `downloadFile()` | `@vue-godot/device/downloads` | `DownloadManager`: goes on without the app, and waits for the network |
 | `share()` | `@vue-godot/device/system` | Share sheet, files through a `FileProvider` |
 | `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | Runtime permissions `camera`, `microphone` and `notifications` |
 | `openCamera()` | `@vue-godot/device/camera` | Camera2, as a Godot texture; no CameraX and no Play Services |

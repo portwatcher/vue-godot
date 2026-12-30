@@ -8,6 +8,7 @@ import { createAudioSession } from './services/audio-session.js'
 import { createBack } from './services/back.js'
 import { createBrowser } from './services/browser.js'
 import { createCamera } from './services/camera.js'
+import { createDownloads } from './services/downloads.js'
 import { createFiles } from './services/files.js'
 import { createHaptics } from './services/haptics.js'
 import { createInsets } from './services/insets.js'
@@ -49,6 +50,7 @@ function connectServices(platform: MobilePlatform, storageName: string): () => v
     createBack(platform),
     createPermissions(platform),
     ...createFiles(platform),
+    createDownloads(platform),
     createMicrophone(platform),
     createCamera(platform),
     createVideo(platform),

@@ -64,6 +64,7 @@ the main scene.
 | `readInsets()`, `onInsetsChange()`, `setSystemBars()` | `@vue-godot/device/insets` | Safe area, the frame of the keyboard, the style of the status bar |
 | `onBack()` | `@vue-godot/device/back` | A swipe from the left edge, with progress |
 | `pickFiles()`, `saveFile()`, `readFileBytes()` | `@vue-godot/device/files` | `PHPickerViewController`, `UIDocumentPickerViewController` |
+| `downloadFile()` | `@vue-godot/device/downloads` | Background `NSURLSession`: goes on without the app |
 | `share()` | `@vue-godot/device/system` | `UIActivityViewController` |
 | `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | `camera`, `microphone` and `notifications` |
 | `openCamera()` | `@vue-godot/device/camera` | `AVCaptureSession`, as a Godot texture |

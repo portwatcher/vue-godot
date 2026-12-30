@@ -10,6 +10,7 @@ export const device = {
   ...(await import('@vue-godot/device/back')),
   ...(await import('@vue-godot/device/system')),
   ...(await import('@vue-godot/device/files')),
+  ...(await import('@vue-godot/device/downloads')),
   ...(await import('@vue-godot/device/permissions')),
   ...(await import('@vue-godot/device/camera')),
   ...(await import('@vue-godot/device/video')),

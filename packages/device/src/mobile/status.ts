@@ -8,6 +8,7 @@ export const MOBILE_FEATURES = [
   'secure-storage',
   'insets',
   'back',
+  'downloads',
   'files',
   'share',
   'permissions',

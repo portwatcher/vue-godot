@@ -116,6 +116,7 @@ Current first-party contracts:
 | `insets` | `InsetsAdapter` | `readInsets()` / `onInsetsChange()` / `setSystemBars()`; `<SafeAreaView>` and `<KeyboardAvoidingView>` follow it |
 | `back` | `BackAdapter` | `onBack()` / `leaveApp()` from `@vue-godot/device/back` |
 | `files` | `FilesAdapter` | `pickFiles()` / `saveFile()` from `@vue-godot/device/files`; the dialogs of the system in `@vue-godot/desktop` (no add-on), Android in `@vue-godot/android`, iOS in `@vue-godot/ios` |
+| `downloads` | `DownloadsAdapter` | `downloadFile()` from `@vue-godot/device/downloads`; `DownloadManager` in `@vue-godot/android`, a background `URLSession` in `@vue-godot/ios` |
 | `microphone-capture` | `MicrophoneCaptureAdapter` | `startMicrophoneCapture()` from `@vue-godot/device/microphone-capture` |
 | `audio-session` | `AudioSessionAdapter` | `requestAudioFocus()` / `onAudioRouteChange()` from `@vue-godot/device/audio-session` |
 | `camera` | `CameraAdapter` | `openCamera()` from `@vue-godot/device/camera` |

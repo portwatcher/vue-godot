@@ -7,6 +7,7 @@
 #import "browser_pages.h"
 #import "camera_stream.h"
 #import "convert.h"
+#import "downloads.h"
 #import "event_queue.h"
 #import "file_exchange.h"
 #import "haptics.h"
@@ -81,6 +82,7 @@ struct VueGodotIos::Services {
 	VGIBackGesture *back = nil;
 	VGIFileExchange *files = nil;
 	VGIPermissions *permissions = nil;
+	VGIDownloads *downloads = nil;
 	VGIAudioSession *audio = nil;
 	VGIMicrophoneCapture *microphone = nil;
 	VGICameraStream *camera = nil;
@@ -114,6 +116,7 @@ VueGodotIos::VueGodotIos() :
 	services.back = [[VGIBackGesture alloc] initWithMoves:latest(@"back-progress") ends:each(@"back")];
 	services.files = [[VGIFileExchange alloc] initWithReport:reply(@"files")];
 	services.permissions = [[VGIPermissions alloc] initWithReport:reply(@"permission")];
+	services.downloads = [[VGIDownloads alloc] initWithProgress:latest(@"download-progress") report:reply(@"download")];
 	services.audio = [[VGIAudioSession alloc] initWithFocus:each(@"audio-focus") route:each(@"audio-route")];
 	services.network = [[VGINetworkWatch alloc] initWithReport:latest(@"network")];
 	services.sensors = [VGIMotionSensors new];
@@ -392,6 +395,14 @@ void VueGodotIos::cancel_notification(const String &id) {
 	[notifications cancel:text(id)];
 }
 
+void VueGodotIos::start_download(int64_t id, const String &json) {
+	[services_->downloads start:id options:options(json)];
+}
+
+void VueGodotIos::cancel_download(int64_t id) {
+	[services_->downloads cancel:id];
+}
+
 void VueGodotIos::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("getAddonVersion"), &VueGodotIos::get_addon_version);
 	ClassDB::bind_method(D_METHOD("readExport"), &VueGodotIos::read_export);
@@ -443,6 +454,8 @@ void VueGodotIos::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("setNotificationChannel", "options"), &VueGodotIos::set_notification_channel);
 	ClassDB::bind_method(D_METHOD("showNotification", "options"), &VueGodotIos::show_notification);
 	ClassDB::bind_method(D_METHOD("cancelNotification", "id"), &VueGodotIos::cancel_notification);
+	ClassDB::bind_method(D_METHOD("startDownload", "id", "options"), &VueGodotIos::start_download);
+	ClassDB::bind_method(D_METHOD("cancelDownload", "id"), &VueGodotIos::cancel_download);
 
 	ADD_SIGNAL(MethodInfo("events_pending"));
 	// The sound for native and GDScript objects, without JavaScript.
