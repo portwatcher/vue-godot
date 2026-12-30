@@ -16,6 +16,7 @@ import {
   GodotWebCrypto,
   crypto as godotCrypto,
 } from './crypto.js'
+import { GodotCryptoKey } from './crypto-key.js'
 import {
   GodotClipboard,
   clipboard as godotClipboard,
@@ -231,6 +232,7 @@ export function installBrowserAPIs(): void {
   polyfill('btoa', btoa)
   polyfill('Crypto', GodotWebCrypto)
   polyfill('SubtleCrypto', GodotSubtleCrypto)
+  polyfill('CryptoKey', GodotCryptoKey)
   polyfill('crypto', godotCrypto)
   polyfill('AbortController', GodotAbortController)
   polyfill('AbortSignal', GodotAbortSignal)

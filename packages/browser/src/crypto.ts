@@ -5,17 +5,22 @@
 //                               (mbedTLS CTR-DRBG, a CSPRNG)
 //   crypto.randomUUID()       → RFC 9562 version 4 UUID from the same source
 //   crypto.subtle.digest()    → Godot HashingContext (SHA-1, SHA-256)
+//   crypto.subtle.importKey(), verify() → Godot Crypto (public keys of ECDSA with P-256)
 //
 // Other SubtleCrypto methods and algorithms reject with NotSupportedError.
 // ---------------------------------------------------------------------------
 
 import { Crypto as GodotNativeCrypto, HashingContext } from 'godot'
+import { GodotCryptoKey, importP256, pointOfJwk, verifyP256, type GodotEcJsonWebKey } from './crypto-key.js'
 
 export type GodotCryptoErrorName =
   | 'NotSupportedError'
   | 'QuotaExceededError'
   | 'TypeMismatchError'
   | 'OperationError'
+  | 'DataError'
+  | 'InvalidAccessError'
+  | 'SyntaxError'
 
 /** DOMException-shaped error thrown by the crypto polyfill. */
 export class GodotCryptoError extends Error {
@@ -128,7 +133,7 @@ function bufferSourceBytes(data: GodotBufferSource): Uint8Array {
   if (ArrayBuffer.isView(data)) {
     return new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength))
   }
-  throw new TypeError("Failed to execute 'digest': the data is not an ArrayBuffer or ArrayBufferView.")
+  throw new TypeError("Failed to execute a method of 'SubtleCrypto': the data is not an ArrayBuffer or ArrayBufferView.")
 }
 
 const DIGEST_CHUNK_BYTES = 1 << 20
@@ -160,7 +165,13 @@ function unsupported(method: string): Promise<never> {
   )
 }
 
-/** SubtleCrypto subset: digest() only. */
+export type GodotEcdsaImport = { name: string; namedCurve?: string }
+export type GodotEcdsaVerify = { name: string; hash?: GodotAlgorithmIdentifier }
+
+const nameOf = (algorithm: GodotAlgorithmIdentifier | undefined) =>
+  String(typeof algorithm === 'object' ? algorithm.name : algorithm).toUpperCase()
+
+/** SubtleCrypto subset: digest(), and importKey() and verify() for public keys of ECDSA with P-256. */
 export class GodotSubtleCrypto {
   digest(algorithm: GodotAlgorithmIdentifier, data: GodotBufferSource): Promise<ArrayBuffer> {
     try {
@@ -170,20 +181,62 @@ export class GodotSubtleCrypto {
     }
   }
 
+  /** `jwk` or `raw` (the uncompressed point, 65 bytes). */
+  async importKey(
+    format: string,
+    data: GodotEcJsonWebKey | GodotBufferSource,
+    algorithm: GodotEcdsaImport,
+    extractable: boolean,
+    usages: readonly string[],
+  ): Promise<GodotCryptoKey> {
+    if (nameOf(algorithm) !== 'ECDSA' || algorithm.namedCurve !== 'P-256' || (format !== 'jwk' && format !== 'raw')) {
+      throw new GodotCryptoError(
+        'NotSupportedError',
+        'crypto.subtle.importKey() takes public ECDSA keys with P-256 in Godot, as "jwk" or "raw".',
+      )
+    }
+    if (usages.some((usage) => usage !== 'verify')) {
+      throw new GodotCryptoError('SyntaxError', 'A public ECDSA key can only have the usage "verify".')
+    }
+    let point: Uint8Array | null
+    if (format === 'jwk') {
+      point = pointOfJwk(data as GodotEcJsonWebKey)
+    } else {
+      const bytes = bufferSourceBytes(data as GodotBufferSource)
+      point = bytes[0] === 4 ? bytes.subarray(1) : null
+    }
+    const key = point && importP256(point, extractable, [...usages])
+    if (!key) throw new GodotCryptoError('DataError', 'The data is not a public key of P-256.')
+    return key
+  }
+
+  async verify(
+    algorithm: GodotEcdsaVerify,
+    key: GodotCryptoKey,
+    signature: GodotBufferSource,
+    data: GodotBufferSource,
+  ): Promise<boolean> {
+    if (nameOf(algorithm) !== 'ECDSA' || nameOf(algorithm.hash) !== 'SHA-256') {
+      throw new GodotCryptoError('NotSupportedError', 'crypto.subtle.verify() supports ECDSA with SHA-256 in Godot.')
+    }
+    if (!(key instanceof GodotCryptoKey) || !key.usages.includes('verify')) {
+      throw new GodotCryptoError('InvalidAccessError', 'The key does not have the usage "verify".')
+    }
+    return verifyP256(key, bufferSourceBytes(signature), new Uint8Array(digestSync('SHA-256', data)))
+  }
+
   encrypt(): Promise<never> { return unsupported('encrypt') }
   decrypt(): Promise<never> { return unsupported('decrypt') }
   sign(): Promise<never> { return unsupported('sign') }
-  verify(): Promise<never> { return unsupported('verify') }
   generateKey(): Promise<never> { return unsupported('generateKey') }
   deriveKey(): Promise<never> { return unsupported('deriveKey') }
   deriveBits(): Promise<never> { return unsupported('deriveBits') }
-  importKey(): Promise<never> { return unsupported('importKey') }
   exportKey(): Promise<never> { return unsupported('exportKey') }
   wrapKey(): Promise<never> { return unsupported('wrapKey') }
   unwrapKey(): Promise<never> { return unsupported('unwrapKey') }
 }
 
-/** The `crypto` global: getRandomValues(), randomUUID() and subtle.digest(). */
+/** The `crypto` global: getRandomValues(), randomUUID() and a part of `subtle`. */
 export class GodotWebCrypto {
   readonly subtle = new GodotSubtleCrypto()
 

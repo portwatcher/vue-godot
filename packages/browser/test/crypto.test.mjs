@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { register } from 'node:module'
 import test from 'node:test'
 
@@ -124,6 +125,36 @@ test('PKCE S256 matches RFC 7636 appendix B', async () => {
   const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
   const challenge = base64UrlEncode(await crypto.subtle.digest('SHA-256', ascii(verifier)))
   assert.equal(challenge, 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM')
+})
+
+test('a public P-256 key checks a signature, as jose does for ES256', async () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const jwk = publicKey.export({ format: 'jwk' })
+  const algorithm = { name: 'ECDSA', namedCurve: 'P-256' }
+  const key = await crypto.subtle.importKey('jwk', jwk, algorithm, true, ['verify'])
+  assert.equal(Object.prototype.toString.call(key), '[object CryptoKey]')
+  assert.deepEqual([key.type, key.algorithm, key.usages], ['public', algorithm, ['verify']])
+  const raw = Buffer.concat([Buffer.of(4), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')])
+  const same = await crypto.subtle.importKey('raw', raw, algorithm, true, ['verify'])
+
+  const check = { name: 'ECDSA', hash: 'SHA-256' }
+  // Many signatures, because r and s have different lengths in DER.
+  for (let index = 0; index < 64; index++) {
+    const data = ascii(`message ${index}`)
+    const signature = sign('sha256', data, { key: privateKey, dsaEncoding: 'ieee-p1363' })
+    assert.equal(await crypto.subtle.verify(check, index % 2 ? key : same, signature, data), true)
+    signature[40] ^= 1
+    assert.equal(await crypto.subtle.verify(check, key, signature, data), false)
+  }
+  assert.equal(await crypto.subtle.verify(check, key, new Uint8Array(10), ascii('a')), false)
+
+  const point = { ...jwk, y: jwk.x }
+  await assert.rejects(crypto.subtle.importKey('jwk', point, algorithm, true, ['verify']), { name: 'DataError' })
+  await assert.rejects(crypto.subtle.importKey('jwk', privateKey.export({ format: 'jwk' }), algorithm, true, ['verify']), { name: 'DataError' })
+  await assert.rejects(crypto.subtle.importKey('jwk', jwk, algorithm, true, ['sign']), { name: 'SyntaxError' })
+  await assert.rejects(crypto.subtle.importKey('jwk', jwk, { name: 'HMAC' }, true, ['verify']), { name: 'NotSupportedError' })
+  const other = await crypto.subtle.importKey('jwk', jwk, algorithm, true, [])
+  await assert.rejects(crypto.subtle.verify(check, other, new Uint8Array(64), ascii('a')), { name: 'InvalidAccessError' })
 })
 
 test('unsupported algorithms and methods reject with NotSupportedError', async () => {
