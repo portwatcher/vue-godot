@@ -10,3 +10,5 @@ macos.debug = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.macos.templ
 macos.release = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.macos.template_release.universal.framework"
 windows.debug.x86_64 = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.windows.template_debug.x86_64.dll"
 windows.release.x86_64 = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.windows.template_release.x86_64.dll"
+linux.debug.x86_64 = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.linux.template_debug.x86_64.so"
+linux.release.x86_64 = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.linux.template_release.x86_64.so"

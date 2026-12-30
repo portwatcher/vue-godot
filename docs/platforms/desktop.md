@@ -44,10 +44,11 @@ checks the settings below. `apps/desktop-companion-demo` is the reference app.
 
 ### Capabilities Per Platform
 
-"Add-on" means the `vuegodot_desktop` GDExtension (macOS universal and
-Windows x64); "—" means the call returns or throws a typed `unsupported-platform`
+"Add-on" means the `vuegodot_desktop` GDExtension (macOS universal,
+Windows x64 and Linux x86_64); "—" means the call returns or throws a typed `unsupported-platform`
 status. The Windows add-on is built and smoke-tested in CI (hide and show, hotkey,
-click region); its capture functions are not checked there. Linux rows and the
+click region); its capture functions are not checked there. The Linux add-on is smoke-tested in CI on
+a virtual X server with real keys and a virtual microphone. The other Linux rows and the
 Windows rows without the add-on come from Godot's sources.
 
 | Feature | macOS | Windows | Linux X11 | Linux Wayland |
@@ -59,7 +60,7 @@ Windows rows without the add-on come from Godot's sources.
 | Drag | Godot `window_start_drag` (proved) | Godot | Godot | Godot (xdg move) |
 | Click passthrough polygon | Godot, applied once per frame (proved) | Add-on, the picture is not cut (without it Godot's `SetWindowRgn`) | Godot (XShape) | Godot |
 | Tray icon + native menu | Godot (proved through Accessibility) | Godot | — | — |
-| Real hide of the main window | Add-on `orderOut:` (proved) | Add-on (without it: minimize) | Godot (minimize) | Godot (minimize) |
+| Real hide of the main window | Add-on `orderOut:` (proved) | Add-on (without it: minimize) | Add-on (without it: minimize) | Godot (minimize) |
 | All Spaces, over full-screen apps | Add-on (proved in accessory mode; a regular app's new window is placed with retries, a short accessory switch or a new native window, not proved yet, see the package README) | — | — | — |
 | Accessory mode (no Dock icon) | Add-on (proved) | — | — | — |
 | Click does not activate the app | Add-on, non-public AppKit call (proved; see [Non-Public API](#non-public-api-on-macos)) | — | — | — |
@@ -67,12 +68,13 @@ Windows rows without the add-on come from Godot's sources.
 | Launch without taking the focus | Add-on (proved; Godot's activation for starts without Launch Services skipped during the launch) | — | — | — |
 | Bring the app to the front | Add-on (proved after a loopback redirect, accessory on and off) | Godot | Godot | Limited by the compositor |
 | Launch at login | Add-on `SMAppService`, exported signed app, macOS 13+ (proved: register and unregister) | Add-on: Run key, exported app | Package: XDG autostart entry | Package: XDG autostart entry |
-| Global hotkey with press and release | Add-on, no extra permission (proved) | Add-on `RegisterHotKey` | — | — |
+| Global hotkey with press and release | Add-on, no extra permission (proved) | Add-on `RegisterHotKey` | Add-on `XGrabKey` | — |
 | Dialogs to pick and save files | Godot, no add-on (from its sources and unit tests, not proved with a real dialog) | Godot (same) | Godot, needs a desktop portal | Godot, needs a desktop portal |
 | Secure storage | Add-on Keychain, asynchronous: a Keychain prompt blocks neither the main thread nor JavaScript (proved); or a file | Package: a file, not encrypted (`secureStorageBackend: 'file'`) | Package: a file (same) | Package: a file (same) |
-| Microphone permission status/request | Add-on `AVCaptureDevice` | Add-on: the system's switch, no prompt | `unknown` | `unknown` |
-| Microphone capture | Add-on | Add-on | — | — |
-| Screen capture, screen state | Add-on, macOS 14+ | Add-on, with the system's picker | — | — |
+| Microphone permission status/request | Add-on `AVCaptureDevice` | Add-on: the system's switch, no prompt | Add-on: always `granted` | Add-on: always `granted` |
+| Microphone capture | Add-on | Add-on | Add-on, PulseAudio or PipeWire | Add-on (same) |
+| Screen capture | Add-on, macOS 14+ | Add-on, with the system's picker | — | — |
+| Screen state | Add-on | Add-on | Add-on: logind, screensaver, DPMS | Add-on: logind, screensaver |
 | App Nap opt-out while windows are visible | Add-on | n/a | n/a | n/a |
 | Device name (`getDeviceName()`) | Add-on: computer name (proved) | Package: `COMPUTERNAME` | Package: `/etc/hostname`, `HOSTNAME` | Package: `/etc/hostname`, `HOSTNAME` |
 | Loopback sign-in receiver, `crypto` | Package (all platforms) | Package | Package | Package |
@@ -178,7 +180,7 @@ adds one launch-at-login register/unregister pair.
 ## Web Pages In A Window
 
 [`@vue-godot/css`](../../packages/css/README.md) and [`@vue-godot/dom`](../../packages/dom/README.md) draw Vue web templates with a
-native CSS engine, the add-on `vuegodot_css`. It has libraries for macOS (universal) and Windows x64, and none for Linux. The
+native CSS engine, the add-on `vuegodot_css`. It has libraries for macOS (universal), Windows x64 and Linux x86_64. The
 Windows library needs no Visual C++ runtime on the computer. The font of a page should come with the app: `system-ui` and other names
 of the system give another font, and so other widths, on each platform.
 
