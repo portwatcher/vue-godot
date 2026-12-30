@@ -1,0 +1,82 @@
+name: Add-on Bundle
+
+# One ZIP with all native add-ons, for the Godot Asset Store. It takes the releases that scripts/addon-bundle.json names, so
+# release these first. It publishes a GitHub release only for a `vue-godot-addons-v*` tag; a manual run uploads the archive as
+# a workflow artifact.
+
+on:
+  push:
+    tags:
+      - 'vue-godot-addons-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Compare the tag with the version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "vue-godot-addons-v$(node -p "require('./scripts/addon-bundle.json').version")"
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+
+      - name: Setup official Godot export templates
+        uses: ./.github/actions/setup-godot-export-templates
+
+      - name: Bundle
+        run: node scripts/bundle-addons.mjs
+
+      - name: Try it in a new project
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: node scripts/smoke-addon-bundle.mjs .artifacts/addon-bundle/*.zip
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vue-godot-addons
+          path: .artifacts/addon-bundle/
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/vue-godot-addons-v')
+    needs: bundle
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download archive
+        uses: actions/download-artifact@v8
+        with:
+          name: vue-godot-addons
+          path: release
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          --repo "$GITHUB_REPOSITORY"
+          --latest=false
+          --title "Vue Godot add-ons ${GITHUB_REF_NAME#vue-godot-addons-v}"
+          --notes "All native add-ons of Vue Godot in one archive. Unpack it into the root of a Godot project. Verify with SHA256SUMS."
+          release/*

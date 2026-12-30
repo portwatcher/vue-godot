@@ -99,7 +99,9 @@
     }
   }
 
+  /** In `ondatachannel` a channel can still be on its way to `open`, and does not take a message then. */
   function greet(target) {
+    if (target.readyState === 'connecting') return target.addEventListener('open', () => greet(target), { once: true })
     for (const text of greeting) target.send(text)
   }
 
@@ -143,6 +145,10 @@
     /** What each channel sends as soon as it can. */
     greet(texts) {
       greeting = texts
+    },
+    async channels() {
+      const lines = [...(await pc.getStats()).values()].filter(({ type }) => type === 'data-channel')
+      return lines.map(({ label, state, messagesSent, messagesReceived }) => ({ label, state, messagesSent, messagesReceived }))
     },
     sendText(text) {
       channel.send(text)

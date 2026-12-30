@@ -157,8 +157,10 @@ export class Session {
       await this.offer()
       await this.connected()
     }
-    await until('the first messages', () => order.length === 3 * labels.length, 5000).catch((error: Error) => {
-      throw new Error(`${error.message}: ${JSON.stringify(order)}`)
+    await until('the first messages', () => order.length === 3 * labels.length, 5000).catch(async (error: Error) => {
+      const own = [...(await this.pc.getStats()).values()].filter(({ type }) => type === 'data-channel')
+      // Which side lost it.
+      throw new Error(`${error.message}: ${JSON.stringify({ order, own, chrome: await chrome('channels') })}`)
     })
     for (const label of labels) {
       equal(order.filter((line) => line.startsWith(`${label} `)), [`${label} opens`, `${label} one`, `${label} two`])

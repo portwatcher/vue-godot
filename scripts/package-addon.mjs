@@ -2,12 +2,13 @@
 //
 //   node scripts/package-addon.mjs packages/<package>/addon/<name> --platform <platform>... [--out <dir>]
 //
-// The archive holds the folder <name>, to unpack into addons/. On the tag
+// The archive holds the folder <name> with the LICENSE of this repository, to unpack into addons/. On the tag
 // `<name>-v<version>` the version is the tag's, else the one of plugin.cfg or of
 // the package. It fails when a file that the .gdextension names is missing, or when
 // its platforms are not the ones of --platform.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -62,6 +63,13 @@ export function packageAddon(addonDir, { platforms, out, ref = process.env.GITHU
   const archive = path.resolve(out, `${name.replaceAll('_', '-')}-v${version}.zip`)
   fs.rmSync(archive, { force: true })
   runChecked('zip', ['-q', '-r', '-X', archive, name, '-x', '*/.gitkeep', '*/.DS_Store'], 'zip', { cwd: path.dirname(addonDir) })
+  if (!fs.existsSync(path.join(addonDir, 'LICENSE'))) {
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-license-'))
+    fs.mkdirSync(path.join(work, name))
+    fs.copyFileSync(path.join(repoRoot, 'LICENSE'), path.join(work, name, 'LICENSE'))
+    runChecked('zip', ['-q', '-X', archive, `${name}/LICENSE`], 'zip', { cwd: work })
+    fs.rmSync(work, { recursive: true })
+  }
   const hash = createHash('sha256').update(fs.readFileSync(archive)).digest('hex')
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), `${hash}  ${path.basename(archive)}\n`)
   const manifest = {
