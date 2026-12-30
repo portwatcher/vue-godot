@@ -33,14 +33,14 @@ export function installDom(target: object = globalThis): Document {
   const { Node, CharacterData, Text, Comment, DocumentFragment, ShadowRoot, Element, HTMLElement, SVGElement, DOMException } = tree
   const { HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement } = elements
   const { HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement } = elements
-  const { HTMLImageElement, HTMLProgressElement, HTMLTemplateElement } = elements
+  const { HTMLImageElement, HTMLLinkElement, HTMLProgressElement, HTMLScriptElement, HTMLTemplateElement } = elements
   const classes = {
     Event, EventTarget, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, KeyboardEvent, FocusEvent,
     InputEvent, CompositionEvent, TransitionEvent, AnimationEvent, SubmitEvent, MediaQueryListEvent, ClipboardEvent, DataTransfer,
     Node, CharacterData, Text, Comment, DocumentFragment, ShadowRoot, Document, Element, HTMLElement, SVGElement, DOMException,
     HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement,
     HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement,
-    HTMLImageElement, HTMLProgressElement, HTMLTemplateElement, HTMLAudioElement, HTMLMediaElement, HTMLVideoElement,
+    HTMLImageElement, HTMLLinkElement, HTMLProgressElement, HTMLScriptElement, HTMLTemplateElement, HTMLAudioElement, HTMLMediaElement, HTMLVideoElement,
     DOMRect, DOMTokenList, CSSStyleDeclaration, Range, Selection, MediaQueryList, MutationObserver, ResizeObserver, IntersectionObserver,
   }
   // As in browsers. Bundlers can shorten the names of the classes, so these are text.

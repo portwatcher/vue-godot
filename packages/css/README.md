@@ -14,7 +14,7 @@ npm install @vue-godot/css
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
 `vuegodot_css`. Unpack `vuegodot-css-v0.0.18.zip` of the GitHub release
 [`vuegodot_css-v0.0.18`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.18) (Android arm64
-and x86_64, iOS device and simulator, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
+and x86_64, iOS device and simulator, Linux x86_64, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
 npm install
@@ -23,7 +23,7 @@ npm run build:native --workspace=packages/css
 ```
 
 The native build needs Rust and Python 3. On a Mac with the Xcode command line tools it builds for macOS and Android, on Linux
-for Android only. On Windows x64 it needs Visual Studio 2022 with the x64 C++ tools and the Windows SDK, and builds for Windows. The
+for Android and for Linux x86_64. On Windows x64 it needs Visual Studio 2022 with the x64 C++ tools and the Windows SDK, and builds for Windows. The
 library has the C++ runtime inside.
 
 For Android, install the NDK of `packages/godot-js-runtime/native/deps.lock.json` in the Android SDK (or set `ANDROID_NDK_ROOT`;

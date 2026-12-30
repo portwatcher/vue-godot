@@ -142,6 +142,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/tooltip.ts` | The text of a `title` below the mouse |
 | `src/selection.ts`, `src/copy.ts` | `Selection` and `Range`, which ask the engine; the `copy` event and the menu of selected text |
 | `src/menu.ts` | The context menu |
+| `src/resources.ts` | `<link>` and `<script>` |
 | `src/image.ts`, `src/audio.ts`, `src/video.ts`, `src/view.ts` | `<img>`, `<audio>`, `<video>` and `<godot-view>` |
 | `src/observers.ts`, `src/mutations.ts` | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` |
 | `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView`, and `PageScreen3D` for a page in the 3D world |
@@ -225,6 +226,7 @@ engine uses them.
 | Controls | `value`, `checked`, `indeterminate`, `selectionStart`, `setSelectionRange`, `select()`; checkbox, radio, number, range and color (the engine draws them and moves the thumb), select with its list; the context menu of a text field; file and date through `document.platform` | A date picker of our own | |
 | `<img>` | `src`, `srcset`, `sizes`, `loading`, `currentSrc`, `complete`, `naturalWidth`, `decode()`, `load`, `error`, `new Image()` | | `<picture>`, animated pictures |
 | `<a>` | `href` and its parts, `target`, `download`, `#fragment`; everything else goes to `document.onNavigate`, `window.open` too | | |
+| `<link>`, `<script>` | A `<link>` to styles or a chunk gets `load`, because the build has put both into the app; Vite waits for it before it shows an async component. `relList.supports()`. A `<script src>` never runs, and gets `error` | | Running code from an address |
 | `<audio>`, `Audio` | `play`, `pause`, `load`, `currentTime`, `duration`, `ended`, `volume`, `muted`, `playbackRate`, `loop`, `autoplay`, `preload`, `<source>`, `srcObject`, `canPlayType`, `error`, events | | Built-in controls, `buffered`, Media Source, Web Audio |
 | `<video>` | With a `MediaStream` in `srcObject`: the same members, `videoWidth`, `videoHeight`, `resize`, `requestVideoFrameCallback`, `playsInline` | Files, `poster` | Built-in controls, Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |

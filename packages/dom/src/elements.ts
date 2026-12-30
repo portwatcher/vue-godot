@@ -9,6 +9,7 @@ import { Menu } from './menu.js'
 import type { Overlay } from './overlay.js'
 import { openColors, openOptions, tellChange } from './pickers.js'
 import { reflect, type Prototype } from './reflect.js'
+import { HTMLLinkElement, HTMLScriptElement } from './resources.js'
 import { isLetter, stepTo, TypeAhead } from './rows.js'
 import { DocumentFragment, DOMException, Element, type ElementMaker, HTMLElement, type ParentNode, quickElement, QuickSvg } from './tree.js'
 import { defaultMessage, EMAIL, firstReason, hideMessage, noProblems, showMessage, URL_TEXT, type ValidityState } from './validation.js'
@@ -1090,11 +1091,12 @@ const MAKERS = new Map<string, HTMLElementMaker>([
   ['head', QuickHidden],
   ['img', HTMLImageElement],
   ['input', HTMLInputElement],
+  ['link', HTMLLinkElement],
   ['label', quickElement(HTMLLabelElement)],
   ['optgroup', quickElement(HTMLOptGroupElement)],
   ['option', HTMLOptionElement],
   ['progress', quickElement(HTMLProgressElement)],
-  ['script', QuickHidden],
+  ['script', HTMLScriptElement],
   ['select', HTMLSelectElement],
   ['style', QuickHidden],
   ['summary', quickElement(HTMLSummaryElement)],
@@ -1132,9 +1134,9 @@ export const plainClasses: Record<string, HTMLElementMaker> = Object.fromEntries
 const mark = (key: '_hidden' | '_leaf' | '_activates' | '_hasState', ...classes: Prototype[]): void => {
   for (const entry of classes) Object.defineProperty(entry.prototype, key, { value: true })
 }
-mark('_hidden', HTMLAudioElement, HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement)
+mark('_hidden', HTMLAudioElement, HiddenElement, HTMLLinkElement, HTMLScriptElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement)
 // The text of a `<textarea>` is the value of the native control, not a box. A `<select>` writes its own line.
-mark('_leaf', HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement, HTMLSelectElement, HTMLTextAreaElement)
+mark('_leaf', HiddenElement, HTMLLinkElement, HTMLScriptElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement, HTMLSelectElement, HTMLTextAreaElement)
 mark('_activates', HTMLAnchorElement, HTMLButtonElement, HTMLInputElement, HTMLLabelElement, HTMLSelectElement, HTMLSummaryElement)
 mark('_hasState', HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLDialogElement)
 
@@ -1157,4 +1159,4 @@ reflect('string', [HTMLAnchorElement], 'target download rel')
 reflect('string', [HTMLFormElement], 'action method')
 
 
-export { GodotViewElement, HTMLImageElement }
+export { GodotViewElement, HTMLImageElement, HTMLLinkElement, HTMLScriptElement }

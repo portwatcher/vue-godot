@@ -59,6 +59,8 @@ export abstract class Node extends EventTarget {
   nextSibling: Node | null = null
   /** @internal Id in the engine. 0 while the engine does not know the node. */
   _id = 0
+  /** @internal For elements that do something when a script puts them into the page. Not called for what is inside of the node. */
+  _inserted?(): void
 
   // Only nodes with children own these two.
   declare firstChild: Node | null
@@ -311,6 +313,7 @@ export abstract class ParentNode extends Node {
     }
     if (old && old !== this) old._childrenChanged?.()
     this._childrenChanged?.()
+    child._inserted?.()
     return child
   }
 

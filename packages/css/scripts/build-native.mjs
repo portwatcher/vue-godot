@@ -1,12 +1,12 @@
 // Builds the vuegodot_css GDExtension: the Rust core, then the godot-cpp shell.
 //
-//   node scripts/build-native.mjs [--platform macos|windows|android|ios] [--target template_debug|template_release|all]
+//   node scripts/build-native.mjs [--platform macos|windows|linux|android|ios] [--target template_debug|template_release|all]
 //                                 [--arch arm64|x86_64] [--simulator arm64|x86_64|arm64,x86_64]
 //
 // macOS libraries need a Mac, Windows ones need Windows x64 with Visual Studio 2022 (the x64 C++ tools and the Windows
-// SDK); Android ones build on macOS and Linux. Android needs the Rust target of the architecture (`rustup target add`)
+// SDK), Linux ones need Linux x86_64 with a C++ compiler; Android ones build on macOS and Linux. Android needs the Rust target of the architecture (`rustup target add`)
 // and the NDK of deps.lock.json, from ANDROID_NDK_ROOT or the Android SDK. CI builds with that one; without it a local
-// build takes NDK 27.1 and says so. Linux would use the same two steps with another Rust target and another SCons platform.
+// build takes NDK 27.1 and says so.
 //
 // iOS needs a Mac with Xcode and the Rust target of each slice. The result is an XCFramework for the device (always arm64) and
 // for the simulators of `--simulator`, by default the one of this Mac.
@@ -23,6 +23,7 @@ const nativeRoot = path.join(packageRoot, 'native')
 const RUST_TARGETS = {
   macos: { arm64: 'aarch64-apple-darwin', x86_64: 'x86_64-apple-darwin' },
   windows: { x86_64: 'x86_64-pc-windows-msvc' },
+  linux: { x86_64: 'x86_64-unknown-linux-gnu' },
   android: { arm64: 'aarch64-linux-android', x86_64: 'x86_64-linux-android' },
 }
 const IOS_RUST_TARGETS = { 'device-arm64': 'aarch64-apple-ios', 'simulator-arm64': 'aarch64-apple-ios-sim', 'simulator-x86_64': 'x86_64-apple-ios' }
@@ -63,7 +64,7 @@ function buildCore(rustTarget, env = {}) {
 
 const { values } = parseArgs({
   options: {
-    platform: { type: 'string', default: process.platform === 'win32' ? 'windows' : 'macos' },
+    platform: { type: 'string', default: hostPlatform() },
     target: { type: 'string', default: 'template_release' },
     arch: { type: 'string', default: process.arch === 'arm64' ? 'arm64' : 'x86_64' },
     simulator: { type: 'string', default: process.arch === 'arm64' ? 'arm64' : 'x86_64' },

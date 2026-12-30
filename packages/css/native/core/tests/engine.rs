@@ -2498,3 +2498,143 @@ fn the_colour_of_the_page_fills_the_window_wherever_the_root_is() {
         check(&mut later, &format!("{root}, {body}, later"));
     }
 }
+
+#[test]
+fn the_attributes_of_a_drawing_are_its_natural_size() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", ""),
+        (3, 2, "svg", "", "display: block; width: inherit; height: inherit"),
+        (4, 2, "svg", "", "display: block; width: auto; height: auto"),
+        (5, 2, "svg", "", "display: block; width: auto; height: auto"),
+        (6, 2, "svg", "", "display: block; width: 50px; height: auto"),
+    ]);
+    for id in 3..=6 {
+        page.engine.set_attribute(id, "viewBox", Some("0 0 10 20"));
+    }
+    for (id, name, value) in [(3, "width", "24"), (3, "height", "24"), (4, "width", "30"), (5, "height", "30"), (6, "width", "24"), (6, "height", "24")] {
+        page.engine.set_attribute(id, name, Some(value));
+    }
+    page.flush();
+    let sizes = [3, 4, 5, 6].map(|id| (page.rect(id)[2], page.rect(id)[3]));
+    // The sizes of Chrome.
+    assert_eq!(sizes, [(24.0, 24.0), (30.0, 60.0), (15.0, 30.0), (50.0, 50.0)]);
+}
+
+#[test]
+fn an_empty_text_is_no_item() {
+    // Vue puts one at each end of a list, also where spaces count.
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "display: flex; gap: 10px; white-space: pre-line; width: 300px"),
+        (3, 1, "div", "", "width: 20px; height: 20px"),
+        (5, 1, "div", "", "width: 20px; height: 20px"),
+    ]);
+    for (id, before) in [(2, 3), (4, 5)] {
+        page.engine.create_text(id, "");
+        page.engine.insert(id, 1, before);
+    }
+    page.flush();
+    assert_eq!((page.rect(3)[0], page.rect(5)[0]), (0.0, 30.0));
+}
+
+#[test]
+fn controls_fill_the_space_between_insets_and_grid_areas() {
+    let between = "position: absolute; left: 0; right: 0; height: 20px";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "width: 300px"),
+        (2, 1, "div", "", "position: relative; height: 50px"),
+        (3, 2, "input", "", between),
+        (4, 2, "textarea", "", between),
+        (5, 2, "select", "", between),
+        (6, 2, "progress", "", between),
+        (7, 1, "div", "", "display: grid"),
+        (8, 7, "input", "", ""),
+        (9, 1, "input", "", "display: block"),
+    ]);
+    page.flush();
+    let widths = [3, 4, 5, 8].map(|id| page.rect(id)[2]);
+    assert_eq!(widths, [300.0; 4]);
+    assert!(page.rect(6)[2] < 300.0 && page.rect(9)[2] < 300.0);
+}
+
+#[test]
+fn a_percent_height_in_a_line_counts_from_the_block() {
+    let icon = "display: inline-block; width: 10px; height: 100%";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "display: flex; height: 48px"),
+        (3, 2, "div", "", ""),
+        (4, 3, "i", "", icon),
+        (5, 1, "div", "", "height: 40px; padding: 5px; box-sizing: border-box; line-height: 0"),
+        (6, 5, "i", "", icon),
+        (7, 1, "div", "", ""),
+        (8, 7, "i", "", icon),
+    ]);
+    page.flush();
+    assert_eq!([4, 6, 8].map(|id| page.rect(id)[3]), [48.0, 30.0, 0.0]);
+    page.engine.set_attribute(2, "style", Some("display: flex; height: 60px"));
+    page.flush();
+    assert_eq!(page.rect(4)[3], 60.0);
+}
+
+#[test]
+fn an_inline_block_stands_on_its_last_line() {
+    // Heights of Chrome, where the part of the line below the baseline is `below`.
+    let block = "font-size: 20px; line-height: 24px";
+    let mut nodes = vec![(1, 0, "div", "", block)];
+    let hidden = "overflow: hidden";
+    for (id, first, second) in [(10, "", ""), (20, "", hidden), (30, hidden, ""), (40, "", "overflow: clip"), (50, "", "overflow: hidden; margin-bottom: 9px")] {
+        nodes.extend([(id, 1, "div", "", ""), (id + 1, id, "b", "", "display: inline-block"), (id + 2, id + 1, "div", "", first), (id + 3, id + 1, "div", "", second)]);
+    }
+    let mut page = Page::new(&nodes);
+    for id in [10, 20, 30, 40, 50] {
+        for line in [2, 3] {
+            page.engine.create_text(id + line + 2, "a");
+            page.engine.insert(id + line + 2, id + line, 0);
+        }
+    }
+    page.flush();
+    let heights = [10, 20, 30, 40, 50].map(|id| page.rect(id)[3]);
+    let below = heights[1] - 48.0;
+    assert!(below > 0.0);
+    assert_eq!(heights, [48.0, 48.0 + below, 48.0, 48.0, 57.0 + below]);
+}
+
+#[test]
+fn a_late_picture_keeps_its_percent_height() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "position: relative; display: grid; width: 90px; aspect-ratio: 9 / 16; place-items: center"),
+        (3, 2, "img", "", "display: block; position: absolute; inset: 0; width: 100%; max-width: 100%; height: 100%; object-fit: cover"),
+    ]);
+    page.flush();
+    page.engine.set_natural_size(3, 300.0, 400.0);
+    page.flush();
+    assert_eq!(page.rect(3), [0.0, 0.0, 90.0, 160.0]);
+}
+
+#[test]
+fn a_block_in_an_inline_element_has_its_lines_for_itself() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "width: 300px; font-size: 20px; line-height: 24px"),
+        (2, 1, "div", "", ""),
+        (3, 2, "a", "", ""),
+        (4, 3, "div", "", "height: 10px; margin: 0 5px"),
+        (5, 1, "div", "", ""),
+        (6, 5, "a", "", ""),
+        (7, 6, "div", "", "height: 10px"),
+        (8, 1, "div", "", ""),
+        (9, 8, "a", "", ""),
+        (10, 9, "div", "", "height: 10px"),
+    ]);
+    // Text before the link, and text around the block in it.
+    for (id, parent, before, text) in [(20, 5, 6, "aa "), (21, 6, 7, "bb"), (22, 6, 0, " cc"), (23, 5, 0, "dd"), (24, 8, 0, " ")] {
+        page.engine.create_text(id, text);
+        page.engine.insert(id, parent, before);
+    }
+    page.flush();
+    assert_eq!(page.rect(4), [5.0, 0.0, 290.0, 10.0]);
+    assert_eq!(page.rect(5)[1..], [10.0, 300.0, 58.0]);
+    assert_eq!(page.rect(7), [0.0, 34.0, 300.0, 10.0]);
+    assert_eq!(page.rect(8)[3], 10.0, "white space at the end makes no line");
+}

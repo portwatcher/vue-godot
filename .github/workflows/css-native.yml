@@ -188,6 +188,49 @@ jobs:
           path: packages/css/addon/vuegodot_css/bin/
           if-no-files-found: error
 
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build vuegodot_css (x86_64, debug + release)
+        run: npm run build:native --workspace=packages/css -- --target all
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-linux-x86_64
+          path: packages/css/addon/vuegodot_css/bin/*.so
+          if-no-files-found: error
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Build the package
+        run: npm run build --workspace=packages/css
+
+      - name: Lay out pages and compare the boxes with Chrome
+        run: xvfb-run -a npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders origins --min 95
+
   windows:
     # Visual Studio 2022 with the x64 C++ tools and the Windows SDK.
     runs-on: windows-2022

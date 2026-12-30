@@ -227,6 +227,7 @@ const ADDON = path.join(packageRoot, 'addon/vuegodot_css')
 const LIBRARIES = {
   darwin: ['macos', 'libvuegodot_css.macos.template_release.dylib'],
   win32: ['windows', 'libvuegodot_css.windows.template_release.x86_64.dll'],
+  linux: ['linux', 'libvuegodot_css.linux.template_release.x86_64.so'],
 }
 
 /**
