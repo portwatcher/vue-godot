@@ -98,7 +98,9 @@ struct AMediaCodec : fake::Counted {
 };
 
 /// macOS names only the thread that asks.
+#ifdef __APPLE__
 inline void pthread_setname_np(pthread_t, const char *) {}
+#endif
 
 inline media_status_t AImageReader_new(int32_t width, int32_t height, int32_t, int32_t, AImageReader **reader) {
 	*reader = new AImageReader;

@@ -121,6 +121,18 @@ const { MOUSE_FILTER_STOP, MOUSE_FILTER_PASS } = Control.MouseFilter
 export default createSuite(() => [
   ...cases,
   [
+    '<VirtualList>: a finger scrolls where the rows are not there yet',
+    withDesk(virtualList(rows.Pressable), async (desk) => {
+      // As after a slow frame, which throws the list further than it has rows.
+      listOf(desk).scroll_vertical = 1200
+      await frames(1)
+      await dragUp(desk, 20)
+      near(offset(desk) - 1200, 20 - SLOP, 'the way of the list', 3)
+      lift(desk, 20)
+      equal(await desk.take(), '', 'the events')
+    }),
+  ],
+  [
     '<VirtualList> of texts: a finger scrolls',
     withDesk(virtualList(() => h(Span, () => 'Row')), async (desk) => {
       await dragUp(desk, 190)

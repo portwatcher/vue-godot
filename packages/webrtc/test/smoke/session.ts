@@ -16,6 +16,9 @@ import { OS } from 'godot'
 
 export type Kind = 'audio' | 'video'
 
+/** The browser has the connections, and not the core of the add-on. */
+export const isWeb = OS.get_name() === 'Web'
+
 /** The suite of the cases that `VG_CASES` chooses, a regular expression for their names. */
 export function createChosenSuite(cases: readonly RuntimeCase[]) {
   const wanted = new RegExp(OS.get_environment('VG_CASES'))
@@ -154,8 +157,10 @@ export class Session {
       await this.offer()
       await this.connected()
     }
-    await until('the first messages', () => order.length === 3 * labels.length, 5000).catch((error: Error) => {
-      throw new Error(`${error.message}: ${JSON.stringify(order)}`)
+    await until('the first messages', () => order.length === 3 * labels.length, 5000).catch(async (error: Error) => {
+      const own = [...(await this.pc.getStats()).values()].filter(({ type }) => type === 'data-channel')
+      // Which side lost it.
+      throw new Error(`${error.message}: ${JSON.stringify({ order, own, chrome: await chrome('channels') })}`)
     })
     for (const label of labels) {
       equal(order.filter((line) => line.startsWith(`${label} `)), [`${label} opens`, `${label} one`, `${label} two`])
@@ -197,21 +202,38 @@ export class Session {
   }
 }
 
+/** A fault of Chrome, see `lost` in chrome.html. The connection counts for nothing then. */
+class LostByChrome extends Error {}
+
 export function withChrome(
   run: (session: Session) => Promise<unknown>,
   configuration?: GodotRTCConfiguration,
   hideNames?: boolean,
   batch?: number,
 ): () => Promise<unknown> {
-  return async () => {
+  const once = async () => {
     await chrome('open')
     const session = new Session(configuration, hideNames, batch)
     const carrying = session.carry()
     try {
       // An error on the way of the candidates ends the test too.
       return await Promise.race([run(session), carrying.then(() => new Promise(() => undefined))])
+    } catch (error) {
+      const lost = await chrome<string[]>('lost').catch(() => [])
+      if (lost.length > 0) throw new LostByChrome(`${(error as Error).message}, and Chrome did not send all on ${lost.join()}`)
+      throw error
     } finally {
       session.end()
+    }
+  }
+  return async () => {
+    for (let again = 2; ; again--) {
+      try {
+        return await once()
+      } catch (error) {
+        if (!(error instanceof LostByChrome) || again === 0) throw error
+        console.log(`[runtime-suite] once more: ${error.message}`)
+      }
     }
   }
 }

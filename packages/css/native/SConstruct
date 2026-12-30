@@ -29,8 +29,13 @@ elif env["platform"] == "windows":
     env["no_import_lib"] = True
 elif env["platform"] == "linux":
     name.append(env["arch"])
-    # Without this it also shows the functions of the Rust core.
-    env.Append(LINKFLAGS=["-Wl,--exclude-libs,ALL", "-Wl,--gc-sections"])
+    # Only the entry function is visible: another extension in the same process can have the same Rust functions.
+    env.Append(LINKFLAGS=["-Wl,--exclude-libs,ALL", "-Wl,-Bsymbolic"])
+elif env["platform"] == "web":
+    name.append(env["arch"])
+    # With 1 the module would show and keep every function of the Rust standard library.
+    env["LINKFLAGS"] = [flag for flag in env["LINKFLAGS"] if flag != "-sSIDE_MODULE=1"]
+    env.Append(LINKFLAGS=["-sSIDE_MODULE=2", "-sEXPORTED_FUNCTIONS=_vuegodot_css_library_init"])
 elif env["platform"] == "macos":
     env.Append(LINKFLAGS=["-framework", "CoreText", "-framework", "CoreFoundation"])
 elif env["platform"] == "ios":

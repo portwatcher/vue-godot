@@ -21,8 +21,8 @@ You need a Mac with Xcode. iOS 15 is the oldest version.
 npm install @vue-godot/ios
 ```
 
-1. Copy the native add-on to `addons/vuegodot_ios/`: unpack `vuegodot-ios-v0.0.1.zip` of the
-   GitHub release [`vuegodot_ios-v0.0.1`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_ios-v0.0.1)
+1. Copy the native add-on to `addons/vuegodot_ios/`: unpack `vuegodot-ios-v0.0.2.zip` of the
+   GitHub release [`vuegodot_ios-v0.0.2`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_ios-v0.0.2)
    into `addons/` and check it against `SHA256SUMS`. In this repository
    `npm run build:native --workspace=packages/ios` builds it into
    `packages/ios/addon/vuegodot_ios/`: one XCFramework for debug and one for release, each

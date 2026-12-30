@@ -1,6 +1,8 @@
-// Builds and runs the tests of the video decoder without Godot, on a Mac.
+// Builds and runs the tests of the video decoder without Godot.
 //
-//   npm run test:decoder                  native/tests/video_decoder.mm, the one of macOS, and native/tests/android_failures.cpp
+//   npm run test:decoder                  native/tests/video_decoder.mm, the one of macOS, and native/tests/android_failures.cpp.
+//                                         On Linux only the second one, which needs no streams
+//   npm run test:decoder -- --ios         native/tests/video_decoder.mm in the simulator of iOS that SIMULATOR names, or that runs
 //   npm run test:decoder -- --android     native/tests/android_decoder.cpp, on the device or emulator of ANDROID_SERIAL
 //
 // The streams are always from the encoder of macOS. Both look for wrong use of memory: on Android with HWASan, which needs
@@ -10,13 +12,15 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { adb } from '../../../scripts/utils/adb.mjs'
+import { IOS_VERSION } from '../../../scripts/utils/native-addon.mjs'
 import { androidCompilers, androidEnvironment, RUST_TARGETS } from '../../../scripts/utils/rust-addon.mjs'
 
 const ARCHITECTURES = { 'arm64-v8a': 'arm64', x86_64: 'x86_64' }
 const DEVICE_FOLDER = '/data/local/tmp/vuegodot-webrtc-decoder'
 const FIRST_WITH_HWASAN = 34
 
-if (process.platform !== 'darwin') {
+const isMac = process.platform === 'darwin'
+if (!isMac && (process.platform !== 'linux' || process.argv.length > 2)) {
   console.log('skipped: the streams need the encoder of macOS')
   process.exit()
 }
@@ -51,21 +55,32 @@ function testAndroid(streams) {
   }
 }
 
-try {
+function buildForApple(sdk, ...more) {
   run('xcrun', [
-    'clang++', ...flags, '-fobjc-arc', ...checked, ...frameworks.flatMap((name) => ['-framework', name]),
-    ...sources('tests/video_decoder.mm', 'src/macos/video_decoder.mm'), '-o', inside('video_decoder'),
+    '-sdk', sdk, 'clang++', ...flags, '-fobjc-arc', ...more, ...frameworks.flatMap((name) => ['-framework', name]),
+    ...sources('tests/video_decoder.mm', 'src/apple/video_decoder.mm'), '-o', inside('video_decoder'),
   ])
-  if (process.argv.includes('--android')) {
+}
+
+try {
+  if (process.argv.includes('--ios')) {
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
+    buildForApple('iphonesimulator', '-target', `${arch}-apple-ios${IOS_VERSION}-simulator`)
+    run('xcrun', ['simctl', 'spawn', process.env.SIMULATOR ?? 'booted', inside('video_decoder')])
+  } else if (process.argv.includes('--android')) {
+    buildForApple('macosx', ...checked)
     run(inside('video_decoder'), [inside('streams')])
     testAndroid(inside('streams'))
   } else {
-    run(inside('video_decoder'), [])
+    if (isMac) {
+      buildForApple('macosx', ...checked)
+      run(inside('video_decoder'), [])
+    }
     console.log('the one of Android, with a fake system:')
     for (const checks of [checked, ['-fsanitize=thread']]) {
-      run('xcrun', [
-        'clang++', ...flags, ...checks, '-I', path.join(native, 'tests/fake_android'),
-        ...sources('tests/android_failures.cpp', 'src/android/video_decoder.cpp'), '-o', inside('android_failures'),
+      run('c++', [
+        ...flags, ...checks, '-I', path.join(native, 'tests/fake_android'),
+        ...sources('tests/android_failures.cpp', 'src/android/video_decoder.cpp'), '-pthread', '-o', inside('android_failures'),
       ])
       run(inside('android_failures'), [])
     }

@@ -10,12 +10,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { repoRoot } from '../smoke-utils.mjs'
-import { buildShell, run, TARGETS } from './native-addon.mjs'
+import { buildIosShell, buildShell, hostPlatform, IOS_VERSION, iosSlices, run, TARGETS } from './native-addon.mjs'
 
 export const RUST_TARGETS = {
   macos: { arm64: 'aarch64-apple-darwin', x86_64: 'x86_64-apple-darwin' },
+  windows: { x86_64: 'x86_64-pc-windows-msvc' },
+  linux: { x86_64: 'x86_64-unknown-linux-gnu' },
   android: { arm64: 'aarch64-linux-android', x86_64: 'x86_64-linux-android' },
 }
+const IOS_RUST_TARGETS = { 'device-arm64': 'aarch64-apple-ios', 'simulator-arm64': 'aarch64-apple-ios-sim', 'simulator-x86_64': 'x86_64-apple-ios' }
+/** For the cryptography of aws-lc on Windows: its own assembled files in place of the program NASM. */
+export const WITHOUT_NASM = { AWS_LC_SYS_PREBUILT_NASM: '1' }
 const LOCAL_NDK_VERSION = '27.1.12297006'
 const ANDROID_API_LEVEL = 24
 
@@ -67,44 +72,78 @@ function joinForMac(files, library) {
 /**
  * Builds the library from the command line:
  *
- *   [--platform macos|android] [--target template_debug|template_release|all] [--arch arm64|x86_64|universal] [--profile release]
+ *   [--platform macos|windows|linux|android|ios|web] [--target template_debug|template_release|all] [--arch arm64|x86_64|universal]
+ *   [--simulator arm64|x86_64|arm64,x86_64] [--profile release]
  *
- * macOS libraries need a Mac; Android ones build on macOS and Linux, with the NDK of deps.lock.json from ANDROID_NDK_ROOT or
- * the Android SDK. CI builds with that NDK; without it a local build takes another one and says so. Another architecture than
- * the one of this computer needs its Rust target (`rustup target add`). `universal` is for macOS and has both.
+ * Without `--platform` it is the one of this computer, and only Android and iOS build on another: Android on macOS and Linux,
+ * with the NDK of deps.lock.json from ANDROID_NDK_ROOT or the Android SDK, and iOS on a Mac with Xcode. CI builds with that
+ * NDK; without it a local build takes another one and says so. Another architecture than the one of this computer needs its
+ * Rust target (`rustup target add`). `universal` is for macOS and has both.
+ *
+ * Windows needs Visual Studio 2022 with the x64 C++ tools and the Windows SDK. A Linux library needs at least the glibc of the
+ * computer that built it, so a release is built on Ubuntu 22.04. iOS gives an XCFramework for the device and for the
+ * simulators of `--simulator`, by default the one of this Mac.
+ *
+ * The web has no Rust core: the shell uses the browser. It needs the Emscripten of the runtime's release workflow in PATH, see
+ * scripts/with-emscripten.mjs.
  *
  * @param {{ packageRoot: string, library: string, bin: string, args?: string[] }} options `library` is the name of the crate's
  * static library, and `bin` the folder of the add-on for the result
  */
 export async function buildRustAddon({ packageRoot, library, bin, args }) {
+  const host = process.arch === 'arm64' ? 'arm64' : 'x86_64'
   const { values } = parseArgs({
     args,
     options: {
-      platform: { type: 'string', default: 'macos' },
+      platform: { type: 'string', default: hostPlatform() },
       target: { type: 'string', default: 'template_release' },
-      arch: { type: 'string', default: process.arch === 'arm64' ? 'arm64' : 'x86_64' },
+      arch: { type: 'string', default: host },
+      simulator: { type: 'string', default: host },
       profile: { type: 'string', default: 'release' },
     },
   })
-  const { platform, arch, profile } = values
+  const { platform, profile } = values
+  const arch = platform === 'web' ? 'wasm32' : values.arch
   const targets = values.target === 'all' ? TARGETS : [values.target]
-  if (process.platform !== 'darwin' && !(process.platform === 'linux' && platform === 'android')) {
-    throw new Error(`Cannot build ${platform} libraries on ${process.platform}`)
-  }
-  const isUniversal = platform === 'macos' && arch === 'universal'
-  if (!isUniversal && !RUST_TARGETS[platform]?.[arch]) throw new Error(`Unknown platform or architecture: ${platform} ${arch}`)
+  const hosts = { android: ['darwin', 'linux'], web: ['darwin', 'linux'], ios: ['darwin'], macos: ['darwin'], windows: ['win32'], linux: ['linux'] }[platform]
+  if (!hosts) throw new Error(`Unknown platform: ${platform}`)
+  if (!hosts.includes(process.platform)) throw new Error(`Cannot build ${platform} libraries on ${process.platform}`)
   const nativeRoot = path.join(packageRoot, 'native')
   const jobs = String(Math.min(6, os.availableParallelism()))
+  const name = path.basename(path.dirname(bin))
+
+  /** Builds the core and gives the path of its library for the SConstruct. */
+  const buildCore = (rustTarget, more = {}) => {
+    const cargo = ['build', '--profile', profile, '--locked', '--jobs', jobs, '--target', rustTarget, '--manifest-path', 'core/Cargo.toml']
+    // The shell takes the library from here, wherever the user's own setting points.
+    run('cargo', [...cargo, '--target-dir', 'core/target'], {
+      cwd: nativeRoot,
+      env: { ...process.env, ...pinnedRustc(nativeRoot), ...more },
+    })
+    return `core=core/target/${rustTarget}/${profile}/${platform === 'windows' ? `${library}.lib` : `lib${library}.a`}`
+  }
+
+  if (platform === 'ios') {
+    const slices = iosSlices(values.simulator.split(','))
+    return buildIosShell({
+      nativeRoot, bin, name, slices, targets, jobs,
+      sconsArguments: ({ folder }) => [buildCore(IOS_RUST_TARGETS[folder], { IPHONEOS_DEPLOYMENT_TARGET: IOS_VERSION })],
+    })
+  }
+
+  if (platform === 'web') return buildShell({ nativeRoot, bin, platform, arch, targets, jobs, sconsArguments: ['threads=yes'] })
+
+  const isUniversal = platform === 'macos' && arch === 'universal'
+  if (!isUniversal && !RUST_TARGETS[platform][arch]) throw new Error(`Unknown architecture: ${platform} ${arch}`)
   const android = platform === 'android'
   const env = android ? androidEnvironment() : process.env
 
   const build = async (arch) => {
     const rustTarget = RUST_TARGETS[platform][arch]
-    const cargo = ['build', '--profile', profile, '--locked', '--jobs', jobs, '--target', rustTarget, '--manifest-path', 'core/Cargo.toml']
-    // The shell takes the library from here, wherever the user's own setting points.
-    run('cargo', [...cargo, '--target-dir', 'core/target'], {
-      cwd: nativeRoot,
-      env: { ...process.env, ...pinnedRustc(nativeRoot), ...(android ? androidCompilers(env.ANDROID_NDK_ROOT, rustTarget) : {}) },
+    const core = buildCore(rustTarget, {
+      ...(android ? androidCompilers(env.ANDROID_NDK_ROOT, rustTarget) : {}),
+      // godot-cpp links the C++ runtime statically, so the core must not ask for the DLL of it.
+      ...(platform === 'windows' ? { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static', ...WITHOUT_NASM } : {}),
     })
     await buildShell({
       nativeRoot,
@@ -113,10 +152,7 @@ export async function buildRustAddon({ packageRoot, library, bin, args }) {
       arch,
       targets,
       jobs,
-      sconsArguments: [
-        ...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []),
-        `core=core/target/${rustTarget}/${profile}/lib${library}.a`,
-      ],
+      sconsArguments: [...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []), core],
       env,
     })
   }
@@ -126,7 +162,7 @@ export async function buildRustAddon({ packageRoot, library, bin, args }) {
   const parts = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-addon-'))
   try {
     const architectures = Object.keys(RUST_TARGETS.macos)
-    const files = targets.map((target) => `lib${path.basename(path.dirname(bin))}.macos.${target}.dylib`)
+    const files = targets.map((target) => `lib${name}.macos.${target}.dylib`)
     for (const arch of architectures) {
       await build(arch)
       fs.mkdirSync(path.join(parts, arch))
