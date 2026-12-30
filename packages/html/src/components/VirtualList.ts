@@ -20,6 +20,7 @@ import {
   toNumericPixels,
   type HtmlStyle,
 } from '../utils/styleMapping.js'
+import { MouseFilter } from '../utils/controlInput.js'
 import { useScrollArea } from '../utils/scrollArea.js'
 import { htmlStyleProp } from '../utils/styleProps.js'
 import { useHtmlComponentStyleResolver } from '../utils/styleResolver.js'
@@ -154,9 +155,11 @@ function resolveItemKey(
   return index
 }
 
+/** The place of the rows that are not there. A finger can land on it when the list moves fast, and it scrolls there too. */
 function spacer(height: number, key: string) {
   return h('Control', {
     key,
+    mouse_filter: MouseFilter.IGNORE,
     'custom_minimum_size:y': height,
   })
 }
