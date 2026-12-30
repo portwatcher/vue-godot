@@ -432,3 +432,14 @@ test('getElementsByClassName takes any class name', () => {
   assert.deepEqual(['[class~="b"]', '.b', '.c'].map((selector) => firstChild.matches(selector)), [false, false, true])
   assert.deepEqual(['a\u00a0b', 'b', 'c a\u00a0b'].map((names) => body.getElementsByClassName(names).length), [1, 0, 1])
 })
+
+test('lists of nodes are a NodeList, and what comes from them is a plain array', () => {
+  const page = document.createElement('div')
+  page.innerHTML = '<b></b><i></i>'
+  for (const list of [page.childNodes, page.querySelectorAll('*')]) {
+    assert.ok(list instanceof NodeList)
+    assert.equal(list.item(1).tagName, 'I')
+    assert.equal(list.item(2), null)
+    assert.equal(list.filter(Boolean).constructor, Array)
+  }
+})

@@ -17,12 +17,13 @@ const SCHEMES = 'vue_godot_android/deep_links/schemes'
 const HOSTS = 'vue_godot_android/deep_links/hosts'
 const FRAME_PACING = 'display/window/frame_pacing/android'
 
-/** Services that add a permission, as in addon/vuegodot_android/plugin.gd, and the calls that need them. */
-const SERVICES: ReadonlyArray<{ setting: string; permission: string; calls: RegExp }> = [
+/** Services that add a permission or a library, as in addon/vuegodot_android/plugin.gd, and the calls that need them. */
+const SERVICES: ReadonlyArray<{ setting: string; permission?: string; calls: RegExp }> = [
   { setting: 'vue_godot_android/services/camera', permission: 'android.permission.CAMERA', calls: /\bopenCamera\b|requestDevicePermission\(\s*['"]camera/ },
   { setting: 'vue_godot_android/services/microphone', permission: 'android.permission.RECORD_AUDIO', calls: new RegExp(`\\bstartMicrophoneCapture\\b|requestDevicePermission\\(\\s*['"]microphone|${MICROPHONE_STREAM.source}`) },
   { setting: 'vue_godot_android/services/notifications', permission: 'android.permission.POST_NOTIFICATIONS', calls: /\bshowNativeNotification\b|\bnew Notification\(|requestDevicePermission\(\s*['"]notifications/ },
   { setting: 'vue_godot_android/services/network_state', permission: 'android.permission.ACCESS_NETWORK_STATE', calls: /\b(getNetworkState|onNetworkChange)\b/ },
+  { setting: 'vue_godot_android/services/video', calls: /['"]@vue-godot\/device\/video['"]/ },
 ]
 
 /**
@@ -127,7 +128,7 @@ function isAddonEnabled(settings: Map<string, string>): boolean {
 export function androidServicePermissions(targetDir: string): string[] {
   const settings = parseGodotProjectSettings(readIfPresent(path.join(targetDir, 'project.godot')))
   if (!isAddonEnabled(settings)) return []
-  return SERVICES.filter(({ setting }) => settingIs(settings, setting, 'true')).map(({ permission }) => permission)
+  return SERVICES.filter(({ setting }) => settingIs(settings, setting, 'true')).flatMap(({ permission }) => permission ?? [])
 }
 
 /** Java version of a JDK folder, from its `release` file. */
@@ -215,11 +216,11 @@ export function diagnoseAndroidProject(
 
   const off = SERVICES.filter(({ setting, calls }) => calls.test(source) && !settingIs(settings, setting, 'true'))
   if (off.length > 0) {
-    add('error', 'The app uses Android services that are off', ...off.map(({ setting }) => `Set ${setting}=true: it adds the permission to the app.`))
+    add('error', 'The app uses Android services that are off', ...off.map(({ setting, permission }) => `Set ${setting}=true: it adds the ${permission ? 'permission' : 'player'} to the app.`))
   }
   const unused = SERVICES.filter(({ setting, calls }) => !calls.test(source) && settingIs(settings, setting, 'true'))
   if (unused.length > 0) {
-    add('warning', 'Android services are on, but the source does not use them', ...unused.map(({ setting }) => `${setting} adds a permission that the user sees.`))
+    add('warning', 'Android services are on, but the source does not use them', ...unused.map(({ setting, permission }) => `${setting} adds ${permission ? 'a permission that the user sees' : 'libraries that make the app larger'}.`))
   }
 
   const schemes = parsePackedStrings(settings.get(SCHEMES))

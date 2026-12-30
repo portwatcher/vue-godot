@@ -84,6 +84,8 @@ test('an integrated project with the add-on and the template has no problems', (
     assert.deepEqual(problems(diagnoseAndroidProject(root, 'await openCamera()', true, '')), [
       'error: The app uses Android services that are off',
     ])
+    const video = diagnoseAndroidProject(root, "import { openVideo } from '@vue-godot/device/video'", true, '')
+    assert.match(JSON.stringify(video), /services\/video=true: it adds the player/)
     fs.appendFileSync(settings, '\n[vue_godot_android]\n\nservices/microphone=true\nservices/notifications=true\n')
     assert.deepEqual(problems(diagnoseAndroidProject(root, recording, true, '')), [])
     assert.deepEqual(problems(diagnoseAndroidProject(root, '', true, '')), [

@@ -23,9 +23,9 @@ For Android there is `vuegodot_android`, an Android plugin (AAR) with an export
 plugin that writes the manifest entries. [`@vue-godot/android`](../packages/android/README.md)
 registers it as the `browser-session`, `deep-links`, `secure-storage`, `insets`, `back`,
 `files`, `share`, `permissions`, `microphone-capture`, `media-devices` (the microphone), `audio-session`, `system`,
-`network`, `haptics`, `sensors`, `notifications` and `camera` adapter. It needs a Gradle
+`network`, `haptics`, `sensors`, `notifications`, `camera` and `video` adapter. It needs a Gradle
 export; without the add-on in the APK these report `missing-plugin`. Camera, microphone,
-notifications and network state are off until a project setting turns them on.
+notifications, network state and video are off until a project setting turns them on.
 Geolocation is not in it.
 
 For iOS the add-on `vuegodot_ios` has the same services, with Objective-C++ libraries in
@@ -119,6 +119,7 @@ Current first-party contracts:
 | `microphone-capture` | `MicrophoneCaptureAdapter` | `startMicrophoneCapture()` from `@vue-godot/device/microphone-capture` |
 | `audio-session` | `AudioSessionAdapter` | `requestAudioFocus()` / `onAudioRouteChange()` from `@vue-godot/device/audio-session` |
 | `camera` | `CameraAdapter` | `openCamera()` from `@vue-godot/device/camera` |
+| `video` | `VideoAdapter` | `openVideo()` / `canPlayVideo()` from `@vue-godot/device/video`; `<video src>` of `@vue-godot/dom` plays with it |
 | `network` | `NetworkAdapter` | `getNetworkState()` / `onNetworkChange()` from `@vue-godot/device/network`; `navigator.onLine` follows it |
 | `system` | `SystemAdapter` | `getPreferredLocales()` / `onAppStateChange()` from `@vue-godot/device/system` |
 | `haptics` | `HapticsAdapter` | `hapticFeedback()` from `@vue-godot/device/haptics` |

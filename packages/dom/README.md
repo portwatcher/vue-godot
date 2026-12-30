@@ -67,7 +67,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.hasFocus()` | Whether the user works in the window of this document. `window` gets `blur` and `focus` when that changes, [as in Chrome](../../docs/dom.md#the-focus-of-the-window) |
 | `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
-| `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `playStream`, `pickFiles`, `pickDate`, `pickColor` |
+| `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `loadVideo`, `canPlayVideo`, `playStream`, `pickFiles`, `pickDate`, `pickColor` |
 | `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
 | `document.menuText` | `(command) => string \| null`: words for `cut`, `copy`, `paste` and `selectAll` in the context menu of a text field and of selected text |
 | `getSelection()`, `document.createRange()` | The selected text of the page: ends, text, boxes, and a script can select. See [With a mouse](#with-a-mouse) |
@@ -75,6 +75,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
 | `createAudioLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadAudio`: MP3, Ogg Vorbis and WAV for `Audio` and `<audio>` |
+| `createVideoLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadVideo` and `platform.canPlayVideo`: [files and HLS for `<video>`](#video-files-and-hls) |
 | `createFilePicker(pickFiles, options?)` from `@vue-godot/dom/godot` | `platform.pickFiles` for `<input type="file">`: asks with `accept` and `multiple` of the field and reads the files |
 | `createStreamPlayer(options?)` from `@vue-godot/dom/godot` | `platform.playStream`: a `MediaStream` in `srcObject` of [`<video>` and `<audio>`](#video-of-a-call) |
 | `keepCookies(store)`, `createCookieFile(path?)` from `@vue-godot/dom/godot` | Cookies with an end stay for the next start |
@@ -114,6 +115,32 @@ In the handler of the Back button, ask the document first:
 if (!document.handleBack()) router.back()
 ```
 
+### Video files and HLS
+
+```ts
+import { canPlayVideo, openVideo } from '@vue-godot/device/video'
+import { createVideoLoader } from '@vue-godot/dom/godot'
+
+document.platform = { ...document.platform, ...createVideoLoader(node, { openVideo, canPlayVideo }) }
+```
+
+```vue
+<video class="w-full" src="https://example.com/clip/index.m3u8" poster="/clip.jpg" autoplay muted loop></video>
+```
+
+- **On a phone** the decoder of the system plays MP4, HLS and what else it knows, into a texture of the engine. It needs
+  [`@vue-godot/android`](../android/README.md#video) with its setting `services/video`, or [`@vue-godot/ios`](../ios/README.md#video), and the
+  Compatibility renderer.
+- **On a computer**, and for `.ogv` everywhere, Godot plays Ogg Theora. The processor does that, so it is for short clips and tests.
+  `canPlayType()` says what goes, and another source gives an `error` event with code 4.
+- The element has the members of browsers: `readyState`, `buffered`, `seekable`, `seeking`, `requestVideoFrameCallback()`,
+  `getVideoPlaybackQuality()` and the events in their order. Players that are written for the web, such as Plyr, run on it. There is no
+  Media Source, so hls.js says that it is not supported, and the page gives the address of the playlist to `src`.
+- A video has a decoder only while its element is in the page. An element that comes back opens the video again at the same place.
+- The poster shows until the first picture that plays, or the first seek.
+- `controls` shows nothing and there are no subtitles. With Ogg Theora `getVideoPlaybackQuality()` counts the frames of Godot, not
+  the pictures of the file.
+
 ### Video of a call
 
 `<video>` and `<audio>` play a `MediaStream`, for example one of [`@vue-godot/webrtc`](../webrtc/README.md):
@@ -139,7 +166,7 @@ pc.ontrack = ({ streams }) => (stream.value = streams[0])
   (`document.detach()`).
 - `requestVideoFrameCallback()` runs for each new picture.
 
-`<video>` does not play files: a `src` gives a warning and an error. `poster` and `controls` show nothing. A track with
+Without `loadVideo` a `src` gives a warning and an error. `controls` shows nothing. A track with
 `enabled = false` leaves the box empty, where browsers show black. At the end of the stream come `pause` and `ended`, as the
 standard says; Chrome sends neither.
 

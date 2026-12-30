@@ -1,8 +1,8 @@
-import { HTMLAudioElement, HTMLMediaElement, TimeRanges } from './audio.js'
+import { HTMLAudioElement, HTMLMediaElement, TextTrack, TimeRanges } from './audio.js'
 import { Document } from './document.js'
 import * as elements from './elements.js'
 import * as events from './events.js'
-import { DOMTokenList } from './lists.js'
+import { DOMTokenList, NodeList } from './lists.js'
 import { MutationObserver } from './mutations.js'
 import { IntersectionObserver, ResizeObserver } from './observers.js'
 import { DOMRect } from './rect.js'
@@ -40,8 +40,8 @@ export function installDom(target: object = globalThis): Document {
     Node, CharacterData, Text, Comment, DocumentFragment, ShadowRoot, Document, Element, HTMLElement, SVGElement, DOMException,
     HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement,
     HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement,
-    HTMLImageElement, HTMLLinkElement, HTMLProgressElement, HTMLScriptElement, HTMLTemplateElement, HTMLAudioElement, HTMLMediaElement, HTMLVideoElement, TimeRanges,
-    DOMRect, DOMTokenList, CSSStyleDeclaration, Range, Selection, MediaQueryList, MutationObserver, ResizeObserver, IntersectionObserver,
+    HTMLImageElement, HTMLLinkElement, HTMLProgressElement, HTMLScriptElement, HTMLTemplateElement, HTMLAudioElement, HTMLMediaElement, HTMLVideoElement, TimeRanges, TextTrack,
+    DOMRect, DOMTokenList, NodeList, CSSStyleDeclaration, Range, Selection, MediaQueryList, MutationObserver, ResizeObserver, IntersectionObserver,
   }
   // As in browsers. Bundlers can shorten the names of the classes, so these are text.
   for (const [value, { prototype }] of Object.entries(classes)) {

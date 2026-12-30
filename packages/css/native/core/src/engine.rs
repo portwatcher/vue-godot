@@ -18,7 +18,7 @@ use crate::value::{self, Rgba, Tok, Toks, Unit};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use taffy::style::Display;
+use taffy::style::{Display, LengthPercentageAuto};
 
 pub struct Node {
     /// Id that the renderer uses; 0 for boxes that the engine made.
@@ -186,6 +186,10 @@ pub struct Engine {
     /// Text that the last call through the C ABI returned.
     pub answer: String,
     pub names: Names,
+    /// Every `<symbol>` that ever had this id last. Who reads it checks the element.
+    pub(crate) symbols: QuickMap<Atom, NodeId>,
+    /// Drawings with a `<use>` of a symbol that is not in them.
+    pub(crate) borrowers: Vec<NodeId>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -212,6 +216,7 @@ pub struct Names {
     pub button: Atom,
     pub select: Atom,
     pub svg: Atom,
+    pub symbol: Atom,
     pub fieldset: Atom,
     details: Atom,
     summary: Atom,
@@ -277,6 +282,7 @@ impl Engine {
             lang: a("lang"),
             style: a("style"),
             id: a("id"),
+            symbol: a("symbol"),
             width: a("width"),
             height: a("height"),
             br: a("br"),
@@ -354,6 +360,8 @@ impl Engine {
             boxes_moved: false,
             answer: String::new(),
             names,
+            symbols: QuickMap::default(),
+            borrowers: Vec::new(),
         }
     }
 
@@ -873,6 +881,9 @@ impl Engine {
         let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
         if is_id {
             element.id = id_atom;
+            if element.tag == self.names.symbol {
+                self.symbols.insert(id_atom, node);
+            }
         }
         if name == self.names.class {
             element.classes = classes;
@@ -1486,6 +1497,11 @@ impl Engine {
         let control = self.nodes[node as usize].control.is_some();
         style.layout.item_is_replaced = replaced && !(fills && control);
         style.layout.item_is_compressible_replaced = replaced;
+        // A control with a width in percent shrinks in a flex row. Taffy asks for this property only in blocks and grids.
+        let size = &style.layout.size.width;
+        if pseudo == 0 && control && parent.layout.display == Display::Flex && style.layout.min_size.width.is_auto() && size.into_raw().uses_percentage() {
+            style.layout.min_size.width = LengthPercentageAuto::length(0.0);
+        }
         let blockified = matches!(parent.layout.display, Display::Flex | Display::Grid) || is_root;
         style::finish(&mut style, blockified, self.pixel_ratio);
         style

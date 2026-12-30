@@ -6,7 +6,7 @@ import { createVideoLoader } from '../src/godot'
 import type { HTMLVideoElement } from '../src/index'
 import { createHost, type SurfaceJob } from './hosts'
 
-type Job = SurfaceJob & { file: string; address: string; out: string }
+type Job = SurfaceJob & { address: string; out: string }
 const EVENTS = 'loadstart loadedmetadata loadeddata canplay play playing seeking seeked pause ended error'.split(' ')
 const wait = (ms: number): Promise<void> => new Promise((done) => void setTimeout(done, ms))
 

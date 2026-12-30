@@ -36,7 +36,7 @@ button, select, label { cursor: default }
 input, textarea { cursor: text }
 input:is([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'], [type='submit'], [type='button'], [type='reset'], [type='image']), input:disabled, textarea:disabled { cursor: default }
 input[type='range'] { width: 129px; height: 16px; box-sizing: border-box; padding: 0; margin: 2px; border: 0; background-color: transparent }
-input::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background-color: #efefef; box-shadow: inset 0 0 0 1px #b2b2b2 }
+input::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background-color: #efefef }
 input::-webkit-slider-thumb { width: 16px; height: 16px; border-radius: 8px; background-color: #0075ff }
 input[type='color'] { width: 50px; height: 27px; box-sizing: border-box; padding: 1px 2px; border: 1px solid #767676; background-color: #efefef }
 input::-webkit-color-swatch-wrapper { padding: 4px 2px }

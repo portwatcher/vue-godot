@@ -565,7 +565,7 @@ Rules for the controls with parts:
   A `transform` on a part does nothing.
 - `range`: the value follows `min`, `max` and `step`, and `textValue` gives the corrected number. The thumb follows the pointer
   and sends `input`; `change` comes at the end. A finger that moves up or down scrolls the page. The arrow keys, Page Up, Page
-  Down, Home and End work.
+  Down, Home and End work. The track has the edge of Chrome until the control has `appearance: none`.
 - `color`: a click opens the colour picker of Godot, which sends `input` for each colour and `change` when it closes. The value is
   always `#rrggbb`. `prevented` on the `click` keeps it closed.
 - `file`: the engine draws the button and the text. Opening the picker of the system on `click` is the job of the caller. Then
@@ -580,6 +580,7 @@ Rules for the controls with parts:
 - The engine writes the subtree with its computed paint as one document. Godot's own SVG reader (ThorVG) makes the picture.
 - Elements: `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `symbol`, `use` with a
   local `href`, `linearGradient`, `radialGradient`, `stop`, `clipPath`. There is no SVG text, picture, filter or script.
+  A `use` also finds a `symbol` of another drawing, for example of a sprite in a hidden element, also one that comes later.
 - `fill`, `stroke`, `stroke-width`, `opacity`, `color` and `display` take the computed style of each shape. An attribute of
   the same name counts only where no rule does. The other paint attributes count as written; CSS cannot change them yet.
   `currentColor` is the computed `color`. `fill` and `stroke` on an ancestor of the `svg` do not reach it.

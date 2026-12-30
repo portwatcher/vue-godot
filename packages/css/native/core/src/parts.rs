@@ -7,7 +7,7 @@ use crate::engine::Engine;
 use crate::host::{mask, wrap, BoxPaint, ItemState, Run};
 use crate::input::{Act, Gesture};
 use crate::paint::{radii, IDENTITY};
-use crate::style::{self, Outer, Style, LineLook, Lp};
+use crate::style::{self, LineLook, Lp, Outer, Shadow, Style};
 use crate::value::Rgba;
 use std::rc::Rc;
 use taffy::geometry::Rect;
@@ -284,7 +284,12 @@ impl Engine {
         let [x, y, w, h] = self.content_rect(node, size);
         match kind {
             Parts::Range => {
-                let (track, thumb) = (self.part(node, TRACK), self.part(node, THUMB));
+                let (mut track, thumb) = (self.part(node, TRACK), self.part(node, THUMB));
+                if !style.plain && track.shadows.is_empty() {
+                    // The edge that browsers draw, until the page says `appearance: none`.
+                    let color = Rgba { r: 0.698, g: 0.698, b: 0.698, a: 1.0 };
+                    Rc::make_mut(&mut track).shadows = Rc::new([Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color, inset: true }]);
+                }
                 let ([track_w, track_h], [thumb_w, thumb_h]) = (self.size_of(&track, [w, h]), self.size_of(&thumb, [w, h]));
                 let (thumb_w, thumb_h) = (thumb_w.unwrap_or(h).min(w), thumb_h.unwrap_or(h));
                 let (track_w, track_h) = (track_w.unwrap_or(w), track_h.unwrap_or(thumb_h));

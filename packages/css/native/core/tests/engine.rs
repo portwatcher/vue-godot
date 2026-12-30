@@ -704,6 +704,48 @@ fn a_drawing_of_one_colour_is_white_with_a_tone() {
 }
 
 #[test]
+fn a_drawing_uses_a_symbol_of_another_one() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "svg", "", "display: block; width: 18px; height: 18px; fill: red"),
+        (3, 2, "use", "", ""),
+        (4, 1, "div", "", "display: none"),
+    ]);
+    page.engine.set_attribute(3, "xlink:href", Some("#play"));
+    page.flush();
+    assert!(page.log.borrow_mut().vectors.pop().unwrap().0.contains("<use"));
+    for (id, tag, parent) in [(5, "svg", 4), (6, "symbol", 5), (7, "path", 6), (8, "use", 6)] {
+        page.engine.create_element(id, tag);
+        page.engine.insert(id, parent, 0);
+    }
+    for (id, name, value) in [(6, "id", "play"), (6, "viewBox", "0 0 9 9"), (7, "d", "M1 1h9"), (8, "href", "#play")] {
+        page.engine.set_attribute(id, name, Some(value));
+    }
+    page.flush();
+    let (markup, _, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert!(markup.contains("matrix(2 0 0 2 0 0)") && markup.matches(r##"<path d="M1 1h9">"##).count() == 1, "{markup}");
+    assert_eq!(tone.unwrap().r, 1.0);
+    page.engine.set_attribute(7, "d", Some("M2 2h9"));
+    page.flush();
+    assert!(page.log.borrow_mut().vectors.pop().unwrap().0.contains("M2 2h9"));
+}
+
+#[test]
+fn a_control_with_a_width_in_percent_shrinks_in_a_row() {
+    let row = "display: flex; width: 80px";
+    let mut page = Page::new(&[
+        (7, 0, "div", "", ""),
+        (1, 7, "div", "", row),
+        (2, 1, "div", "", "flex: none; width: 32px"),
+        (3, 1, "input", "", "width: 100%"),
+        (4, 7, "div", "", row),
+        (5, 4, "div", "", "flex: none; width: 32px"),
+        (6, 4, "input", "", "width: 80px"),
+    ]);
+    assert_eq!((page.rect(3)[2], page.rect(6)[2]), (48.0, 80.0));
+}
+
+#[test]
 fn the_view_box_gives_the_ratio_of_a_drawing() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "svg", "", "display: block; width: 50px"), (3, 1, "svg", "", "display: block")]);
     page.engine.set_attribute(2, "viewBox", Some("0 0 10 20"));

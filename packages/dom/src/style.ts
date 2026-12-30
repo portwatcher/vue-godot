@@ -61,6 +61,8 @@ for (const name of PROPERTIES) {
   const camel = camelize(name)
   Object.defineProperty(StyleBase.prototype, camel, accessor)
   if (camel !== name) Object.defineProperty(StyleBase.prototype, name, { ...accessor, enumerable: false })
+  // The engine takes `::-webkit-slider-runnable-track` and the other parts of controls, and scripts ask this name for them.
+  if (name === 'appearance') Object.defineProperty(StyleBase.prototype, 'WebkitAppearance', { ...accessor, enumerable: false })
 }
 
 export interface StyleOwner {

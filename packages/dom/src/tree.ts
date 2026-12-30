@@ -3,7 +3,7 @@ import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
 import { defineHandlers, type Event, EventTarget, type KeyboardEvent, PointerEvent } from './events.js'
 import { parseHtml, serializeChildren, serializeNode } from './html.js'
-import { createDataset, DOMTokenList, words } from './lists.js'
+import { createDataset, DOMTokenList, NodeList, words } from './lists.js'
 import { mutations } from './mutations.js'
 import { moveIntersections } from './observers.js'
 import { DOMRect } from './rect.js'
@@ -85,8 +85,8 @@ export abstract class Node extends EventTarget {
     return parent instanceof Element ? parent : null
   }
   /** A snapshot, not a live list. */
-  get childNodes(): Node[] {
-    const out: Node[] = []
+  get childNodes(): NodeList<Node> {
+    const out = new NodeList<Node>()
     for (let child = this.firstChild; child; child = child.nextSibling) out.push(child)
     return out
   }
@@ -404,10 +404,10 @@ export abstract class ParentNode extends Node {
     const scope = this instanceof Element ? this : null
     return this._walk((element) => matchesAny(list, element, scope))
   }
-  querySelectorAll(selectors: string): Element[] {
+  querySelectorAll(selectors: string): NodeList<Element> {
     const list = parseSelectors(selectors)
     const scope = this instanceof Element ? this : null
-    const out: Element[] = []
+    const out = new NodeList<Element>()
     this._walk((element) => {
       if (matchesAny(list, element, scope)) out.push(element)
       return false

@@ -30,6 +30,9 @@ export class TimeRanges {
   }
 }
 
+/** There are no subtitles. Players for the web ask `instanceof TextTrack` even so. */
+export class TextTrack {}
+
 /** For what the app did not set up or cannot have: an error event alone is easy to miss. */
 export function refuse(reason: string): never {
   warn(reason)

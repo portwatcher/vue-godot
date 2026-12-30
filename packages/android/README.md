@@ -68,6 +68,7 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | `share()` | `@vue-godot/device/system` | Share sheet, files through a `FileProvider` |
 | `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | Runtime permissions `camera`, `microphone` and `notifications` |
 | `openCamera()` | `@vue-godot/device/camera` | Camera2, as a Godot texture; no CameraX and no Play Services |
+| `openVideo()`, `<video src>` | `@vue-godot/device/video`, `@vue-godot/dom` | Media3 ExoPlayer, as a Godot texture |
 | `startMicrophoneCapture()` | `@vue-godot/device/microphone-capture` | `AudioRecord` with echo cancellation and noise suppression |
 | `navigator.mediaDevices.getUserMedia({ audio })` | `@vue-godot/browser` | The same capture as a `MediaStream` |
 | `navigator.mediaDevices.enumerateDevices()` | `@vue-godot/browser` | `AudioManager.getDevices()`: the microphones, with names after the user has allowed them |
@@ -91,6 +92,7 @@ Without the add-on in the APK each service reports `missing-plugin`.
 | `vue_godot_android/services/microphone` | Adds `RECORD_AUDIO`. Default off |
 | `vue_godot_android/services/notifications` | Adds `POST_NOTIFICATIONS`. Default off |
 | `vue_godot_android/services/network_state` | Adds `ACCESS_NETWORK_STATE`. Default off |
+| `vue_godot_android/services/video` | Adds the libraries `media3-exoplayer` and `media3-exoplayer-hls`. No permission. Default off |
 | `vue_godot_android/notifications/icon` | A white PNG with transparency for the status bar. Default: a bell |
 
 The export plugin writes one intent filter for each entry and stops the export with
@@ -196,6 +198,21 @@ its setting. Permissions are asked for only when the app calls
 - `share()` can share files of `user://` and of the cache. It resolves when the share
   sheet closes; Android does not say whether the user sent something.
 - When Android ends the app behind a system screen, the answer is lost.
+
+## Video
+
+```ts
+import { canPlayVideo, openVideo } from '@vue-godot/device/video'
+import { createVideoLoader } from '@vue-godot/dom/godot'
+
+document.platform = { ...document.platform, ...createVideoLoader(node, { openVideo, canPlayVideo }) }
+```
+
+- Turn on `vue_godot_android/services/video`. Without it a video reports `export-misconfiguration`.
+- It needs the Compatibility renderer: the decoder writes into an external OpenGL texture.
+- A playlist without `.m3u8` in its address is found too, after a first try as a file.
+- Videos stop when the app goes to the background.
+- An address with `http:` needs `usesCleartextTraffic` in the manifest, as all of Android.
 
 ## Microphone And Audio Focus
 
@@ -366,7 +383,7 @@ request are never dropped.
 | Command | Checks |
 | --- | --- |
 | `npm test --workspace=packages/android` | TypeScript, against a fake add-on |
-| `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files, accept lists, audio blocks, camera pictures, permission states), then both AARs |
+| `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files, accept lists, audio blocks, camera and video pictures, permission states), then both AARs |
 | `npm run proof:android --workspace=android-demo -- <apk>` | Every service in an exported APK on an emulator |
 
 ## Requirements
