@@ -5,6 +5,7 @@ pub mod atoms;
 pub mod backdrop;
 pub mod background;
 pub mod bars;
+pub mod caret;
 pub mod computed;
 pub mod counters;
 pub mod dashes;

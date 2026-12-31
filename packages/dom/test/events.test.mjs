@@ -736,3 +736,11 @@ test('auxclick: the other buttons of the mouse', () => {
   assert.deepEqual(press(button.firstChild, button.firstChild, { button: 0 }), ['pointerdown b 0 1 0', 'pointerup b 0 0 0'])
   for (const type of all) body.removeEventListener(type, listener)
 })
+
+test('createEvent makes an event the old way', () => {
+  const event = document.createEvent('Event')
+  event.initEvent('keydown', true, true)
+  assert.deepEqual([event.type, event.bubbles, event.cancelable, event.constructor.name], ['keydown', true, true, 'Event'])
+  assert.equal(document.createEvent('HTMLEvents').type, '')
+  assert.throws(() => document.createEvent('NoEvent'), { name: 'NotSupportedError' })
+})

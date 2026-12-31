@@ -1,10 +1,11 @@
-import type { ElementHost, PageSelection, TextPlace } from '@vue-godot/css'
+import type { ElementHost, PageSelection, TextPlace, TextStep } from '@vue-godot/css'
 import type { Document } from './document.js'
+import { parseHtml } from './html.js'
 import { DOMRect } from './rect.js'
-import { CharacterData, DOMException, Element, Node, Text } from './tree.js'
+import { CharacterData, DocumentFragment, DOMException, Element, Node, Text } from './tree.js'
 
 /** A place in the document: UTF-16 units in a text, or child nodes in an element. */
-type Place = readonly [node: Node, offset: number]
+export type Place = readonly [node: Node, offset: number]
 
 const lengthOf = (node: Node): number => (node instanceof CharacterData ? node.length : node.childNodes.length)
 const childAt = (node: Node, index: number): Node | null => node.childNodes[index] ?? null
@@ -14,7 +15,7 @@ const inFrontOf = (node: Node): Place => {
   return [parent, parent.childNodes.indexOf(node)]
 }
 /** The next node in the order of the document that is not inside `node`. */
-const behind = (node: Node): Node | null => {
+export const nodeBehind = (node: Node): Node | null => {
   for (let up: Node | null = node; up; up = up.parentNode) if (up.nextSibling) return up.nextSibling
   return null
 }
@@ -30,7 +31,7 @@ function isBefore([a, at]: Place, [b, to]: Place): boolean {
   return (a.compareDocumentPosition(b) & 4) !== 0
 }
 
-/** The part of the DOM class that reads. It does not follow later changes of the document, and `getRangeAt()` gives a new one each time. */
+/** It does not follow later changes of the document, except its own, and `getRangeAt()` gives a new one each time. */
 export class Range {
   private start: Place
   private end: Place
@@ -67,6 +68,20 @@ export class Range {
     this.end = check(node, offset)
     if (node.getRootNode() !== this.startContainer.getRootNode() || isBefore(this.end, this.start)) this.start = this.end
   }
+  setStartBefore(node: Node): void {
+    this.setStart(...inFrontOf(node))
+  }
+  setStartAfter(node: Node): void {
+    const [parent, at] = inFrontOf(node)
+    this.setStart(parent, at + 1)
+  }
+  setEndBefore(node: Node): void {
+    this.setEnd(...inFrontOf(node))
+  }
+  setEndAfter(node: Node): void {
+    const [parent, at] = inFrontOf(node)
+    this.setEnd(parent, at + 1)
+  }
   selectNode(node: Node): void {
     const [parent, at] = inFrontOf(node)
     this.start = [parent, at]
@@ -86,6 +101,23 @@ export class Range {
     range.end = this.end
     return range
   }
+  static readonly START_TO_START = 0
+  static readonly START_TO_END = 1
+  static readonly END_TO_END = 2
+  static readonly END_TO_START = 3
+  /** -1 when the point of this range is before that of `other`, 0 at the same place, and 1 behind it. */
+  compareBoundaryPoints(how: number, other: Range): number {
+    const own = how === Range.START_TO_START || how === Range.END_TO_START ? this.start : this.end
+    const their = how === Range.START_TO_START || how === Range.START_TO_END ? other.start : other.end
+    return isBefore(own, their) ? -1 : isBefore(their, own) ? 1 : 0
+  }
+  comparePoint(node: Node, offset: number): number {
+    const place = check(node, offset)
+    return isBefore(place, this.start) ? -1 : isBefore(this.end, place) ? 1 : 0
+  }
+  isPointInRange(node: Node, offset: number): boolean {
+    return node.getRootNode() === this.startContainer.getRootNode() && this.comparePoint(node, offset) === 0
+  }
   /** Some of `node` is in the range. */
   intersectsNode(node: Node): boolean {
     if (node.getRootNode() !== this.startContainer.getRootNode()) return false
@@ -97,11 +129,11 @@ export class Range {
   /** In the order of the document, with the texts and elements that are only partly inside. */
   private *nodes(): Generator<Node> {
     const { startContainer: from, endContainer: to } = this
-    const last = to instanceof CharacterData ? behind(to) : (childAt(to, this.endOffset) ?? behind(to))
-    let node = from instanceof CharacterData ? from : (childAt(from, this.startOffset) ?? behind(from))
-    for (; node && node !== last; node = node.firstChild ?? behind(node)) yield node
+    const last = to instanceof CharacterData ? nodeBehind(to) : (childAt(to, this.endOffset) ?? nodeBehind(to))
+    let node = from instanceof CharacterData ? from : (childAt(from, this.startOffset) ?? nodeBehind(from))
+    for (; node && node !== last; node = node.firstChild ?? nodeBehind(node)) yield node
   }
-  private lettersOf(text: Text): [from: number, to: number] {
+  private lettersOf(text: CharacterData): [from: number, to: number] {
     return [text === this.startContainer ? this.startOffset : 0, text === this.endContainer ? this.endOffset : text.length]
   }
   /** The text in the document, also what the user does not see. `String(getSelection())` is what the user copies. */
@@ -109,6 +141,91 @@ export class Range {
     let text = ''
     for (const node of this.nodes()) if (node instanceof Text) text += node.data.slice(...this.lettersOf(node))
     return text
+  }
+
+  /** Copies what is inside, takes it out, or both. An element that is only partly inside stays, and its copy has the part. */
+  private take(copies: boolean, removes: boolean): DocumentFragment {
+    const { startContainer, endContainer } = this
+    const cut = (node: Node): Node | null => {
+      if (!this.intersectsNode(node) && node !== startContainer && node !== endContainer) return null
+      if (node instanceof CharacterData && (node === startContainer || node === endContainer)) {
+        const [from, to] = this.lettersOf(node)
+        const part = copies ? (node.cloneNode() as CharacterData) : null
+        if (part) part.data = node.data.slice(from, to)
+        if (removes) node.deleteData(from, to - from)
+        return part
+      }
+      if (!node.contains(startContainer) && !node.contains(endContainer)) {
+        if (!removes) return node.cloneNode(true)
+        found.push(node)
+        return copies ? node : null
+      }
+      const shell = copies ? node.cloneNode(false) : null
+      children(node, shell)
+      return shell
+    }
+    // What goes leaves its parent only at the end: the places of the range count the children.
+    const found: Node[] = []
+    const moves: (() => void)[] = []
+    const children = (parent: Node, into: Node | null): void => {
+      for (const child of parent.childNodes) {
+        const part = cut(child)
+        if (part && into) moves.push(() => (part.remove(), into.appendChild(part)))
+      }
+    }
+    const fragment = new DocumentFragment(this.document)
+    const common = this.commonAncestorContainer
+    if (common instanceof CharacterData) {
+      const part = cut(common)
+      if (part) fragment.append(part)
+    } else children(common, fragment)
+    if (!removes) {
+      for (const move of moves) move()
+      return fragment
+    }
+    // The place that stays: where the range starts, or behind the element that it starts in and that does not hold its end.
+    let place = this.start
+    if (!startContainer.contains(endContainer)) {
+      let up = startContainer
+      while (up.parentNode && !up.parentNode.contains(endContainer)) up = up.parentNode
+      if (up instanceof Element) place = [up.parentNode!, up.parentNode!.childNodes.indexOf(up) + 1]
+    }
+    for (const node of found) node.remove()
+    for (const move of moves) move()
+    this.start = this.end = place
+    return fragment
+  }
+  cloneContents(): DocumentFragment {
+    return this.take(true, false)
+  }
+  extractContents(): DocumentFragment {
+    return this.take(true, true)
+  }
+  deleteContents(): void {
+    if (!this.collapsed) this.take(false, true)
+  }
+  insertNode(node: Node): void {
+    const { startContainer: into, startOffset: at, collapsed } = this
+    const text = into instanceof Text ? into : null
+    const parent = text ? text.parentNode : into
+    if (!parent || into.nodeType === Node.COMMENT_NODE) throw new DOMException('Nothing can be inserted here', 'HierarchyRequestError')
+    const count = node instanceof DocumentFragment ? node.childNodes.length : 1
+    const next = text ? text.splitText(at) : childAt(into, at)
+    if (this.endContainer === text && !collapsed) this.end = [next!, this.endOffset - at]
+    else if (this.endContainer === parent && !collapsed) this.end = [parent, this.endOffset + count]
+    parent.insertBefore(node, next)
+    if (collapsed) this.end = next ? inFrontOf(next) : [parent, parent.childNodes.length]
+  }
+  surroundContents(parent: Element): void {
+    const content = this.extractContents()
+    parent.replaceChildren()
+    this.insertNode(parent)
+    parent.append(content)
+    this.selectNode(parent)
+  }
+  createContextualFragment(html: string): DocumentFragment {
+    const { startContainer: node } = this
+    return parseHtml(this.document, String(html), node instanceof Element ? node : (node.parentElement ?? this.document.body))
   }
 
   /** As in Chrome: the boxes of the elements that are inside with all of their content, without those in them, and of all text, line by line. */
@@ -267,17 +384,47 @@ export class Selection {
     whole.selectNode(node)
     return !isBefore([whole.startContainer, whole.startOffset], [range.startContainer, range.startOffset]) && !isBefore([range.endContainer, range.endOffset], [whole.endContainer, whole.endOffset])
   }
+  deleteFromDocument(): void {
+    const { range } = this
+    if (!range) return
+    const { startContainer, startOffset } = range
+    range.deleteContents()
+    this.collapse(startContainer, startOffset)
+  }
+  /** The names of `granularity` that are not here do nothing. */
+  modify(alter: string, direction: string, granularity: string): void {
+    const step = GRANULARITY[granularity]
+    if (step && (alter === 'move' || alter === 'extend')) this._move(alter, step, direction === 'forward' || direction === 'right')
+  }
+  /** The column that a move by lines keeps, and where the last one ended. */
+  private goal: { x: number; place: Place } | null = null
+  /** @internal Moves the caret, or the end of the selection, as a key does. */
+  _move(alter: 'move' | 'extend', step: TextStep, forward: boolean): void {
+    const { ends, goal } = this
+    const host = this.document._bridge.read()
+    if (!ends || !host) return
+    const [anchor, focus] = ends
+    const from = this.toHost(focus)
+    const kept = step === 'line' && goal && goal.place[0] === focus[0] && goal.place[1] === focus[1]
+    const x = step === 'line' ? (kept ? goal.x : host.getCaretAt(from)?.x) : undefined
+    const found = host.stepText(from, step, forward, x)
+    const next = found && this.fromHost(found)
+    if (!next) return
+    this.goal = x === undefined ? null : { x, place: next }
+    this.ends = [alter === 'extend' ? anchor : next, next]
+  }
+  /** @internal The place in the text at a point of the window. */
+  _placeAt(x: number, y: number): Place | null {
+    const found = this.document._bridge.read()?.getPlaceAt(x, y)
+    return found ? this.fromHost(found) : null
+  }
 }
 
-/** What changes the document. A page that calls it learns that at once, and not from a document that stays as it was. */
-const MISSING: [{ name: string; prototype: object }, string[]][] = [
-  [Range, ['cloneContents', 'createContextualFragment', 'deleteContents', 'extractContents', 'insertNode', 'surroundContents']],
-  [Selection, ['deleteFromDocument', 'modify']],
-]
-for (const [{ name, prototype }, methods] of MISSING) {
-  for (const method of methods) {
-    Object.defineProperty(prototype, method, { configurable: true, value: () => {
-      throw new DOMException(`${name}.${method}() is not supported`, 'NotSupportedError')
-    } })
-  }
+const GRANULARITY: Partial<Record<string, TextStep>> = {
+  character: 'letter',
+  word: 'word',
+  line: 'line',
+  lineboundary: 'lineEdge',
+  paragraphboundary: 'lineEdge',
+  documentboundary: 'end',
 }

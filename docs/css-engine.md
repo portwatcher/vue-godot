@@ -505,6 +505,23 @@ A mouse selects text of the page as in Chrome, and Cmd+C or Ctrl+C copies it. `s
 
 It costs nothing while nothing is selected: a paint looks at one flag.
 
+### Editable text of the page (works)
+
+An element with `contenteditable` takes the focus and has a caret, with a mouse, with a finger and with the keys. The engine changes no
+document: `@vue-godot/dom` [does the edits](./dom.md#editable-elements), and the engine shows them and knows the places.
+
+- The caret is the selection of the page with both ends at one place. It has the height of the text, `caret-color`, and blinks as in a
+  text control. An empty paragraph shows it at its `<br>`. A selection stays visible beside it.
+- A press or a tap sets the caret and gives the focus to the outermost editable element. `contenteditable="false"` in it is one piece:
+  the caret stands before or behind it.
+- `stepText()` gives the place that a key moves to: a letter, a word, a line, the end of a line or of the text. Up and Down keep their
+  column over short lines. A letter is what the user sees as one, so an emoji of several code points is one step.
+- After a key the caret scrolls into view, in all scroll containers around it.
+- The screen keyboard, dictation and input methods get the text around the caret. Text that is being composed comes as `compositionstart`,
+  `compositionupdate` and `compositionend`, and the list of an input method opens under the caret.
+- Limits: at the place where a line wraps, the caret always stands at the start of the next line, also after End. There are no selection
+  handles for touch.
+
 ### Top layer (works)
 
 - `showTopLayer(id, kind)` moves the boxes of the element above the document. The node stays where it is in the
@@ -667,6 +684,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-29: `onWindowFocus` and `isWindowFocused` on the host, asked by the DOM layer for `document.hasFocus()` and the `focus` and
   `blur` of `window`. A host of your own needs both. One that knows no window says `true`. It is only TypeScript again.
 - 2026-12-30: the page is told to screen readers. `CLICK_BIT` in `setState`, which only the DOM layer sends. No call has changed.
+- 2026-12-31: `contenteditable` works. `getCaretAt`, `getPlaceAt` and `stepText` on the host. A host of your own needs the three methods
+  too, and the library has to be built again. An element with `contenteditable` now takes the focus and the keys, where it did nothing before.
 
 ### Errors
 

@@ -10,6 +10,7 @@ import type {
 } from '@vue-godot/css'
 import { openPageMenu, tellCopy } from './copy.js'
 import type { Document } from './document.js'
+import { compose, editHost, openEditMenu, startComposition } from './editing.js'
 import {
   AnimationEvent,
   CompositionEvent,
@@ -678,6 +679,14 @@ export class Bridge {
         this.menu?.close()
         this.composing = event.type === 'compositionend' ? null : target
         target._typed()
+        // The system types the text that was composed, so what stands there goes.
+        if (editHost(target)) {
+          if (event.type === 'compositionstart') startComposition()
+          else if (event.type === 'compositionend') compose(target, '')
+          this.send(target, new CompositionEvent(event.type, { bubbles: true, composed: true, data: event.data ?? '' }))
+          if (event.type === 'compositionupdate') compose(target, event.data ?? '')
+          return false
+        }
         this.send(target, new CompositionEvent(event.type, { bubbles: true, composed: true, data: event.data ?? '' }))
         return false
       case 'change':
@@ -786,7 +795,7 @@ export class Bridge {
       this.keep = null
     }
     const open = this.send(target, new PointerEvent(type, init))
-    if (type === 'contextmenu' && open && opensBeside(target)) this.openMenu(target, event.x, event.y)
+    if (type === 'contextmenu' && open) this.openMenu(target, event.x, event.y)
     const twin = off ? undefined : MOUSE_TWIN[type]
     // `preventDefault()` on `pointerdown` stops the mouse events, and with them the focus change and the selection of text.
     if (press && !touch) this.count(event)
@@ -805,7 +814,10 @@ export class Bridge {
   }
 
   private openMenu(target: Element, x: number, y: number): void {
-    if (!target._contextMenu(x, y)) openPageMenu(target, x, y)
+    const host = editHost(target)
+    if (host) openEditMenu(host, x, y)
+    // A finger selects no text of the page.
+    else if (!target._contextMenu(x, y) && opensBeside(target)) openPageMenu(target, x, y)
   }
   /** As Chrome on Windows and Linux: at the selected text, or at the field with the focus. */
   private menuByKey(target: Element, held: ReturnType<typeof modifiers>): void {

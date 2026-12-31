@@ -3,7 +3,8 @@ import { Bridge } from './bridge.js'
 import { cookies } from './cookies.js'
 import { appLocation, warn } from './env.js'
 import { createHtmlElement, createWritten, type FormControl } from './elements.js'
-import { Event, type EventTarget } from './events.js'
+import { CustomEvent, Event, type EventTarget, KeyboardEvent, MouseEvent, UIEvent } from './events.js'
+import { parseHtml } from './html.js'
 import type { HTMLImageElement } from './image.js'
 import { adopt, type Comment, DocumentFragment, DOMException, Element, HTML_NS, type HTMLElement, Node, ParentNode, QuickComment, QuickSvg, QuickText, setNodeType, SVG_NS, type Text } from './tree.js'
 import type { MenuCommand } from './menu.js'
@@ -18,6 +19,8 @@ export interface Navigation {
   /** The `download` attribute, or null without one. */
   download: string | null
 }
+
+const EVENTS: Partial<Record<string, new (type: string) => Event>> = { event: Event, htmlevent: Event, customevent: CustomEvent, uievent: UIEvent, mouseevent: MouseEvent, keyboardevent: KeyboardEvent }
 
 export class Document extends ParentNode {
   /** @internal */ readonly _bridge = new Bridge(this)
@@ -119,6 +122,16 @@ export class Document extends ParentNode {
   }
 
   // --------------------------------------------------------------- links
+  /** Makes documents that no window shows. */
+  readonly implementation = {
+    hasFeature: () => true,
+    createHTMLDocument: (title?: string): Document => {
+      const document = new Document()
+      if (title !== undefined) document.title = title
+      return document
+    },
+  }
+
   /** @internal */
   _navigate(navigation: Navigation): void {
     if (this.onNavigate) this.onNavigate(navigation)
@@ -156,6 +169,12 @@ export class Document extends ParentNode {
   createDocumentFragment(): DocumentFragment {
     return new DocumentFragment(this)
   }
+  /** The old way to make an event. `initEvent()` gives it a type. */
+  createEvent(name: string): Event {
+    const Class = EVENTS[name.toLowerCase().replace(/s$/, '')]
+    if (!Class) throw new DOMException(`There is no event of the type ${name}`, 'NotSupportedError')
+    return new Class('')
+  }
   createRange(): Range {
     return new Range(this)
   }
@@ -179,6 +198,19 @@ export class Document extends ParentNode {
   // ------------------------------------------------------------- queries
   getElementById(id: string): HTMLElement | null {
     return this._walk((element) => element.id === id) as HTMLElement | null
+  }
+  /** The place in the text at a point of the window. */
+  caretRangeFromPoint(x: number, y: number): Range | null {
+    const place = this.selection._placeAt(x, y)
+    if (!place) return null
+    const range = this.createRange()
+    range.setStart(...place)
+    range.collapse(true)
+    return range
+  }
+  caretPositionFromPoint(x: number, y: number): { offsetNode: Node; offset: number } | null {
+    const place = this.selection._placeAt(x, y)
+    return place && { offsetNode: place[0], offset: place[1] }
   }
   elementFromPoint(x: number, y: number): Element | null {
     let node = this._bridge.node(this._bridge.read()?.hitTest(x, y) ?? 0)
@@ -218,3 +250,21 @@ export class Document extends ParentNode {
   }
 }
 setNodeType(Document, Node.DOCUMENT_NODE)
+
+/** Reads HTML as `innerHTML` does. For XML there is none. */
+export class DOMParser {
+  parseFromString(source: string, type: string): Document {
+    if (type !== 'text/html') throw new DOMException(`DOMParser does not read ${type}`, 'NotSupportedError')
+    const document = new Document()
+    const { head, body } = document
+    const found = parseHtml(document, String(source), body)
+    const [ownHead, ownBody] = [found.querySelector('head'), found.querySelector('body')]
+    if (ownHead) {
+      head.append(...ownHead.childNodes)
+      ownHead.remove()
+    }
+    for (const { name, value } of ownBody?.attributes ?? []) body.setAttribute(name, value)
+    body.append(...(ownBody ?? found.querySelector('html') ?? found).childNodes)
+    return document
+  }
+}

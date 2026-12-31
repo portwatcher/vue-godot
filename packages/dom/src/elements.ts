@@ -2,6 +2,7 @@ import type { MenuEdit, NodeId } from '@vue-godot/css'
 import { HTMLAudioElement } from './audio.js'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
+import { editHost } from './editing.js'
 import { clipboard, clipboardRefused, copyText, type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
 import { Event, InputEvent, type KeyboardEvent, PointerEvent, SubmitEvent } from './events.js'
 import { HTMLImageElement } from './image.js'
@@ -1031,7 +1032,8 @@ export class HTMLAnchorElement extends HTMLElement {
   }
   override _activate(): void {
     const href = this.getAttribute('href')
-    if (href === null) return
+    // A click on a link that the user edits puts the caret there.
+    if (href === null || editHost(this)) return
     if (href.startsWith('#') && !this.target) return this.ownerDocument._scrollToFragment(href.slice(1))
     this.ownerDocument._navigate({ href: this.href, target: this.target, download: this.getAttribute('download') })
   }

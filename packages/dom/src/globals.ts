@@ -1,5 +1,5 @@
 import { HTMLAudioElement, HTMLMediaElement, TextTrack, TimeRanges } from './audio.js'
-import { Document } from './document.js'
+import { Document, DOMParser } from './document.js'
 import * as elements from './elements.js'
 import * as events from './events.js'
 import { DOMTokenList, NodeList } from './lists.js'
@@ -37,7 +37,7 @@ export function installDom(target: object = globalThis): Document {
   const classes = {
     Event, EventTarget, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, KeyboardEvent, FocusEvent,
     InputEvent, CompositionEvent, TransitionEvent, AnimationEvent, SubmitEvent, MediaQueryListEvent, ClipboardEvent, DataTransfer,
-    Node, CharacterData, Text, Comment, DocumentFragment, ShadowRoot, Document, Element, HTMLElement, SVGElement, DOMException,
+    Node, CharacterData, Text, Comment, DocumentFragment, ShadowRoot, Document, DOMParser, Element, HTMLElement, SVGElement, DOMException,
     HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement,
     HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement,
     HTMLImageElement, HTMLLinkElement, HTMLProgressElement, HTMLScriptElement, HTMLTemplateElement, HTMLAudioElement, HTMLMediaElement, HTMLVideoElement, TimeRanges, TextTrack,

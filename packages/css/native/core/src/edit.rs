@@ -361,7 +361,7 @@ impl Engine {
     pub fn typing_caret(&mut self) -> Option<[f32; 4]> {
         let node = self.input.focused;
         if !self.takes_typing(node) {
-            return None;
+            return self.page_caret();
         }
         self.update();
         self.layout_controls();
@@ -596,7 +596,7 @@ impl Engine {
         true
     }
 
-    fn input_fields(input_type: &str, text: &str) -> String {
+    pub fn input_fields(input_type: &str, text: &str) -> String {
         let data = if text.is_empty() || input_type == "insertLineBreak" { "null".to_string() } else { quoted(text) };
         format!("\"data\":{data},\"inputType\":\"{input_type}\"")
     }
@@ -668,6 +668,9 @@ impl Engine {
     /// The system composes text (IME). An empty text ends the composition; the result arrives as typed characters.
     pub fn compose(&mut self, text: String, caret: usize) {
         let node = self.input.focused;
+        if self.is_edit_host(node) {
+            return self.compose_page(node, &text);
+        }
         if node == NONE || !self.is_text_control(node) || self.has_state(node, state::READ_ONLY) {
             return;
         }
@@ -819,6 +822,7 @@ impl Engine {
 
     /// Blinks the caret.
     pub fn blink(&mut self) {
+        self.blink_page_caret();
         let (node, now) = (self.input.focused, self.input.now);
         if node == NONE || !self.is_text_control(node) {
             return;

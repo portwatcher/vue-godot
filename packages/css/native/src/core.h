@@ -195,6 +195,12 @@ bool vgcss_has_selection(const VgcssEngine *);
 bool vgcss_selection(const VgcssEngine *, uint32_t *ends);
 /// Without two nodes of the document nothing is selected.
 void vgcss_set_selection(VgcssEngine *, const uint32_t *ends);
+/// Where a caret at a place stands in the viewport. False without one.
+bool vgcss_caret_at(VgcssEngine *, const uint32_t *place, float *rect);
+/// The place in the text at a point of the viewport. False without one.
+bool vgcss_place_at(VgcssEngine *, float x, float y, uint32_t *place);
+/// Moves a place: 0 letter, 1 word, 2 line, 3 end of the line, 4 end of the text. `goal` is a column, or NaN. False at the end.
+bool vgcss_step_text(VgcssEngine *, uint32_t *place, uint32_t step, bool forward, float goal);
 void vgcss_selected_text(VgcssEngine *, const uint8_t **data, size_t *length);
 size_t vgcss_text_rects(VgcssEngine *, const uint32_t *ends, float (*out)[4], size_t capacity);
 void vgcss_computed(VgcssEngine *, uint32_t id, const uint8_t *name, size_t name_length, uint32_t pseudo, const uint8_t **data, size_t *length);

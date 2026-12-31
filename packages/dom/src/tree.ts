@@ -4,6 +4,7 @@ import type { Document } from './document.js'
 import { defineHandlers, type Event, EventTarget, type KeyboardEvent, PointerEvent } from './events.js'
 import { parseHtml, serializeChildren, serializeNode } from './html.js'
 import { createDataset, DOMTokenList, NodeList, words } from './lists.js'
+import { editHost, editKey } from './editing.js'
 import { mutations } from './mutations.js'
 import { moveIntersections } from './observers.js'
 import { DOMRect } from './rect.js'
@@ -97,6 +98,23 @@ export abstract class Node extends EventTarget {
     let node: Node = this
     while (node.parentNode) node = node.parentNode
     return node
+  }
+  /** Joins texts that stand side by side, and drops the empty ones. */
+  normalize(): void {
+    let next: Node | null = null
+    for (let child = this.firstChild; child; child = next) {
+      next = child.nextSibling
+      if (child.nodeType !== TEXT) {
+        child.normalize()
+        continue
+      }
+      const text = child as Text
+      for (; next?.nodeType === TEXT; next = text.nextSibling) {
+        text.appendData((next as Text).data)
+        next.remove()
+      }
+      if (!text.data) text.remove()
+    }
   }
   hasChildNodes(): boolean {
     return this.firstChild !== null
@@ -216,6 +234,22 @@ export abstract class CharacterData extends Node {
   get length(): number {
     return this._data.length
   }
+  substringData(at: number, count: number): string {
+    return this._data.slice(at, at + count)
+  }
+  appendData(data: string): void {
+    this.data += data
+  }
+  insertData(at: number, data: string): void {
+    this.replaceData(at, 0, data)
+  }
+  deleteData(at: number, count: number): void {
+    this.replaceData(at, count, '')
+  }
+  replaceData(at: number, count: number, data: string): void {
+    if (at < 0 || at > this.length) throw new DOMException(`The offset ${at} is larger than the length of the text (${this.length})`, 'IndexSizeError')
+    this.data = this._data.slice(0, at) + data + this._data.slice(at + count)
+  }
   override get nodeValue(): string {
     return this._data
   }
@@ -237,6 +271,13 @@ export class Text extends CharacterData {
   }
   cloneNode(): Text {
     return new QuickText(this.ownerDocument, this._data)
+  }
+  /** The text behind `at` moves into a new node, which comes next. */
+  splitText(at: number): Text {
+    const rest = new QuickText(this.ownerDocument, this._data.slice(at))
+    this.deleteData(at, this.length - at)
+    this.parentNode?.insertBefore(rest, this.nextSibling)
+    return rest
   }
 }
 
@@ -262,6 +303,9 @@ const quickData = <Made extends CharacterData>(Class: { prototype: Made }) =>
 export const QuickText = quickData(Text)
 export const QuickComment = quickData(Comment)
 
+/** For a `MutationRecord`, before the node goes. */
+const besides = ({ previousSibling, nextSibling }: Node): Pick<Node, 'previousSibling' | 'nextSibling'> => ({ previousSibling, nextSibling })
+
 export abstract class ParentNode extends Node {
   /** @internal The children never go to the engine: `<select>`, `<textarea>`, `<template>`, `<iframe>`. */
   declare _leaf: boolean
@@ -286,6 +330,7 @@ export abstract class ParentNode extends Node {
     // Inserting a node before itself leaves it where it is.
     const next = before === (child as Node) ? child.nextSibling : before
     const old = child.parentNode
+    const beside = old && mutations.active ? besides(child) : null
     if (old) unlink(old, child)
     if (child.ownerDocument !== this.ownerDocument) this._takeOver(child)
 
@@ -310,8 +355,8 @@ export abstract class ParentNode extends Node {
       else this.ownerDocument._bridge.detachNode(child, above)
     }
     if (mutations.active) {
-      if (old) mutations.record({ type: 'childList', target: old, removedNodes: [child] })
-      mutations.record({ type: 'childList', target: this, addedNodes: [child] })
+      if (old) mutations.record({ type: 'childList', target: old, removedNodes: [child], ...beside })
+      mutations.record({ type: 'childList', target: this, addedNodes: [child], previousSibling: previous, nextSibling: next })
     }
     if (old && old !== this) old._childrenChanged?.()
     this._childrenChanged?.()
@@ -321,9 +366,10 @@ export abstract class ParentNode extends Node {
 
   override removeChild<T extends Node>(child: T): T {
     if (child.parentNode !== this) throw new DOMException('The node is not a child of this node', 'NotFoundError')
+    const beside = mutations.active ? besides(child) : null
     unlink(this, child)
     if (child._id) this.ownerDocument._bridge.destroy(child, this instanceof Element ? this : null)
-    if (mutations.active) mutations.record({ type: 'childList', target: this, removedNodes: [child] })
+    if (beside) mutations.record({ type: 'childList', target: this, removedNodes: [child], ...beside })
     this._childrenChanged?.()
     return child
   }
@@ -764,11 +810,11 @@ export class Element extends ParentNode {
    * whether the user holds the element down.
    */
   _takesKeys(_pressed: boolean): boolean {
-    return /^(listbox|option|textbox|searchbox|spinbutton)$/.test(this.getAttribute('role') ?? '')
+    return editHost(this) !== null || /^(listbox|option|textbox|searchbox|spinbutton)$/.test(this.getAttribute('role') ?? '')
   }
   /** @internal Default action of a key that no listener prevented. True when the engine must not scroll or move the focus with it. */
-  _keyDefault(_key: string, _event: KeyboardEvent): boolean {
-    return false
+  _keyDefault(key: string, event: KeyboardEvent): boolean {
+    return editHost(this) === this && editKey(this, key, event)
   }
   /** @internal Default action of a click, after all listeners. */
   _activate(_event: Event): void {}
@@ -927,6 +973,18 @@ export class HTMLElement extends Element {
       new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, pointerId: -1 }),
     )
   }
+  /** The user can change the text in it: it or an element around it has `contenteditable`. */
+  get isContentEditable(): boolean {
+    return editHost(this) !== null
+  }
+  get contentEditable(): string {
+    const value = this.getAttribute('contenteditable')?.toLowerCase()
+    return value === '' ? 'true' : (value ?? 'inherit')
+  }
+  set contentEditable(value: string) {
+    if (value === 'inherit') this.removeAttribute('contenteditable')
+    else this.setAttribute('contenteditable', value)
+  }
   get tabIndex(): number {
     const text = this.getAttribute('tabindex')
     return text === null || Number.isNaN(Number(text)) ? (this._focusable() ? 0 : -1) : Number(text)
@@ -936,7 +994,7 @@ export class HTMLElement extends Element {
   }
   /** @internal */
   _focusable(): boolean {
-    return false
+    return editHost(this) === this
   }
 }
 

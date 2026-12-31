@@ -759,9 +759,11 @@ test('context menu of a text field', async () => {
     right(field)
     assert.deepEqual(items(), ['-Cut', '-Copy', '-Paste', 'Select all'])
     document.handleBack()
+    // A finger that rests on the field opens it too: a phone has no other way to paste.
     document.setEnvironment(ENVIRONMENT)
     right(field)
-    assert.equal(menu(), null)
+    assert.equal(items().length, 4)
+    document.handleBack()
   } finally {
     document.setEnvironment(ENVIRONMENT)
     board.restore()

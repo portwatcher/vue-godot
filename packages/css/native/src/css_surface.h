@@ -361,6 +361,12 @@ public:
 	PackedInt32Array get_selection() const;
 	/// Two times 0 for the nodes takes the selection away.
 	void set_selection(int64_t anchor, int64_t anchor_offset, int64_t focus, int64_t focus_offset);
+	/// Where a caret at a place stands. The width is negative without one.
+	Rect2 get_caret_at(int64_t node, int64_t offset);
+	/// The place in the text at a point, a node and an offset. Empty without one.
+	PackedInt32Array get_place_at(Vector2 at);
+	/// The place that a key moves the caret to, see `vgcss_step_text`. Empty at the end of the text.
+	PackedInt32Array step_text(int64_t node, int64_t offset, int64_t step, bool forward, double goal);
 	/// The selected text as it goes to the clipboard.
 	String get_selected_text();
 	/// Four numbers for each box of the text between two places, in the viewport.

@@ -221,6 +221,9 @@ export interface TextPlace {
   offset: number
 }
 
+/** How far a key moves the caret. `lineEdge` is the start or the end of the line, and `end` that of the whole text. */
+export type TextStep = 'letter' | 'word' | 'line' | 'lineEdge' | 'end'
+
 /** Text of the page that is selected. The user began at `anchor`, so `focus` can be before it. */
 export interface PageSelection {
   anchor: TextPlace
@@ -344,6 +347,15 @@ export interface ElementHost {
   setSelection(selection: PageSelection | null): void
   /** The selected text as it goes to the clipboard, with line breaks between the blocks. */
   getSelectedText(): string
+  /** Where a caret at this place stands in the viewport. `null` when the place does not show. */
+  getCaretAt(place: TextPlace): Rect | null
+  /** The place in the text at a point of the viewport, as in `document.caretPositionFromPoint()`. */
+  getPlaceAt(x: number, y: number): TextPlace | null
+  /**
+   * The place that a key moves the caret to, or `null` at the end of the text. A place in an editable element stays in there.
+   * `goal` is the x that a move by lines keeps. Without it that is the x of `from`.
+   */
+  stepText(from: TextPlace, step: TextStep, forward: boolean, goal?: number): TextPlace | null
   /** `Range.getClientRects()` of the text between two places: one box for each line of each text. */
   getTextRects(start: TextPlace, end: TextPlace): Rect[]
 

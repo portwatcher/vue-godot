@@ -69,8 +69,9 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
 | `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `loadVideo`, `canPlayVideo`, `playStream`, `pickFiles`, `pickDate`, `pickColor` |
 | `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
-| `document.menuText` | `(command) => string \| null`: words for `cut`, `copy`, `paste` and `selectAll` in the context menu of a text field and of selected text |
+| `document.menuText` | `(command) => string \| null`: words for `cut`, `copy`, `paste` and `selectAll` in the context menu of text that can be edited and of selected text |
 | `getSelection()`, `document.createRange()` | The selected text of the page: ends, text, boxes, and a script can select. See [With a mouse](#with-a-mouse) |
+| `contenteditable` | Text that the user edits, enough for editors such as Tiptap: [what works](../../docs/dom.md#editable-elements) |
 | `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |

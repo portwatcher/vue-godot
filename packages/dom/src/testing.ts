@@ -14,6 +14,7 @@ import type {
   ScrollTarget,
   TextControlState,
   TextPlace,
+  TextStep,
   TopLayerKind,
 } from '@vue-godot/css'
 import { ChangeBatch } from '@vue-godot/css'
@@ -339,6 +340,26 @@ export class FakeHost implements ElementHost {
   getSelectedText(): string {
     const { selection } = this
     return selection ? this.textsBetween(selection.anchor, selection.focus).map(({ node, from, to }) => node.text.slice(from, to)).join('') : ''
+  }
+  getCaretAt({ node }: TextPlace): Rect | null {
+    return this.rects.get(node) ?? null
+  }
+  getPlaceAt(): TextPlace | null {
+    return null
+  }
+  /** Knows letters and the ends of all text. The engine knows the rest. */
+  stepText({ node: id, offset }: TextPlace, step: TextStep, forward: boolean): TextPlace | null {
+    this.flush()
+    const texts = this.textsBetween({ node: this.batch.root, offset: 0 }, { node: this.batch.root, offset: Infinity })
+    const own = texts.findIndex(({ node }) => node.id === id)
+    if (step !== 'letter') {
+      const last = texts.at(forward ? -1 : 0)
+      return last ? { node: last.node.id, offset: forward ? last.to : 0 } : null
+    }
+    const next = offset + (forward ? 1 : -1)
+    if (own >= 0 && next >= 0 && next <= texts[own].to) return { node: id, offset: next }
+    const other = own < 0 ? undefined : texts[own + (forward ? 1 : -1)]
+    return other ? { node: other.node.id, offset: forward ? 0 : other.to } : null
   }
   /** The box of each text that a test put into `rects`. */
   getTextRects(start: TextPlace, end: TextPlace): Rect[] {

@@ -1136,6 +1136,17 @@ impl Engine {
             self.input.spare_keys.0 = 0;
         }
         self.update();
+        if down && self.edited_host().is_some() {
+            let types = key.text.is_some() || key.key == "Enter";
+            if self.input.android_keyboard && key.key == "Backspace" && !self.has_selection() {
+                self.input.spare_keys = (self.units_before_caret().saturating_sub(1), self.input.now);
+            }
+            if types || matches!(&*key.key, "Backspace" | "Delete") {
+                self.note_typing(types);
+            } else {
+                self.note_move();
+            }
+        }
         let target = self.key_target();
         let fields = format!("\"key\":{},\"code\":\"{}\",\"repeat\":{},{}", quoted(&key.key), key.code, key.repeat, key.modifiers.json());
         if down {
@@ -1159,6 +1170,9 @@ impl Engine {
         }
         let plain = !key.modifiers.ctrl && !key.modifiers.alt && !key.modifiers.meta;
         if plain && self.slider_key(node, &key.key) {
+            return;
+        }
+        if self.is_edit_host(node) && !matches!(&*key.key, "Escape" | "PageUp" | "PageDown") {
             return;
         }
         if key.key == "Escape" {
@@ -1290,7 +1304,7 @@ impl Engine {
             "a" => self.is_link(node),
             // A press on its empty space, or a dialog without controls. Tab passes it by.
             "dialog" => self.has_state(node, state::OPEN | state::MODAL),
-            _ => false,
+            _ => self.is_edit_host(node),
         };
         let index = self.attribute(node, "tabindex").is_some_and(|v| v.trim().parse::<i32>().is_ok());
         (native || index) && !self.is_disabled(node) && self.is_rendered(node) && !self.is_inert(node)
@@ -1360,6 +1374,8 @@ impl Engine {
         let keeps = button == 2 && had_focus && self.is_selected(node, at);
         if self.is_text_control(node) && !keeps {
             self.place_caret_at(node, at, count, button == 0);
+        } else if button == -1 && self.is_edit_host(node) {
+            self.place_page_caret(at, count);
         }
     }
 
@@ -1374,7 +1390,7 @@ impl Engine {
         }
         let old = self.leave_focus(node);
         self.input.focused = node;
-        let ring = if visible || self.is_text_control(node) { state::FOCUS_VISIBLE } else { 0 };
+        let ring = if visible || self.is_text_control(node) || self.is_edit_host(node) { state::FOCUS_VISIBLE } else { 0 };
         self.set_state_of(node, state::FOCUS | ring, true);
         self.set_chain(node, state::FOCUS_WITHIN, true);
         let id = self.public(node);
@@ -1384,6 +1400,7 @@ impl Engine {
             self.clear_selection();
         }
         self.start_editing(node);
+        self.start_page_editing(node);
         if !keep_scroll {
             self.scroll_into_view(node, [Align::CenterIfHidden; 2], false);
         }
@@ -1407,6 +1424,7 @@ impl Engine {
             return 0;
         }
         self.stop_editing(old);
+        self.stop_page_editing(old);
         self.input.focused = NONE;
         self.clear_focus_states(old);
         let (id, related) = (self.public(old), self.public(next));
@@ -1424,6 +1442,7 @@ impl Engine {
         let focused = self.input.focused;
         if focused != NONE && self.is_inside(focused, node) {
             self.end_text_input(focused);
+            self.end_page_editing(focused);
             self.input.focused = NONE;
             self.clear_focus_states(focused);
         }
@@ -1602,8 +1621,13 @@ impl Engine {
 
     pub fn scroll_into_view(&mut self, node: NodeId, align: [Align; 2], smooth: bool) {
         self.update();
-        let Some(mut rect) = self.rect(node) else { return };
-        let mut scroller = if self.nodes[node as usize].layout.is_some() { self.scroller_of(node) } else { self.nodes[node as usize].box_parent };
+        let Some(rect) = self.rect(node) else { return };
+        let scroller = if self.nodes[node as usize].layout.is_some() { self.scroller_of(node) } else { self.nodes[node as usize].box_parent };
+        self.scroll_rect_into_view(rect, scroller, align, smooth);
+    }
+
+    /// `scroller` is the box from which the search for one that scrolls starts.
+    pub fn scroll_rect_into_view(&mut self, mut rect: [f32; 4], mut scroller: NodeId, align: [Align; 2], smooth: bool) {
         while scroller != NONE && !self.is_scroller(scroller) {
             scroller = self.scroller_of(scroller);
         }

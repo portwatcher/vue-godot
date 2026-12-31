@@ -567,6 +567,7 @@ impl Engine {
         }
         self.draw_parts(node, over, size);
         self.draw_lines(node, over, place);
+        self.draw_page_caret(node, over);
         self.draw_control(node, over);
     }
 

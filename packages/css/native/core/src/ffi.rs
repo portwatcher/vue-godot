@@ -4,6 +4,7 @@ use crate::access::{AccessAction, AccessNode};
 use crate::dom::{Kind, NONE};
 use crate::input::{Align, Modifiers, PointerInput, PointerKind, TopKind};
 use crate::keys::Key;
+use crate::caret::Step;
 use crate::engine::{Engine, Env, Stats};
 use crate::host::{BoxPaint, Host, ItemState, Run, Seg, TextInput};
 use crate::value::Rgba;
@@ -926,6 +927,49 @@ pub unsafe extern "C" fn vgcss_selected_text(engine: *mut Engine, data: *mut *co
     engine.answer = engine.selected_text();
     *data = engine.answer.as_ptr();
     *length = engine.answer.len();
+}
+
+/// Where a caret at this place stands in the viewport. False without a place in the document that shows.
+/// # Safety
+/// `engine` must be live, `place` must hold 2 numbers and `out` 4.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_caret_at(engine: *mut Engine, place: *const [u32; 2], out: *mut [f32; 4]) -> bool {
+    let engine = &mut *engine;
+    let Some(rect) = engine.spot_of_units(*place).and_then(|spot| engine.caret_rect_at(spot)) else { return false };
+    *out = rect;
+    true
+}
+
+/// The place in the text at a point of the viewport. False without a text there.
+/// # Safety
+/// `engine` must be live, and `out` must hold 2 numbers.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_place_at(engine: *mut Engine, x: f32, y: f32, out: *mut [u32; 2]) -> bool {
+    let engine = &mut *engine;
+    engine.update();
+    let Some(spot) = engine.spot_at([x, y]) else { return false };
+    *out = engine.units_of_spot(spot);
+    true
+}
+
+/// The place that a key moves the caret to from another one. `step` is 0 letter, 1 word, 2 line, 3 end of the line, 4 end of the
+/// text. `goal` is the column in the viewport that a move by lines keeps, or NaN. False at the end of the text.
+/// # Safety
+/// `engine` must be live, and `place` must hold 2 numbers. The new place goes there.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_step_text(engine: *mut Engine, place: *mut [u32; 2], step: u32, forward: bool, goal: f32) -> bool {
+    let engine = &mut *engine;
+    let step = match step {
+        0 => Step::Letter,
+        1 => Step::Word,
+        2 => Step::Line,
+        3 => Step::LineEdge,
+        _ => Step::End,
+    };
+    let goal = Some(goal).filter(|x| !x.is_nan());
+    let Some(next) = engine.spot_of_units(*place).and_then(|from| engine.step_from(from, step, forward, goal)) else { return false };
+    *place = engine.units_of_spot(next);
+    true
 }
 
 /// Fills at most `capacity` boxes of the text between two places, and returns how many there are.
