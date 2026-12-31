@@ -99,6 +99,8 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
         appState("active")
         sensors.resume()
         pages.onResume()
+        // After the activity's own `onResume`.
+        handler.post { insets?.restoreBars() }
     }
 
     private fun endInactiveCapture() {

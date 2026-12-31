@@ -30,6 +30,8 @@ export class Document extends ParentNode {
   readonly readyState = 'complete'
   readonly referrer = ''
   readonly compatMode = 'CSS1Compat'
+  /** Always empty: the build compiles the styles. Libraries that search a rule find none. */
+  readonly styleSheets: readonly never[] = []
   visibilityState: 'visible' | 'hidden' = 'visible'
   /** The user pressed a link and no listener prevented it. */
   onNavigate: ((navigation: Navigation) => void) | null = null

@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 internal class WindowInsetsWatch(private val activity: Activity, private val onChange: (Map<String, Any>) -> Unit) {
     private val decor = activity.window.decorView
     private var last: Map<String, Any> = emptyMap()
+    private var bars: (() -> Unit)? = null
 
     init {
         decor.viewTreeObserver.addOnPreDrawListener(ViewTreeObserver.OnPreDrawListener {
@@ -54,9 +55,19 @@ internal class WindowInsetsWatch(private val activity: Activity, private val onC
 
     /** [style] is the look of the content behind the bars: icons get the opposite one. */
     fun setBars(style: String, navigationBar: Boolean) {
+        bars = { applyBars(isLight = style == "light", navigationBar) }
+        restoreBars()
+    }
+
+    /** Godot's activity sets the icons for its own start color each time it is in front again. */
+    fun restoreBars() {
+        bars?.invoke()
+    }
+
+    private fun applyBars(isLight: Boolean, navigationBar: Boolean) {
         val controller: WindowInsetsControllerCompat = WindowCompat.getInsetsController(activity.window, decor)
-        controller.isAppearanceLightStatusBars = style == "light"
-        controller.isAppearanceLightNavigationBars = style == "light"
+        controller.isAppearanceLightStatusBars = isLight
+        controller.isAppearanceLightNavigationBars = isLight
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (navigationBar) controller.show(Type.navigationBars()) else controller.hide(Type.navigationBars())
     }

@@ -108,7 +108,10 @@ openssl dgst -sha256 -sign private.pem -out release/manifest.sig release/manifes
 npx vue-godot-update verify release --key public.pem
 ```
 
-`pack` takes the files out of the exported APK, so the pack has the same bytes. It writes
+For an iOS app give it the project as a ZIP, from the same project and preset as the app:
+`godot --headless --export-pack iOS project.zip`.
+
+`pack` takes the files out of the export, so the pack has the same bytes. It writes
 `pack.zip`, `manifest.json` and `manifest.signed`, the exact bytes to sign. In a pattern `*` stays
 in one folder and `**` does not. It leaves out what Godot reads before the mount: `project.godot`,
 `.gdextension` files, this add-on and `vue_godot_update.json`.
@@ -123,7 +126,9 @@ refusal, a broken connection, a killed app, damaged files, a broken main scene, 
 ## Requirements
 
 Godot 4.8. Tested on Android; the add-on uses no Android API. iOS does not allow an app to start
-itself again.
+itself again: do not call `restart()` there. The new version runs when the user starts the app the
+next time. When the main scene of a new version does not load, iOS shows an empty page
+until the user closes the app; the next start runs the last good version.
 
 ## License
 

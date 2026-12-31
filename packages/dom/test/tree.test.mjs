@@ -24,6 +24,10 @@ test('the engine learns which elements wait for a click', async () => {
   for (const element of [early, late, other]) element.remove()
 })
 
+test('a search through the style sheets finds nothing and does not fail', () => {
+  assert.deepEqual([...document.styleSheets], [])
+})
+
 test('a detached tree costs nothing and is written in one walk', async () => {
   const before = host.batch.count
   const list = document.createElement('ul')
