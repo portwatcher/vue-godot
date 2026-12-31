@@ -16,9 +16,9 @@ export class Event {
   static readonly AT_TARGET = 2
   static readonly BUBBLING_PHASE = 3
 
-  readonly type: string
-  readonly bubbles: boolean
-  readonly cancelable: boolean
+  type: string
+  bubbles: boolean
+  cancelable: boolean
   readonly composed: boolean
   readonly timeStamp = Date.now()
   /** True for events that the engine reported. */
@@ -37,6 +37,12 @@ export class Event {
     this.bubbles = init.bubbles === true
     this.cancelable = init.cancelable === true
     this.composed = init.composed === true
+  }
+  /** For an event of `document.createEvent()`. */
+  initEvent(type: string, bubbles = false, cancelable = false): void {
+    this.type = String(type)
+    this.bubbles = bubbles
+    this.cancelable = cancelable
   }
 
   // On the prototype, as in browsers: libraries define their own on one event, and Vue Vapor does for a delegated listener.
@@ -225,18 +231,42 @@ export interface KeyboardEventInit extends ModifierInit {
   code?: string
   repeat?: boolean
   isComposing?: boolean
+  charCode?: number
+  keyCode?: number
+}
+/** The numbers of the keys that have a name. Old code compares them. */
+const KEY_CODES: Partial<Record<string, number>> = {
+  Backspace: 8, Tab: 9, Enter: 13, Shift: 16, Control: 17, Alt: 18, Pause: 19, CapsLock: 20, Escape: 27, PageUp: 33, PageDown: 34, End: 35, Home: 36,
+  ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Insert: 45, Delete: 46, Meta: 91, ContextMenu: 93,
+  Semicolon: 186, Equal: 187, Comma: 188, Minus: 189, Period: 190, Slash: 191, Backquote: 192, BracketLeft: 219, Backslash: 220, BracketRight: 221, Quote: 222,
+}
+function keyCodeOf(key: string, code: string): number {
+  const named = KEY_CODES[key] ?? KEY_CODES[code]
+  if (named) return named
+  const [, f] = /^F(\d{1,2})$/.exec(key) ?? []
+  if (f) return 111 + Number(f)
+  const [, letter] = /^(?:Key|Digit)(\w)$/.exec(code) ?? []
+  const sign = /^[a-z\d ]$/i.test(key) ? key : letter
+  return sign ? sign.toUpperCase().charCodeAt(0) : 0
 }
 export class KeyboardEvent extends ModifierEvent {
   readonly key: string
   readonly code: string
   readonly repeat: boolean
   readonly isComposing: boolean
+  readonly charCode: number
+  readonly keyCode: number
   constructor(type: string, init: KeyboardEventInit = {}) {
     super(type, init)
     this.key = init.key ?? ''
     this.code = init.code ?? ''
     this.repeat = init.repeat === true
     this.isComposing = init.isComposing === true
+    this.charCode = init.charCode ?? 0
+    this.keyCode = init.keyCode ?? (this.charCode || (this.isComposing ? 229 : keyCodeOf(this.key, this.code)))
+  }
+  get which(): number {
+    return this.keyCode
   }
 }
 
@@ -310,6 +340,11 @@ export class AnimationEvent extends Event {
 /** The text part of the DOM class, because the clipboard of Godot takes only text. */
 export class DataTransfer {
   private readonly entries = new Map<string, string>()
+  /** Always empty: the clipboard of the app has text only. */
+  readonly files: readonly never[] = []
+  readonly items: readonly never[] = []
+  dropEffect = 'none'
+  effectAllowed = 'uninitialized'
 
   get types(): string[] {
     return [...this.entries.keys()]

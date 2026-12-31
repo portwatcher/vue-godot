@@ -2,7 +2,7 @@
 // Navigator and network reachability polyfills for the Godot JavaScript Runtime
 // ---------------------------------------------------------------------------
 
-import { Engine, OS } from 'godot'
+import { DisplayServer, Engine, OS } from 'godot'
 import {
   deviceCapabilities,
   packedStringArrayToStrings,
@@ -299,6 +299,22 @@ function readUserAgent(): string {
   }
 }
 
+const PLATFORMS: Partial<Record<string, string>> = { macOS: 'MacIntel', iOS: 'iPhone', Windows: 'Win32', Android: 'Linux armv81' }
+function readPlatform(): string {
+  try {
+    return PLATFORMS[String(OS.get_name())] ?? 'Linux x86_64'
+  } catch {
+    return ''
+  }
+}
+function hasTouchScreen(): boolean {
+  try {
+    return DisplayServer.is_touchscreen_available()
+  } catch {
+    return false
+  }
+}
+
 /**
  * Minimal `Navigator` implementation.
  *
@@ -310,6 +326,7 @@ export class GodotNavigator {
   private _online = true
   private _languages: readonly string[] | null = null
   private _userAgent: string | null = null
+  private _platform: string | null = null
 
   readonly clipboard: GodotClipboard = clipboard
   readonly permissions: GodotPermissions = permissions
@@ -333,6 +350,16 @@ export class GodotNavigator {
 
   get language(): string {
     return this.languages[0]
+  }
+
+  /** The names of the browsers. Code reads it to know whether shortcuts use Command or Control. */
+  get platform(): string {
+    return (this._platform ??= readPlatform())
+  }
+
+  /** How many fingers a touch screen follows, and 0 without one. */
+  get maxTouchPoints(): number {
+    return hasTouchScreen() ? 5 : 0
   }
 
   get userAgent(): string {

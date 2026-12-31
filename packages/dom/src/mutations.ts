@@ -1,3 +1,4 @@
+import { reportError } from './env.js'
 import type { Node } from './tree.js'
 
 export interface MutationRecord {
@@ -5,6 +6,9 @@ export interface MutationRecord {
   target: Node
   addedNodes: Node[]
   removedNodes: Node[]
+  /** What stood beside the added or removed nodes. */
+  previousSibling: Node | null
+  nextSibling: Node | null
   attributeName: string | null
   oldValue: string | null
 }
@@ -21,7 +25,7 @@ export const mutations = {
   active: false,
   observers: new Set<MutationObserver>(),
   record(change: Pick<MutationRecord, 'type' | 'target'> & Partial<MutationRecord>): void {
-    const full: MutationRecord = { addedNodes: [], removedNodes: [], attributeName: null, oldValue: null, ...change }
+    const full: MutationRecord = { addedNodes: [], removedNodes: [], previousSibling: null, nextSibling: null, attributeName: null, oldValue: null, ...change }
     for (const observer of this.observers) observer._offer(full)
   },
 }
@@ -54,7 +58,12 @@ export class MutationObserver {
     if (this.queue.push(record) > 1) return
     void Promise.resolve().then(() => {
       const records = this.takeRecords()
-      if (records.length) this.callback(records, this)
+      if (!records.length) return
+      try {
+        this.callback(records, this)
+      } catch (error) {
+        reportError(error)
+      }
     })
   }
   private wants(record: MutationRecord): boolean {

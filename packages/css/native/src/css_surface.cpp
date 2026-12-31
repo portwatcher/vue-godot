@@ -2322,6 +2322,32 @@ void CssSurface::set_selection(int64_t anchor, int64_t anchor_offset, int64_t fo
 	queue_render();
 }
 
+Rect2 CssSurface::get_caret_at(int64_t node, int64_t offset) {
+	const uint32_t place[2] = { uint32_t(node), uint32_t(MAX(offset, 0)) };
+	float rect[4];
+	return vgcss_caret_at(engine, place, rect) ? Rect2(rect[0], rect[1], rect[2], rect[3]) : Rect2(0, 0, -1, -1);
+}
+
+PackedInt32Array CssSurface::get_place_at(Vector2 at) {
+	uint32_t place[2];
+	PackedInt32Array out;
+	if (vgcss_place_at(engine, at.x, at.y, place)) {
+		out.push_back(int32_t(place[0]));
+		out.push_back(int32_t(place[1]));
+	}
+	return out;
+}
+
+PackedInt32Array CssSurface::step_text(int64_t node, int64_t offset, int64_t step, bool forward, double goal) {
+	uint32_t place[2] = { uint32_t(node), uint32_t(MAX(offset, 0)) };
+	PackedInt32Array out;
+	if (vgcss_step_text(engine, place, uint32_t(step), forward, float(goal))) {
+		out.push_back(int32_t(place[0]));
+		out.push_back(int32_t(place[1]));
+	}
+	return out;
+}
+
 String CssSurface::get_selected_text() {
 	const uint8_t *data;
 	size_t length;
@@ -2532,6 +2558,9 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("edit_text", "id", "input_type", "text"), &CssSurface::edit_text);
 	ClassDB::bind_method(D_METHOD("get_selection"), &CssSurface::get_selection);
 	ClassDB::bind_method(D_METHOD("set_selection", "anchor", "anchor_offset", "focus", "focus_offset"), &CssSurface::set_selection);
+	ClassDB::bind_method(D_METHOD("get_caret_at", "node", "offset"), &CssSurface::get_caret_at);
+	ClassDB::bind_method(D_METHOD("get_place_at", "at"), &CssSurface::get_place_at);
+	ClassDB::bind_method(D_METHOD("step_text", "node", "offset", "step", "forward", "goal"), &CssSurface::step_text);
 	ClassDB::bind_method(D_METHOD("get_selected_text"), &CssSurface::get_selected_text);
 	ClassDB::bind_method(D_METHOD("get_text_rects", "start", "start_offset", "end", "end_offset"), &CssSurface::get_text_rects);
 	ClassDB::bind_method(D_METHOD("get_computed_value", "id", "property", "pseudo"), &CssSurface::get_computed_value, DEFVAL(0));

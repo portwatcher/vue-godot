@@ -6,7 +6,7 @@ interface Runtime {
   console: { error(...data: unknown[]): void; warn(...data: unknown[]): void }
   URL?: new (url: string, base?: string) => ParsedUrl
   location?: { href?: string }
-  navigator?: { clipboard?: Clipboard }
+  navigator?: { clipboard?: Clipboard; platform?: string }
   document?: Page
 }
 /** The text part of `navigator.clipboard`. */
@@ -82,6 +82,8 @@ export const appLocation = (): { href?: string } | undefined => runtime.location
 
 /** `navigator.clipboard` of `@vue-godot/browser`. Undefined without it. */
 export const clipboard = (): Clipboard | undefined => runtime.navigator?.clipboard
+/** The keys of a Mac. `navigator.platform` of `@vue-godot/browser` knows the system. */
+export const isApple = (): boolean => /^(Mac|iP)/.test(runtime.navigator?.platform ?? '')
 export const clipboardRefused = (error: unknown): void => warn(`The clipboard refused: ${error instanceof Error ? error.message : String(error)}`)
 export function copyText(text: string): void {
   const board = clipboard()

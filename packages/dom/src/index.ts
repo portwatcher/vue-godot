@@ -1,7 +1,7 @@
 export { HTMLAudioElement, HTMLMediaElement, TimeRanges } from './audio.js'
 export { keepCookies } from './cookies.js'
 export type { CookieStore } from './cookies.js'
-export { Document } from './document.js'
+export { Document, DOMParser } from './document.js'
 export type { Navigation } from './document.js'
 export * from './elements.js'
 export * from './events.js'

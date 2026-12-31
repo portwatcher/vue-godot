@@ -116,13 +116,12 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   press beside it only closes it. Cut and Paste are edits of the engine, as typing is: `beforeinput` and `input` (`deleteByCut`,
   `insertFromPaste`), `change` when the focus leaves, `maxlength`, and each is one step to undo. The text goes through `navigator.clipboard`
   of `@vue-godot/browser`; without it, and where there is nothing to do, an entry is grey. A password cannot be cut or copied. Other
-  words: `document.menuText`. Classes: `vg-menu`, `vg-menu-item`. A touch screen has no such menu.
+  words: `document.menuText`. Classes: `vg-menu`, `vg-menu-item`. On a touch screen it opens when a finger rests on the field.
 - **Text of the page** that the mouse selects is in the engine, with [its rules](./css-engine.md#selected-text-of-the-page-works), and `getSelection()` asks for
   it. The events are those of Chrome: `selectstart` bubbles from the text below the mouse, or from the element where there is none.
   `selectionchange` goes to the document and does not bubble, and that of a text field goes to the field. `copy` goes to the element with the start of the text. When a listener prevents it, the `text/plain` that it gave to
   `clipboardData.setData()` goes to `navigator.clipboard`. Other formats are lost, because the clipboard of Godot has only text. The context menu on selected text has
-  one entry, Copy, which sends the same event. A drag in the text of a `<label>` does not press its control. Methods that change the document, such as
-  `range.insertNode()` and `selection.deleteFromDocument()`, throw a `NotSupportedError`.
+  one entry, Copy, which sends the same event. A drag in the text of a `<label>` does not press its control.
 - **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message, a `title`, a context menu — is a small
   tree outside the document. The engine gets it as a part of `<html>` in the top layer. Queries and `activeElement` do not show it.
 - **The DOM has no Godot code.** What needs the platform comes through `document.platform`: pictures, file, date and
@@ -213,12 +212,12 @@ engine uses them.
 |---|---|---|---|
 | Tree | `append`, `prepend`, `before`, `after`, `replaceWith`, `insertBefore`, `appendChild`, `removeChild`, `replaceChild`, `replaceChildren`, `remove`, `cloneNode`, `contains`, `isConnected`, `getRootNode`, `compareDocumentPosition`, `insertAdjacentElement`, `insertAdjacentHTML`, `children` and siblings, fragments, `<template>` | | Live collections (`childNodes` and `children` are snapshots), shadow DOM, custom elements, `TreeWalker` |
 | Text | `textContent`, `innerText`, `innerHTML`, `outerHTML` (read) | | Repair of broken HTML, `document.write` |
-| Selection | `getSelection()` with its ends, `type`, `toString`, `getRangeAt`, `addRange`, `removeAllRanges`, `setBaseAndExtent`, `selectAllChildren`, `collapse`, `extend`, `containsNode`; `createRange()` with `setStart`, `setEnd`, `selectNode`, `selectNodeContents`, `collapse`, `cloneRange`, `toString`, `getClientRects`, `getBoundingClientRect` | `::selection`, Shift and an arrow, a finger | What changes the document: `insertNode`, `extractContents` and the like |
-| Attributes | `get`/`set`/`has`/`remove`/`toggleAttribute`, `…NS`, `id`, `className`, `classList`, `dataset`, `style`, `hidden`, `title` with its text below the mouse, `lang`, `dir`, `tabIndex` | `inert`, `contentEditable` | Code in `on…` attributes, `Attr` nodes |
+| Selection | `getSelection()` with its ends, `type`, `toString`, `getRangeAt`, `addRange`, `removeAllRanges`, `setBaseAndExtent`, `selectAllChildren`, `collapse`, `extend`, `modify`, `deleteFromDocument`, `containsNode`; `createRange()` with `setStart`, `setEnd`, `selectNode`, `selectNodeContents`, `collapse`, `cloneRange`, `toString`, `getClientRects`, `getBoundingClientRect`, `compareBoundaryPoints`, `insertNode`, `deleteContents`, `extractContents`, `cloneContents`; `caretRangeFromPoint`, `caretPositionFromPoint` | `::selection`; outside of editable elements Shift and an arrow, and a finger | |
+| Attributes | `get`/`set`/`has`/`remove`/`toggleAttribute`, `…NS`, `id`, `className`, `classList`, `dataset`, `style`, `hidden`, `title` with its text below the mouse, `lang`, `dir`, `tabIndex`, `contentEditable`, `isContentEditable` | `inert` | Code in `on…` attributes, `Attr` nodes |
 | Queries | `querySelector(All)`, `matches`, `closest`, `getElementById`, `getElementsBy…`, `elementFromPoint` (contract); all combinators, attributes, `:not`, `:is`, `:where`, `:has`, `:nth-child`, form states, `:hover`, `:active` | `:nth-of-type`, `:has(> x)` | Pseudo elements |
 | Measure | `getBoundingClientRect`, `scrollTop`, `offset…`, `client…`, `getComputedStyle`; `getClientRects` of an element (contract) | | |
 | Scroll | `scrollIntoView`, `scrollTop =`, `scrollTo`, `scrollBy`, `window.scrollTo` | | |
-| Events | All event classes of the contract, capture, `once`, `passive`, `signal`, `on…` properties, `CustomEvent`, `click()` | `cut`, `paste`, `DragEvent`, touch events | `document.createEvent` |
+| Events | All event classes of the contract, capture, `once`, `passive`, `signal`, `on…` properties, `CustomEvent`, `click()`, `document.createEvent`; `copy`, `cut` and `paste` in editable elements | `cut` and `paste` in a text field, `DragEvent`, touch events | |
 | Pointer | Pointer and mouse events, enter and leave, capture, `auxclick`, `contextmenu` | More than one primary pointer | |
 | Focus | `focus`, `blur`, `activeElement`, focus events | `autofocus` outside a dialog | |
 | `<dialog>` | `showModal`, `show`, `close`, `requestClose`, `returnValue`, `cancel`, `close`, dialogs in dialogs, a press on the backdrop, Back, `method="dialog"` | Popover attributes | |
@@ -276,6 +275,31 @@ With a mouse only, but for the last row, and as in Chrome. What a finger does st
 
 A drag selects nothing when it starts on a link, a button, a control, a picture, a `<canvas>`, a `<godot-view>`, `draggable="true"` or
 `user-select: none`. An app without text to select sets `user-select: none` on `<html>`, and `user-select: text` where the user may copy.
+
+### Editable elements
+
+An element with `contenteditable` can be edited, with keys, a mouse, a finger, a screen keyboard and an input method. That is enough for
+editors that are written for a browser: Tiptap 2, with ProseMirror, runs without changes.
+
+- Each edit sends `beforeinput`, changes the document and sends `input`, both with the `inputType` of a browser: `insertText`,
+  `insertParagraph`, `insertLineBreak`, `insertCompositionText`, `insertFromPaste`, `deleteByCut`, and `delete…` for a letter, a word and
+  a line in both directions. A listener that prevents `beforeinput`, `keydown` or `keypress` does the work itself.
+- Enter makes another block of the kind that the caret is in, and Shift+Enter a `<br>`. Backspace at the start of a block joins it to the
+  one before. An empty block gets a `<br>` that holds it open.
+- Arrows, Home and End move the caret, with Shift they select. Words and lines go with Alt and Cmd on Apple systems, and with Ctrl elsewhere.
+- `copy`, `cut` and `paste` have `clipboardData`. The clipboard of Godot has only text. The `text/html` that was last copied in this app
+  comes back with a paste as long as the clipboard has the text that went with it, so bold text stays bold between two editors.
+- The context menu has Cut, Copy, Paste and Select all. It opens with the right button, and when a finger rests on the text.
+- A link in an editable element does not open.
+- `MutationObserver`, `document.getSelection()` and `selectionchange` tell an editor about each change.
+
+What a browser has and this has not:
+
+- **Undo.** Ctrl+Z does nothing by itself. Editors bring their own, as ProseMirror does.
+- **`document.execCommand()`**, so there is no bold with Ctrl+B unless the editor does it.
+- **Styles that an editor adds with a `<style>` at run time.** Import the stylesheet at build time. For ProseMirror these are
+  `prosemirror-view/style/prosemirror.css` and `prosemirror-gapcursor/style/gapcursor.css`.
+- A drag of selected text to another place, and pictures from the clipboard.
 
 ### Parts that the engine draws
 

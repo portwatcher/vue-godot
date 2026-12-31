@@ -19,6 +19,7 @@ import type {
   ScrollTarget,
   TextControlState,
   TextPlace,
+  TextStep,
   TopLayerKind,
 } from './contract.js'
 import { ChangeBatch, type NodeId } from './ops.js'
@@ -56,6 +57,9 @@ export interface CssSurface extends Control {
   edit_text(id: number, inputType: string, text: string): void
   get_selection(): PackedInt32Array
   set_selection(anchor: number, anchorOffset: number, focus: number, focusOffset: number): void
+  get_caret_at(node: number, offset: number): Rect2
+  get_place_at(at: Vector2): PackedInt32Array
+  step_text(node: number, offset: number, step: number, forward: boolean, goal: number): PackedInt32Array
   get_selected_text(): string
   get_text_rects(start: number, startOffset: number, end: number, endOffset: number): PackedFloat32Array
   get_computed_value(id: number, property: string, pseudo: number): string
@@ -76,6 +80,8 @@ const PSEUDO = { '::before': 1, '::after': 2 } as const
  */
 const KEYBOARD_INPUT_META = 'vue_godot_keyboard_input'
 const KEYBOARD_INPUT_SIGNAL = 'vue_godot_keyboard_input_changed'
+/** As `vgcss_step_text` counts them. */
+const STEPS: readonly TextStep[] = ['letter', 'word', 'line', 'lineEdge', 'end']
 const NOWHERE: TextPlace = { node: 0, offset: 0 }
 
 const LAYER = { modal: 0, auto: 1, manual: 2 } as const
@@ -329,8 +335,7 @@ export class SurfaceHost implements ElementHost {
 
   /** The text caret of the field with the focus, in the pixels of the surface. Null without one. */
   getCaretRect(): Rect | null {
-    const { position, size } = this.ready().get_caret_rect()
-    return size.x < 0 ? null : { x: position.x, y: position.y, width: size.x, height: size.y }
+    return caretOf(this.ready().get_caret_rect())
   }
 
   // ------------------------------------------------------------- selection
@@ -344,6 +349,15 @@ export class SurfaceHost implements ElementHost {
   }
   getSelectedText(): string {
     return this.ready().get_selected_text()
+  }
+  getCaretAt({ node, offset }: TextPlace): Rect | null {
+    return caretOf(this.ready().get_caret_at(node, offset))
+  }
+  getPlaceAt(x: number, y: number): TextPlace | null {
+    return placeOf(this.ready().get_place_at(new Vector2(x, y)))
+  }
+  stepText({ node, offset }: TextPlace, step: TextStep, forward: boolean, goal = NaN): TextPlace | null {
+    return placeOf(this.ready().step_text(node, offset, STEPS.indexOf(step), forward, goal))
   }
   getTextRects(start: TextPlace, end: TextPlace): Rect[] {
     return rectsOf(this.ready().get_text_rects(start.node, start.offset, end.node, end.offset))
@@ -364,6 +378,15 @@ export class SurfaceHost implements ElementHost {
     surface.set_backdrop_listener?.(new Callable())
     surface.queue_free()
   }
+}
+
+function caretOf({ position, size }: Rect2): Rect | null {
+  return size.x < 0 ? null : { x: position.x, y: position.y, width: size.x, height: size.y }
+}
+
+function placeOf(numbers: PackedInt32Array): TextPlace | null {
+  const [node, offset] = numbers.toTypedArray()
+  return node === undefined ? null : { node, offset }
 }
 
 function rectsOf(boxes: PackedFloat32Array): Rect[] {

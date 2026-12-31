@@ -70,8 +70,6 @@ test('what a selection refuses, as Chrome does', () => {
   selection.addRange(range)
   assert.deepEqual(ends(selection), [page.firstChild, 0, page.firstChild, 4])
   // A script that would change the document learns that nothing happens.
-  for (const method of ['insertNode', 'extractContents', 'deleteContents', 'cloneContents', 'surroundContents', 'createContextualFragment']) fails('NotSupportedError', () => range[method]())
-  for (const method of ['deleteFromDocument', 'modify']) fails('NotSupportedError', () => selection[method]())
   fails('InvalidNodeTypeError', () => range.selectNode(document.createElement('p')))
   selection.empty()
 })

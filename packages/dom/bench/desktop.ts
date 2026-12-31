@@ -7,6 +7,7 @@ import { createApp, h, reactive, vModelText, withDirectives } from 'vue'
 import type { ClipboardEvent, HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { createFilePicker } from '../src/godot'
 import { runDesktopPage } from './desktop-page'
+import { runEditingPage } from './editing-page'
 import { createHost, type SurfaceJob } from './hosts'
 import { middle, Mouse, NOTCH } from './mouse'
 
@@ -611,7 +612,8 @@ export default class Desktop extends Control {
     document.platform = {}
 
     page.remove()
-    const found = await runDesktopPage(document as unknown as Parameters<typeof runDesktopPage>[0], mouse)
+    const shared = document as unknown as Parameters<typeof runDesktopPage>[0]
+    const found = { ...(await runDesktopPage(shared, mouse)), ...(await runEditingPage(shared, mouse)) }
 
     const file = FileAccess.open(job.out, FileAccess.ModeFlags.WRITE)!
     file.store_string(JSON.stringify({ checks, found }))

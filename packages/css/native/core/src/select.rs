@@ -120,7 +120,7 @@ struct Part {
 
 /// The place before a letter that shows. As in Chrome it is right behind the letter before it, also where white space between
 /// them does not show.
-fn before_letter(letters: &[[usize; 2]], letter: usize) -> usize {
+pub fn before_letter(letters: &[[usize; 2]], letter: usize) -> usize {
     match letter.min(letters.len()).checked_sub(1) {
         Some(last) => letters[last][1],
         None => letters.first().map_or(0, |l| l[0]),
@@ -145,12 +145,12 @@ impl Selection {
 impl Engine {
     // ------------------------------------------------------------- places
 
-    fn index_in(&self, parent: NodeId, child: NodeId) -> usize {
+    pub fn index_in(&self, parent: NodeId, child: NodeId) -> usize {
         self.nodes[parent as usize].children.iter().position(|n| *n == child).unwrap_or(0)
     }
 
     /// The place before a node, and the one behind it. Nothing for what the document does not have, such as a pseudo element.
-    fn beside(&self, node: NodeId) -> Option<[Spot; 2]> {
+    pub fn beside(&self, node: NodeId) -> Option<[Spot; 2]> {
         let parent = self.nodes[node as usize].parent;
         let at = self.nodes.get(parent as usize)?.children.iter().position(|n| *n == node)?;
         Some([Spot { node: parent, at }, Spot { node: parent, at: at + 1 }])
@@ -171,7 +171,7 @@ impl Engine {
         Some(out)
     }
 
-    fn is_before(&self, a: Spot, b: Spot) -> bool {
+    pub fn is_before(&self, a: Spot, b: Spot) -> bool {
         a != b && self.way(a) < self.way(b)
     }
 
@@ -180,6 +180,20 @@ impl Engine {
         let picked = self.selection.picked.as_deref()?;
         let (anchor, head) = (picked.anchor, picked.head);
         (anchor != head).then(|| if self.is_before(head, anchor) { [head, anchor] } else { [anchor, head] })
+    }
+
+    /// The end of the selection that moves.
+    pub fn head(&self) -> Option<Spot> {
+        self.selection.picked.as_deref().map(|p| p.head)
+    }
+
+    pub fn put_caret(&mut self, spot: Spot) {
+        self.pick([spot; 2], Unit::Letter);
+    }
+
+    pub fn pick_word(&mut self, spot: Spot) {
+        let word = self.unit_at(spot, Unit::Word);
+        self.pick(word, Unit::Word);
     }
 
     /// Something is selected.
@@ -247,17 +261,17 @@ impl Engine {
     }
 
     /// A picture or a control, also one with a text of its own or with pseudo elements. The page has no text in there.
-    fn is_object(&self, node: NodeId) -> bool {
+    pub fn is_object(&self, node: NodeId) -> bool {
         let slot = &self.nodes[node as usize];
         slot.flags & flag::REPLACED != 0 || slot.control.is_some() || slot.element.as_ref().is_some_and(|e| e.tag == self.names.img)
     }
 
-    fn lines_of(&self, block: NodeId) -> Option<&Ifc> {
+    pub fn lines_of(&self, block: NodeId) -> Option<&Ifc> {
         self.nodes.get(block as usize)?.layout.as_deref()?.ifc.as_deref()
     }
 
     /// The block that shows a text node, and the number of the item in there. `guess` is where the search starts.
-    fn item_of_text(&self, node: NodeId, guess: usize) -> Option<(NodeId, usize)> {
+    pub fn item_of_text(&self, node: NodeId, guess: usize) -> Option<(NodeId, usize)> {
         let block = self.nodes[node as usize].box_parent;
         let items = &self.lines_of(block)?.items;
         let guess = guess.min(items.len());
@@ -311,7 +325,7 @@ impl Engine {
     // --------------------------------------------------- from a point to a place
 
     /// The place in the text that is closest to a point of the viewport.
-    fn spot_at(&mut self, at: [f32; 2]) -> Option<Spot> {
+    pub fn spot_at(&mut self, at: [f32; 2]) -> Option<Spot> {
         if self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
             return None;
         }
@@ -337,12 +351,12 @@ impl Engine {
     }
 
     /// A point in the content of a box, seen from outside of it.
-    fn point_in_box(&self, p: [f32; 2], matrix: &[f32; 6], node: NodeId) -> Option<[f32; 2]> {
+    pub fn point_in_box(&self, p: [f32; 2], matrix: &[f32; 6], node: NodeId) -> Option<[f32; 2]> {
         let (p, scroll) = (unmapped(matrix, p)?, self.scroll_of(node));
         Some([p[0] + scroll[0], p[1] + scroll[1]])
     }
 
-    fn spot_in(&mut self, node: NodeId, p: [f32; 2]) -> Spot {
+    pub fn spot_in(&mut self, node: NodeId, p: [f32; 2]) -> Spot {
         if let Some(spot) = self.spot_in_lines(node, p) {
             return spot;
         }
@@ -390,7 +404,7 @@ impl Engine {
         }
     }
 
-    fn spot_in_lines(&mut self, node: NodeId, p: [f32; 2]) -> Option<Spot> {
+    pub fn spot_in_lines(&mut self, node: NodeId, p: [f32; 2]) -> Option<Spot> {
         enum What {
             Text(usize),
             Box(NodeId),
@@ -715,7 +729,7 @@ impl Engine {
         while up != NONE {
             let tag = self.element(up).map(|e| e.tag);
             let closed = self.is_object(up) && tag != Some(self.names.svg);
-            if closed || self.is_link(up) || tag == Some(self.names.button) || self.attribute(up, "draggable").as_deref() == Some("true") {
+            if closed || self.is_link(up) && self.edit_host_of(up).is_none() || tag == Some(self.names.button) || self.attribute(up, "draggable").as_deref() == Some("true") {
                 return false;
             }
             up = self.nodes[up as usize].parent;
@@ -864,6 +878,7 @@ impl Engine {
     pub fn follow_text(&mut self, now: f64) {
         if self.selection.changed {
             self.selection.changed = false;
+            self.follow_page_caret();
             let root = self.public(self.root);
             self.push_event("selectionchange", root, "\"data\":null,\"inputType\":\"\"", Act::None);
         }
@@ -1001,7 +1016,7 @@ impl Engine {
     }
 
     /// The element stands on lines of its own.
-    fn has_lines(&self, node: NodeId) -> bool {
+    pub fn has_lines(&self, node: NodeId) -> bool {
         let slot = &self.nodes[node as usize];
         let is_body = slot.parent == self.root && &*self.tag(node) == "body";
         &*self.tag(node) == "tr" || slot.style.outer == Outer::Block && !slot.style.floats && !slot.style.layout.position.is_out_of_flow() && !is_body
@@ -1029,6 +1044,7 @@ impl Engine {
             self.redraw(block);
         }
         self.selection.marks = next;
+        self.refresh_page_caret();
     }
 
     fn marks(&self) -> HashMap<NodeId, Rc<[Mark]>> {
@@ -1151,18 +1167,18 @@ impl Engine {
 
     /// The blocks have other items after a layout.
     pub fn refresh_selection(&mut self) {
-        self.selection.stale |= self.selection.picked.is_some();
+        self.selection.stale = true;
     }
 
     // ------------------------------------------------------------ for scripts
 
-    fn units_of_spot(&self, spot: Spot) -> [u32; 2] {
+    pub fn units_of_spot(&self, spot: Spot) -> [u32; 2] {
         let slot = &self.nodes[spot.node as usize];
         let at = slot.text.as_deref().filter(|_| slot.kind == Kind::Text).map_or(spot.at as u32, |text| utf16(text, spot.at));
         [slot.public, at]
     }
 
-    fn spot_of_units(&self, [id, at]: [u32; 2]) -> Option<Spot> {
+    pub fn spot_of_units(&self, [id, at]: [u32; 2]) -> Option<Spot> {
         let node = self.node_of(id);
         if node == NONE || self.root == NONE || !self.is_inside(node, self.root) {
             return None;
@@ -1224,7 +1240,7 @@ impl Engine {
 
 impl Placed {
     /// The letter where the part ends. A part without a width is an empty line, and its only letter is the line break.
-    fn end(&self) -> u32 {
+    pub fn end(&self) -> u32 {
         if self.width > 0.0 { self.letters[1] } else { self.letters[0] }
     }
 }

@@ -2,7 +2,7 @@
 import { type InputEvent, InputEventKey, InputEventMouseButton, InputEventMouseMotion, Key, MouseButton, OS, Vector2, type Viewport } from 'godot'
 
 export const KEYS: Record<string, Key> = {
-  Backspace: Key.KEY_BACKSPACE, Tab: Key.KEY_TAB, Escape: Key.KEY_ESCAPE, Enter: Key.KEY_ENTER, Home: Key.KEY_HOME, End: Key.KEY_END,
+  Backspace: Key.KEY_BACKSPACE, Delete: Key.KEY_DELETE, Tab: Key.KEY_TAB, Escape: Key.KEY_ESCAPE, Enter: Key.KEY_ENTER, Home: Key.KEY_HOME, End: Key.KEY_END,
   ArrowRight: Key.KEY_RIGHT, ArrowLeft: Key.KEY_LEFT, ArrowUp: Key.KEY_UP, ArrowDown: Key.KEY_DOWN, PageUp: Key.KEY_PAGEUP, PageDown: Key.KEY_PAGEDOWN, F10: Key.KEY_F10, ContextMenu: Key.KEY_MENU,
 }
 export type ButtonName = 'left' | 'middle' | 'right' | 'back' | 'forward'

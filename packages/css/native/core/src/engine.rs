@@ -13,6 +13,7 @@ use crate::quick::QuickMap;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
 use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Reach, Sheet};
 use crate::scroll::Scrolling;
+use crate::caret::Caret;
 use crate::select::Selection;
 use crate::value::{self, Rgba, Tok, Toks, Unit};
 use std::cell::{Cell, RefCell};
@@ -155,6 +156,7 @@ pub struct Engine {
     pub scroll: Scrolling,
     pub input: Input,
     pub(crate) selection: Selection,
+    pub(crate) caret: Caret,
     /// Elements with a running transition or animation, and the time of the last frame.
     pub moving: Vec<NodeId>,
     pub motion_now: f64,
@@ -345,6 +347,7 @@ impl Engine {
             scroll: Scrolling::default(),
             input: Input::default(),
             selection: Selection::default(),
+            caret: Caret::default(),
             moving: Vec::new(),
             motion_now: 0.0,
             controls: Vec::new(),
