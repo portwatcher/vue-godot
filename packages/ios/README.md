@@ -154,6 +154,8 @@ The Mobile and Forward+ renderers use Metal and show only what was drawn.
 - The Keychain needs a signature. An export without one works after an ad hoc signature:
   `CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-` for `xcodebuild`. Without it each call of
   the secure storage rejects with `errSecMissingEntitlement` (-34018).
+- A video is copied for each picture, because the simulator cannot share the memory of the
+  decoder with OpenGL. A phone copies nothing.
 - It has no camera and no haptics. The microphone is the one of the Mac.
 - OpenGL runs on the processor there. A 3D scene that is fast on a phone can need
   seconds for a picture; a smaller `scaling_3d_scale` helps.

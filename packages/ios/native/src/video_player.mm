@@ -91,6 +91,9 @@ NSString *reason_of(NSError *error) {
 	/** The one on the screen, and the one before: the graphics chip can still read it. */
 	CVOpenGLESTextureRef _shown;
 	CVOpenGLESTextureRef _old;
+#if TARGET_OS_SIMULATOR
+	GLuint _copy;
+#endif
 }
 
 - (instancetype)initWithOptions:(NSDictionary *)options frame:(void (^)(void))frame report:(VGIReport)report {
@@ -163,6 +166,12 @@ NSString *reason_of(NSError *error) {
 	}
 	_shown = _old = nullptr;
 	_cache = nullptr;
+#if TARGET_OS_SIMULATOR
+	if (_copy && EAGLContext.currentContext) {
+		glDeleteTextures(1, &_copy);
+	}
+	_copy = 0;
+#endif
 }
 
 // MARK: What the page wants
@@ -341,6 +350,48 @@ NSString *reason_of(NSError *error) {
 	};
 }
 
+#if TARGET_OS_SIMULATOR
+
+/** The simulator cannot share the memory of the decoder with OpenGL (`kCVReturnPixelBufferNotOpenGLCompatible`). */
+- (GLuint)textureOf:(CVPixelBufferRef)pixels width:(GLsizei)width height:(GLsizei)height context:(EAGLContext *)context {
+	if (!_copy) {
+		glGenTextures(1, &_copy);
+	}
+	GLint row = 0;
+	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row);
+	CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
+	glBindTexture(GL_TEXTURE_2D, _copy);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(CVPixelBufferGetBytesPerRow(pixels) / 4));
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_BGRA_EXT, GL_UNSIGNED_BYTE, CVPixelBufferGetBaseAddress(pixels));
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, row);
+	CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
+	return _copy;
+}
+
+#else
+
+- (GLuint)textureOf:(CVPixelBufferRef)pixels width:(GLsizei)width height:(GLsizei)height context:(EAGLContext *)context {
+	if (!_cache) {
+		CVOpenGLESTextureCacheCreate(kCFAllocatorDefault, nullptr, context, nullptr, &_cache);
+	}
+	CVOpenGLESTextureRef texture = nullptr;
+	if (_cache) {
+		CVOpenGLESTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _cache, pixels, nullptr, GL_TEXTURE_2D, GL_RGBA, width, height, GL_BGRA_EXT, GL_UNSIGNED_BYTE, 0, &texture);
+	}
+	if (!texture) {
+		return 0;
+	}
+	if (_old) {
+		CFRelease(_old);
+	}
+	_old = _shown;
+	_shown = texture;
+	CVOpenGLESTextureCacheFlush(_cache, 0);
+	return CVOpenGLESTextureGetName(texture);
+}
+
+#endif
+
 - (NSDictionary *)take {
 	EAGLContext *context = EAGLContext.currentContext;
 	if (_closed || !context || CMTIME_IS_INVALID(_waiting)) {
@@ -351,35 +402,22 @@ NSString *reason_of(NSError *error) {
 	if (!pixels) {
 		return @{};
 	}
-	if (!_cache) {
-		CVOpenGLESTextureCacheCreate(kCFAllocatorDefault, nullptr, context, nullptr, &_cache);
-	}
 	const size_t width = CVPixelBufferGetWidth(pixels);
 	const size_t height = CVPixelBufferGetHeight(pixels);
-	CVOpenGLESTextureRef texture = nullptr;
-	if (_cache) {
-		CVOpenGLESTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _cache, pixels, nullptr, GL_TEXTURE_2D, GL_RGBA, (GLsizei)width, (GLsizei)height, GL_BGRA_EXT, GL_UNSIGNED_BYTE, 0, &texture);
-	}
-	// The texture holds the memory now.
-	CVPixelBufferRelease(pixels);
-	if (!texture) {
-		return @{};
-	}
-	const GLuint name = CVOpenGLESTextureGetName(texture);
 	GLint bound = 0;
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+	const GLuint name = [self textureOf:pixels width:(GLsizei)width height:(GLsizei)height context:context];
+	// The texture holds the memory now.
+	CVPixelBufferRelease(pixels);
+	if (!name) {
+		return @{};
+	}
 	glBindTexture(GL_TEXTURE_2D, name);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
-	if (_old) {
-		CFRelease(_old);
-	}
-	_old = _shown;
-	_shown = texture;
-	CVOpenGLESTextureCacheFlush(_cache, 0);
 	if (!_hasPicture) {
 		_hasPicture = YES;
 		[self say];
