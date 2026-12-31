@@ -127,7 +127,8 @@ refusal, a broken connection, a killed app, damaged files, a broken main scene, 
 
 Godot 4.8. Tested on Android; the add-on uses no Android API. iOS does not allow an app to start
 itself again: do not call `restart()` there. The new version runs when the user starts the app the
-next time.
+next time. When the main scene of a new version does not load, iOS shows an empty page
+until the user closes the app; the next start runs the last good version.
 
 ## License
 
