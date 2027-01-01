@@ -1128,8 +1128,6 @@ impl Engine {
 
     /// Whether nothing of a box without content can show, such as the shine of a placeholder in a page that is not open.
     fn is_out_of_sight(&self, node: NodeId) -> bool {
-        /// Shadows reach out of their boxes.
-        const MARGIN: f32 = 200.0;
         let slot = &self.nodes[node as usize];
         if !slot.children.is_empty() || slot.pseudos.iter().any(|p| *p != NONE) {
             return false;
@@ -1138,7 +1136,10 @@ impl Engine {
             return true;
         }
         let Some([left, top, width, height]) = self.rect(node) else { return false };
-        left > self.env.width + MARGIN || top > self.env.height + MARGIN || left + width < -MARGIN || top + height < -MARGIN
+        // Shadows, outlines and blurs reach out of their boxes. Pictures often wait for their load right below the window, so others
+        // get no more than what rounding takes.
+        let margin = if slot.style.shadows.is_empty() && !slot.style.outline_on && slot.style.blur == 0.0 { 1.0 } else { 200.0 };
+        left > self.env.width + margin || top > self.env.height + margin || left + width < -margin || top + height < -margin
     }
 
     /// Puts a moved style on a node. Returns whether the elements below have to be computed again.

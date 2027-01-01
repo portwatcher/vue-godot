@@ -412,4 +412,14 @@ fn an_animation_out_of_sight_changes_no_picture_until_it_shows() {
         page.frame(200.0);
         assert_eq!(pictures(&page) == before, still, "{hides}");
     }
+
+    // Right below the window only a shadow can look in.
+    for (look, still) in [("", true), ("box-shadow: 0 0 40px red;", false)] {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &format!("position: fixed; top: calc(100vh + 10px); left: 0; width: 20px; {look}{fade}"))]);
+        page.frame(0.0);
+        page.frame(100.0);
+        let before = pictures(&page);
+        page.frame(200.0);
+        assert_eq!(pictures(&page) == before, still, "{look}");
+    }
 }
