@@ -134,3 +134,23 @@ test('a tab gets its content when it opens, and a swipe opens it', async () => {
   assert.equal(pager.scrollLeft, 800)
   assert.deepEqual(view.errors, [])
 })
+
+test('the pages of a window with a broken width stay in line', async () => {
+  const keys = ['a', 'b', 'c', 'd', 'e', 'f']
+  const width = 1080 / 2.625
+  const state = shallowReactive({ tab: 'a' })
+  const view = await mount(() => h(TabPager, { keys, modelValue: state.tab, 'onUpdate:modelValue': (key) => (state.tab = key) }, { default: ({ tab }) => tab }))
+  const pager = view.find('.vg-pager')
+  box(pager, { width, scrollWidth: 6 * width })
+  const client = { x: 0, y: 0, width: Math.round(width), height: 800 }
+  const put = (left) => host.metrics.set(pager._id, { ...host.metrics.get(pager._id), client, scrollLeft: left })
+  put(0)
+  state.tab = 'e'
+  await settle()
+  assert.ok(Math.abs(pager.scrollLeft - 4 * width) < 0.01)
+  put(5 * width)
+  for (const type of ['scroll', 'scrollend']) host.send({ type, target: pager._id })
+  await settle()
+  assert.equal(state.tab, 'f')
+  assert.deepEqual(view.errors, [])
+})
