@@ -370,3 +370,46 @@ fn the_colour_of_the_page_fills_the_window_while_the_root_moves() {
     }
     assert_eq!(last, 400.0);
 }
+
+#[test]
+fn an_animation_out_of_sight_changes_no_picture_until_it_shows() {
+    let fade = "height: 20px; background: red; animation: fade 1000ms linear";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "height: 100px; overflow-y: auto"),
+        (2, 1, "div", "", "height: 3000px"),
+        (3, 1, "div", "", fade),
+        (4, 0, "div", "", "height: 1px"),
+    ]);
+    let pictures = |page: &Page| {
+        let mut all: Vec<_> = page.log.borrow().states.iter().map(|(item, state)| (*item, format!("{state:?}"))).collect();
+        all.sort();
+        all
+    };
+    let opacities = |page: &Page| page.log.borrow().states.values().filter(|s| s.opacity < 1.0).map(|s| s.opacity).collect::<Vec<_>>();
+    page.frame(0.0);
+    page.frame(100.0);
+    let before = pictures(&page);
+    page.frame(200.0);
+    page.frame(300.0);
+    assert_eq!(page.value(3, "opacity"), "0.3");
+    assert_eq!(pictures(&page), before);
+    page.engine.scroll_to(page.engine.node_of(1), [0.0, 3000.0]);
+    page.frame(400.0);
+    page.frame(500.0);
+    assert_eq!(opacities(&page), [0.5]);
+    // It ends where nobody sees it. The scroll bar fades away too.
+    page.engine.scroll_to(page.engine.node_of(1), [0.0, 0.0]);
+    for now in [600.0, 900.0, 1100.0, 1600.0, 2200.0] {
+        page.frame(now);
+    }
+    assert_eq!(opacities(&page), [0.0; 0]);
+
+    for (hides, still) in [("visibility: hidden;", true), ("", false)] {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &format!("{hides}{fade}"))]);
+        page.frame(0.0);
+        page.frame(100.0);
+        let before = pictures(&page);
+        page.frame(200.0);
+        assert_eq!(pictures(&page) == before, still, "{hides}");
+    }
+}

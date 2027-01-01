@@ -159,6 +159,8 @@ pub struct Engine {
     pub(crate) caret: Caret,
     /// Elements with a running transition or animation, and the time of the last frame.
     pub moving: Vec<NodeId>,
+    /// Boxes that moved in the last frame where nobody sees them, so their items are behind.
+    pub unseen: Vec<NodeId>,
     pub motion_now: f64,
     /// Every `<input>`, `<textarea>` and `<select>`.
     pub controls: Vec<NodeId>,
@@ -349,6 +351,7 @@ impl Engine {
             selection: Selection::default(),
             caret: Caret::default(),
             moving: Vec::new(),
+            unseen: Vec::new(),
             motion_now: 0.0,
             controls: Vec::new(),
             containers: Vec::new(),
@@ -760,6 +763,7 @@ impl Engine {
         let nodes = &self.nodes;
         if moving {
             self.moving.retain(|n| !is_gone(nodes, *n));
+            self.unseen.retain(|n| !is_gone(nodes, *n));
         }
         if controls {
             self.controls.retain(|n| !is_gone(nodes, *n));

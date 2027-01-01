@@ -114,6 +114,14 @@ test('a tab gets its content when it opens, and a swipe opens it', async () => {
   }
   at(150)
   assert.ok(pager.classList.contains('vg-pager-moving'))
+  // It never rests between two pages.
+  const ways = []
+  pager.scrollTo = ({ left, behavior }) => ways.push([left, behavior])
+  at(150, 'scrollend')
+  at(250, 'scrollend')
+  delete pager.scrollTo
+  assert.deepEqual(ways, [[0, 'smooth'], [400, 'smooth']])
+  assert.ok(pager.classList.contains('vg-pager-moving'))
   assert.equal(state.tab, 'a')
   at(400)
   at(400, 'scrollend')

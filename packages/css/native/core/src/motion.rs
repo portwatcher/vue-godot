@@ -1036,6 +1036,7 @@ impl Engine {
         self.motion_now = now;
         self.input.ran = false;
         let mut inherited = false;
+        let unseen = std::mem::take(&mut self.unseen);
         let moving = std::mem::take(&mut self.moving);
         for &node in &moving {
             self.nodes[node as usize].flags &= !flag::MOVING;
@@ -1067,7 +1068,6 @@ impl Engine {
                 }
                 continue;
             }
-            (self.scroll.adrift, self.input.ran) = (true, true);
             self.step_animations(node, &mut effects, now, begin);
             let mut runs = std::mem::take(&mut effects.transitions);
             for run in &mut runs {
@@ -1087,7 +1087,18 @@ impl Engine {
                 self.nodes[node as usize].effects = Some(effects);
                 self.note_moving(node);
             }
+            let count = self.unseen.len();
             inherited |= self.show(node, next);
+            let seen = self.unseen.len() == count;
+            self.input.ran |= seen;
+            // Nobody can watch a box that the engine made.
+            self.scroll.adrift |= seen || self.nodes[node as usize].public != 0;
+        }
+        // What stopped out of sight, or came into it, shows where it is now.
+        for node in unseen {
+            if !self.unseen.contains(&node) {
+                self.refresh_item(node);
+            }
         }
         if inherited {
             self.restyle();
@@ -1115,6 +1126,21 @@ impl Engine {
         }
     }
 
+    /// Whether nothing of a box without content can show, such as the shine of a placeholder in a page that is not open.
+    fn is_out_of_sight(&self, node: NodeId) -> bool {
+        /// Shadows reach out of their boxes.
+        const MARGIN: f32 = 200.0;
+        let slot = &self.nodes[node as usize];
+        if !slot.children.is_empty() || slot.pseudos.iter().any(|p| *p != NONE) {
+            return false;
+        }
+        if !slot.style.text.visible {
+            return true;
+        }
+        let Some([left, top, width, height]) = self.rect(node) else { return false };
+        left > self.env.width + MARGIN || top > self.env.height + MARGIN || left + width < -MARGIN || top + height < -MARGIN
+    }
+
     /// Puts a moved style on a node. Returns whether the elements below have to be computed again.
     fn show(&mut self, node: NodeId, next: Rc<Style>) -> bool {
         let old = self.nodes[node as usize].style.clone();
@@ -1140,7 +1166,12 @@ impl Engine {
                 // Boxes inside with a `z-index` can get another place in the paint order.
                 self.paint_dirty = true;
             }
-            self.refresh_item(node);
+            if self.is_out_of_sight(node) {
+                // Each new state of an item makes Godot draw the whole window again.
+                self.unseen.push(node);
+            } else {
+                self.refresh_item(node);
+            }
             return false;
         }
         self.changed(node, &old, &next);
