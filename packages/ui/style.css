@@ -70,7 +70,8 @@
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
 }
-/* The pager is as high as the page that shows. The other ones only look in from the side. */
+/* The pager is as high as the page that shows. The other ones only look in from the side. Those that show inherit, because a
+   page of the stack that is covered hides what is in it. */
 .vg-pager-page {
   flex: none;
   width: 100%;
@@ -85,7 +86,7 @@
 }
 .vg-pager-active,
 .vg-pager-moving > .vg-pager-page {
-  visibility: visible;
+  visibility: inherit;
 }
 
 /* RefreshControl */
