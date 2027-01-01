@@ -5,6 +5,7 @@ use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{is_gone, Engine, PAGE_VISIBLE};
 use crate::motion::Easing;
 use crate::paint::{borders, matrix, multiply};
+use crate::style::Snap;
 use taffy::geometry::Point;
 use taffy::style::{LengthPercentageAuto, Overflow, Position};
 
@@ -500,6 +501,64 @@ impl Engine {
         let slope = (speed[axis] * duration / f64::from(way[axis])).clamp(-1000.0, 1000.0) as f32;
         let curve = Easing::Bezier([0.42, 0.42 * slope, 0.58, 1.0]);
         self.scroll.motions.push(Motion { node, from, start, kind: MotionKind::Wheel { to, at: from, duration, curve } });
+    }
+
+    /// The place on one axis where a box that snaps comes to rest after a throw of `velocity` pixels each second.
+    /// Nothing for a box that does not snap. Only its children ask for places, not what is deeper in them.
+    fn snap_place(&self, node: NodeId, axis: usize, velocity: f32) -> Option<f32> {
+        /// Pixels each second. A slower finger lets go of the content, a faster one sends it on.
+        const SWIPE: f32 = 200.0;
+        if !self.nodes[node as usize].style.snap_type[axis] || !self.user_scrolls(node, axis) {
+            return None;
+        }
+        let (at, range, port) = (self.scroll_of(node)[axis], self.scroll_range(node)[axis], self.port(node)[axis]);
+        let edge = [borders(&self.nodes[node as usize].style)[3], borders(&self.nodes[node as usize].style)[0]][axis];
+        let here = self.place_of(node)[axis] + edge;
+        let places: Vec<(f32, bool)> = self.nodes[node as usize]
+            .children
+            .iter()
+            .filter_map(|&child| {
+                let (style, state) = (&self.nodes[child as usize].style, self.nodes[child as usize].layout.as_deref()?);
+                let size = [state.layout.size.width, state.layout.size.height][axis];
+                let rest = match style.snap_align[axis] {
+                    Snap::None => return None,
+                    Snap::Start => 0.0,
+                    Snap::Center => (port - size) / 2.0,
+                    Snap::End => port - size,
+                };
+                Some(((self.place_of(child)[axis] - here - rest).clamp(0.0, range), style.snap_stop))
+            })
+            .collect();
+        let swiped = velocity.abs() >= SWIPE;
+        let ahead = |place: f32| !swiped || (place - at) * velocity > 0.0;
+        let goal = if swiped { at + fling_length(f64::from(velocity)).0 as f32 } else { at };
+        let stop = places.iter().filter(|(place, stops)| swiped && *stops && ahead(*place)).map(|(place, _)| (place - at).abs()).min_by(f32::total_cmp);
+        let near = |with: &dyn Fn(f32) -> bool| places.iter().map(|(place, _)| *place).filter(|p| with(*p)).min_by(|a, b| (a - goal).abs().total_cmp(&(b - goal).abs()));
+        near(&|p| ahead(p) && stop.is_none_or(|way| (p - at).abs() <= way + 0.5)).or_else(|| near(&|_| true))
+    }
+
+    /// Moves a box that snaps to its place, with the speed that the finger gave it. Returns whether the box snaps.
+    pub fn rest_at_place(&mut self, node: NodeId, velocity: [f32; 2], now: f64, with_drag: bool) -> bool {
+        let places: [Option<f32>; 2] = std::array::from_fn(|axis| self.snap_place(node, axis, velocity[axis]));
+        if places == [None; 2] {
+            return false;
+        }
+        self.stop_motion(node);
+        let from = self.scroll_of(node);
+        let to: [f32; 2] = std::array::from_fn(|i| places[i].unwrap_or(from[i]));
+        let way: [f32; 2] = std::array::from_fn(|i| to[i] - from[i]);
+        let axis = usize::from(way[1].abs() > way[0].abs());
+        if way[axis].abs() < 0.5 || self.env.reduced_motion {
+            self.scroll_to(node, to);
+            return true;
+        }
+        // The content goes on with the speed of the finger and gets slower from there, for a third of a second.
+        let duration = 340.0f64.min(160.0 + f64::from(way[axis].abs()));
+        let slope = (f64::from(velocity[axis]) / 1000.0 * duration / f64::from(way[axis])).clamp(1.0, 4.0) as f32;
+        let curve = Easing::Bezier([0.22, 0.22 * slope, 0.3, 1.0]);
+        let start = if with_drag { None } else { self.scroll.pace.last(now) };
+        self.scroll.motions.push(Motion { node, from, start, kind: MotionKind::Wheel { to, at: from, duration, curve } });
+        true
     }
 
     /// Where a smooth scroll is going, or where the box is.

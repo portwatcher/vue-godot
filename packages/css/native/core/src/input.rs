@@ -825,10 +825,11 @@ impl Engine {
         if moved[main].abs() > 2.0 * moved[1 - main].abs() {
             axes[1 - main] = false;
         }
+        let way = usize::from(moved[main] > 0.0);
         let mut up = down;
         while up != NONE {
             let pan = self.nodes[up as usize].style.pan;
-            axes = [axes[0] && pan[0], axes[1] && pan[1]];
+            axes = std::array::from_fn(|i| axes[i] && if i == main { pan[i][way] } else { pan[i] != [false; 2] });
             if up == node {
                 break;
             }
@@ -860,6 +861,15 @@ impl Engine {
             p.captured = 0;
         }
         true
+    }
+
+    /// A finger that stopped the content, or that the system took away, leaves no box between two places.
+    fn snap_around(&mut self, node: NodeId) {
+        let mut up = node;
+        while up != NONE {
+            self.rest_at_place(up, [0.0; 2], self.input.now, false);
+            up = self.nodes[up as usize].parent;
+        }
     }
 
     /// Of several fingers that scroll a box, only the first one moves it. Else two fingers would go twice as far.
@@ -903,7 +913,12 @@ impl Engine {
             let last = !self.input.pointers.iter().any(|p| p.input.id != input.id && matches!(p.gesture, Gesture::Scroll { node: other, .. } if other == node));
             if last && !rested && self.nodes[node as usize].layout.is_some() {
                 let (velocity, with_drag) = (p.velocity(), p.still == 0);
-                self.fling(node, std::array::from_fn(|i| if axes[i] { velocity[i] } else { 0.0 }), now, with_drag);
+                let velocity = std::array::from_fn(|i| if axes[i] { velocity[i] } else { 0.0 });
+                if !self.rest_at_place(node, velocity, now, with_drag) {
+                    self.fling(node, velocity, now, with_drag);
+                }
+            } else if last {
+                self.rest_at_place(node, [0.0; 2], now, false);
             }
             self.input.pointers.remove(index);
             return;
@@ -922,6 +937,9 @@ impl Engine {
         }
         self.input.pointers[index].captured = 0;
         let pressed = self.node_of(down);
+        if gesture == Gesture::Spent {
+            self.snap_around(pressed);
+        }
         self.set_chain(pressed, state::ACTIVE, false);
         self.input.tap_prevented = false;
         self.send_pointer("pointerup", target, &input, 0, 0, if touch { Act::TapEnd } else { Act::None });
@@ -974,6 +992,11 @@ impl Engine {
         match gesture {
             Gesture::Text => self.release_text(false),
             Gesture::Bar => self.release_bar(),
+            _ => {}
+        }
+        match gesture {
+            Gesture::Scroll { node, .. } => self.snap_around(node),
+            Gesture::Spent => self.snap_around(self.node_of(down)),
             _ => {}
         }
         if !matches!(gesture, Gesture::Scroll { .. }) && down != 0 {

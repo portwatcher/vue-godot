@@ -1,0 +1,53 @@
+{
+  "name": "@vue-godot/ui",
+  "version": "0.0.1",
+  "description": "Native first base components for Vue Godot: page stack, tab pager, pull to refresh, lists and controls",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/portwatcher/vue-godot.git",
+    "directory": "packages/ui"
+  },
+  "license": "MIT",
+  "author": "Portwatcher",
+  "keywords": [
+    "vue",
+    "godot",
+    "components",
+    "navigation",
+    "mobile"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./style.css": "./style.css"
+  },
+  "files": [
+    "dist",
+    "style.css",
+    "!**/*.uid"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "npx tsc -p .",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@vue-godot/dom": "0.0.3",
+    "typescript": "^5.8.2",
+    "vue": "^3.5.0"
+  }
+}

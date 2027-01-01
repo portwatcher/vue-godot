@@ -16,7 +16,7 @@ export interface Clipboard {
 }
 /** What an event reads of a document. */
 export interface Page {
-  documentElement: { scrollLeft: number; scrollTop: number }
+  scrollingElement: { scrollLeft: number; scrollTop: number }
 }
 export interface ParsedUrl {
   href: string

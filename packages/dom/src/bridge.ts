@@ -526,7 +526,7 @@ export class Bridge {
   }
   private sendScroll(type: 'scroll' | 'scrollend', target: Element): void {
     // Only the scroll of the page bubbles.
-    this.send(target, new Event(type, { bubbles: target === this.document.documentElement }))
+    this.send(target, new Event(type, { bubbles: target === this.document.scrollingElement }))
   }
 
   // ------------------------------------------------------ hover and press

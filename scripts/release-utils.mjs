@@ -92,6 +92,11 @@ export const releasePackageConfigs = [
     expectedFiles: ['index', 'godot/index', 'install', 'testing'].flatMap((entry) => [`dist/${entry}.js`, `dist/${entry}.d.ts`]),
   },
   {
+    name: '@vue-godot/ui',
+    dir: 'packages/ui',
+    expectedFiles: ['dist/index.js', 'dist/index.d.ts', 'style.css'],
+  },
+  {
     name: '@vue-godot/device',
     dir: 'packages/device',
     expectedFiles: ['dist/index.js', 'dist/index.d.ts'],
@@ -151,6 +156,7 @@ const publishOrder = [
   '@vue-godot/intl',
   '@vue-godot/css',
   '@vue-godot/dom',
+  '@vue-godot/ui',
   '@vue-godot/webrtc',
   '@vue-godot/desktop',
   '@vue-godot/html',
