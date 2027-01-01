@@ -51,6 +51,14 @@ export const TabPager = defineComponent({
     let scroller: HTMLElement | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
 
+    /** The width of a page. `clientWidth` has no fractions, and they add up from page to page. */
+    const pageWidth = (element: HTMLElement): number => Math.max(element.getBoundingClientRect().width, 1)
+    /** The place that a box at rest shows, or nothing between two pages. */
+    const restsAt = (element: HTMLElement): number | undefined => {
+      const width = pageWidth(element)
+      const place = Math.round(element.scrollLeft / width)
+      return Math.abs(element.scrollLeft - place * width) > 1 ? undefined : place
+    }
     const past = (): number => (scroller && pager.value ? portTop(scroller) + props.stickyTop - pager.value.getBoundingClientRect().top : 0)
     /** Puts the other pages where the user left them, below what stays at the top. */
     const begin = (): void => {
@@ -68,11 +76,11 @@ export const TabPager = defineComponent({
       clearTimeout(timer)
       const element = pager.value
       if (!element || !moving) return
-      const width = Math.max(element.clientWidth, 1)
-      const place = Math.round(element.scrollLeft / width)
+      const place = restsAt(element)
       // Without a snap, such as for a finger that the system took away, it goes the rest of the way here.
-      if (Math.abs(element.scrollLeft - place * width) > 1) {
-        element.scrollTo({ left: place * width, behavior: 'smooth' })
+      if (place === undefined) {
+        const width = pageWidth(element)
+        element.scrollTo({ left: Math.round(element.scrollLeft / width) * width, behavior: 'smooth' })
         return
       }
       const key = props.keys[place]
@@ -92,27 +100,27 @@ export const TabPager = defineComponent({
     const onScroll = (): void => {
       const element = pager.value
       if (!element || !element.clientWidth) return
-      const place = element.scrollLeft / element.clientWidth
+      const place = element.scrollLeft / pageWidth(element)
       if (!moving && Math.abs(place - index()) < 0.002) return
       begin()
       emit('progress', place)
       clearTimeout(timer)
       // For a browser without `scrollend`.
       timer = setTimeout(() => {
-        if (Number.isInteger(Math.round(element.scrollLeft / element.clientWidth * 1000) / 1000)) finish()
+        if (restsAt(element) !== undefined) finish()
       }, 160)
     }
     const show = (): void => {
       const element = pager.value
       if (!element) return
-      const left = index() * element.clientWidth
+      const left = index() * pageWidth(element)
       if (Math.abs(element.scrollLeft - left) > 0.5) element.scrollTo({ left, behavior: 'instant' })
     }
 
     watch(() => props.modelValue, (key, old) => {
       const element = pager.value
       opened.add(key)
-      if (!element || Math.round(element.scrollLeft / Math.max(element.clientWidth, 1)) === index()) return
+      if (!element || Math.round(element.scrollLeft / pageWidth(element)) === index()) return
       const gone = past()
       places.set(old, Math.max(gone, 0))
       for (const page of pages.values()) page.style.transform = ''
@@ -131,13 +139,13 @@ export const TabPager = defineComponent({
       const element = pager.value
       if (!element) return
       scroller = findScroller(element)
-      let width = element.clientWidth
+      let width = pageWidth(element)
       show()
       element.addEventListener('scroll', onScroll)
       element.addEventListener('scrollend', finish)
       sizes = new ResizeObserver(() => {
-        if (element.clientWidth === width) return
-        width = element.clientWidth
+        if (pageWidth(element) === width) return
+        width = pageWidth(element)
         show()
       })
       sizes.observe(element)
