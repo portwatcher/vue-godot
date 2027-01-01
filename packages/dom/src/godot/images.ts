@@ -26,6 +26,9 @@ interface Entry {
   users: number
 }
 
+/** A file of the app up to this size is an icon. It is decoded at once, so all icons of a bar show in the same frame. */
+const ICON_BYTES = 32 << 10
+
 /** Bytes of new textures in one frame: one picture of 512 x 512 pixels with alpha. */
 const UPLOAD_BYTES = 1 << 20
 
@@ -55,6 +58,8 @@ function svgSize(bytes: Uint8Array): Size {
   const ratio = boxWidth && boxHeight ? boxWidth / boxHeight : 2
   return { width: width || (height ? height * ratio : boxWidth || 300), height: height || (width ? width / ratio : boxHeight || 150) }
 }
+
+const atOnce = async (image: Image, method: string, ...values: unknown[]): Promise<void> => void image.callv(method, values)
 
 /** Calls a method of `image` on a worker thread, so a large picture does not stop the frame. */
 async function onWorker(image: Image, method: string, ...values: unknown[]): Promise<void> {
@@ -114,7 +119,8 @@ class DiskCache {
     const files = this.list()
     let total = bytes.length
     for (const { size } of files.values()) total += size
-    for (const [old, { size }] of [...files].sort(([, a], [, b]) => a.expires - b.expires)) {
+    // Each picture of a list is written while the list moves, so the order is made only when it is needed.
+    for (const [old, { size }] of total > this.limit ? [...files].sort(([, a], [, b]) => a.expires - b.expires) : []) {
       if (total <= this.limit) break
       total -= size
       this.drop(old)
@@ -220,22 +226,24 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
     const format = bytes && formatOf(bytes)
     if (!format) throw new Error('The picture has no known format')
     const image = new Image()
+    const icon = path.startsWith('res:') && bytes.length <= ICON_BYTES
+    const run = icon ? atOnce : onWorker
     const data = PackedByteArray.fromTypedArray(bytes)
     let source: Size
     let level = 0
     if (format === 'svg') {
       source = svgSize(bytes)
       level = levelFor(source, fit(source), true)
-      await onWorker(image, 'load_svg_from_buffer', data, 2 ** -level)
-    } else await onWorker(image, `load_${format}_from_buffer`, data)
+      await run(image, 'load_svg_from_buffer', data, 2 ** -level)
+    } else await run(image, `load_${format}_from_buffer`, data)
     if (image.is_empty()) throw new Error('The picture is broken')
     source = format === 'svg' ? svgSize(bytes) : { width: image.get_width(), height: image.get_height() }
     if (format !== 'svg') {
       level = levelFor(source, fit(source), false)
-      for (let step = 0; step < level; step++) await onWorker(image, 'shrink_x2')
+      for (let step = 0; step < level; step++) await run(image, 'shrink_x2')
     }
     const size = Number(image.get_data_size())
-    await upload(size)
+    if (!icon) await upload(size)
     return [level, { texture: ImageTexture.create_from_image(image), source, kind: format === 'svg' ? 'svg' : 'pixels', bytes: size, users: 0 }]
   }
 
@@ -251,7 +259,10 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
       await other.catch(() => undefined)
     }
     const work = (async () => {
-      if (active >= concurrency) await new Promise<void>((next) => queue.push(next))
+      // What is in the app does not wait behind downloads.
+      const local = localPath(resolve(url)).startsWith('res:')
+      if (local) active++
+      else if (active >= concurrency) await new Promise<void>((next) => queue.push(next))
       else active++
       try {
         const [level, entry] = await decode(url, fit)
@@ -267,9 +278,14 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
         throw error
       } finally {
         running.delete(url)
-        const next = queue.shift()
-        if (next) next()
-        else active--
+        active--
+        if (active < concurrency) {
+          const next = queue.shift()
+          if (next) {
+            active++
+            next()
+          }
+        }
       }
     })()
     running.set(url, work)

@@ -878,6 +878,108 @@ fn touch_action_none_gives_the_drag_to_the_listener() {
 }
 
 #[test]
+fn touch_action_can_allow_one_direction_of_an_axis() {
+    let moved = |allowed: &str, to: f32| {
+        let mut page = scroll_page();
+        page.engine.set_attribute(3, "style", Some(&format!("height: 400px; touch-action: {allowed}")));
+        page.flush();
+        page.engine.scroll_to(page.engine.node_of(2), [0.0, 50.0]);
+        page.point(0, PointerKind::Touch, 50.0, 60.0);
+        page.point(1, PointerKind::Touch, 50.0, to);
+        page.scroll(2)[1] - 50.0
+    };
+    assert!(moved("pan-down", 20.0) > 0.0);
+    assert_eq!(moved("pan-down", 90.0), 0.0);
+    assert!(moved("pan-up", 90.0) < 0.0);
+    assert_eq!(moved("pan-up", 20.0), 0.0);
+}
+
+/// Three pages side by side, each with a list. Swipes by the drags, one for each frame, and returns where the pager rests.
+fn pages_after(style: &str, from: [f32; 2], drags: &[[f32; 2]], start: f32) -> [f32; 2] {
+    let pages = format!("flex: none; width: 200px; height: 300px; overflow-y: auto; {style}");
+    let mut page = Page::new(&[
+        (9, 0, "div", "", ""),
+        (1, 9, "div", "", "display: flex; width: 200px; overflow-x: auto; scroll-snap-type: x mandatory"),
+        (2, 1, "div", "", &pages),
+        (3, 1, "div", "", &pages),
+        (4, 1, "div", "", &pages),
+        (5, 2, "div", "", "height: 2000px"),
+        (6, 3, "div", "", "height: 2000px"),
+    ]);
+    page.engine.frame(0.0);
+    page.engine.scroll_to(page.engine.node_of(1), [start, 0.0]);
+    page.point(0, PointerKind::Touch, from[0], from[1]);
+    let (mut now, mut last) = (0.0, from);
+    for at in drags {
+        now += 16.0;
+        page.engine.input.now = now;
+        page.point(1, PointerKind::Touch, at[0], at[1]);
+        page.engine.frame(now);
+        last = *at;
+    }
+    page.engine.input.now = now + 1.0;
+    page.point(2, PointerKind::Touch, last[0], last[1]);
+    for _ in 0..60 {
+        now += 16.0;
+        page.engine.frame(now);
+    }
+    [page.scroll(1)[0], page.scroll(2)[1]]
+}
+
+#[test]
+fn a_swipe_goes_to_the_next_page_and_a_slow_drag_to_the_nearest_one() {
+    let stop = "scroll-snap-align: start; scroll-snap-stop: always";
+    let fast: Vec<[f32; 2]> = (1..=4).map(|i| [180.0 - 20.0 * i as f32, 100.0]).collect();
+    assert_eq!(pages_after(stop, [180.0, 100.0], &fast, 0.0), [200.0, 0.0]);
+    let back: Vec<[f32; 2]> = (1..=4).map(|i| [20.0 + 20.0 * i as f32, 100.0]).collect();
+    assert_eq!(pages_after(stop, [20.0, 100.0], &back, 200.0), [0.0, 0.0]);
+    let slow = |way: f32| (1..=100).map(|i| [190.0 - way * i as f32 / 100.0, 100.0]).collect::<Vec<[f32; 2]>>();
+    assert_eq!(pages_after(stop, [190.0, 100.0], &slow(80.0), 0.0), [0.0, 0.0]);
+    assert_eq!(pages_after(stop, [190.0, 100.0], &slow(150.0), 0.0), [200.0, 0.0]);
+}
+
+#[test]
+fn a_swipe_goes_past_pages_that_do_not_stop_it() {
+    let fast: Vec<[f32; 2]> = (1..=3).map(|i| [190.0 - 55.0 * i as f32, 100.0]).collect();
+    assert_eq!(pages_after("scroll-snap-align: start", [190.0, 100.0], &fast, 0.0)[0], 400.0);
+    assert_eq!(pages_after("scroll-snap-align: start; scroll-snap-stop: always", [190.0, 100.0], &fast, 0.0)[0], 200.0);
+}
+
+#[test]
+fn a_list_in_a_page_takes_the_swipes_along_it() {
+    let down: Vec<[f32; 2]> = (1..=5).map(|i| [100.0 + i as f32, 200.0 - 20.0 * i as f32]).collect();
+    let [across, along] = pages_after("scroll-snap-align: start", [100.0, 200.0], &down, 0.0);
+    assert_eq!(across, 0.0);
+    assert!(along > 90.0, "{along}");
+}
+
+#[test]
+fn a_finger_that_stops_a_snap_leaves_no_page_halfway() {
+    let page_style = "flex: none; width: 200px; height: 300px; scroll-snap-align: start";
+    let mut page = Page::new(&[
+        (9, 0, "div", "", ""),
+        (1, 9, "div", "", "display: flex; width: 200px; overflow-x: auto; scroll-snap-type: x mandatory"),
+        (2, 1, "div", "", page_style),
+        (3, 1, "div", "", page_style),
+    ]);
+    page.engine.frame(0.0);
+    let node = page.engine.node_of(1);
+    page.engine.scroll_toward(node, [200.0, 0.0], true, 0.0);
+    for step in 1..=9 {
+        page.engine.frame(16.0 * f64::from(step));
+    }
+    page.engine.input.now = 145.0;
+    page.point(0, PointerKind::Touch, 100.0, 100.0);
+    let held = page.scroll(1)[0];
+    assert!(held > 10.0 && held < 190.0, "{held}");
+    page.point(2, PointerKind::Touch, 100.0, 100.0);
+    for step in 10..60 {
+        page.engine.frame(16.0 * f64::from(step));
+    }
+    assert!([0.0, 200.0].contains(&page.scroll(1)[0]), "{held}, then {}", page.scroll(1)[0]);
+}
+
+#[test]
 fn scroll_into_view_moves_every_scroller() {
     let mut page = Page::new(&[
         (1, 0, "div", "", ""),

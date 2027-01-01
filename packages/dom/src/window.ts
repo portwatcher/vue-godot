@@ -151,8 +151,8 @@ export class WindowTarget extends EventTarget {
       innerWidth: () => this.environment.width,
       innerHeight: () => this.environment.height,
       devicePixelRatio: () => this.environment.pixelRatio,
-      scrollX: () => document.documentElement.scrollLeft,
-      scrollY: () => document.documentElement.scrollTop,
+      scrollX: () => document.scrollingElement.scrollLeft,
+      scrollY: () => document.scrollingElement.scrollTop,
     }
     for (const [name, get] of Object.entries(live)) Object.defineProperty(target, name, { configurable: true, enumerable: true, get })
     return (this.face = target as DocumentWindow)
@@ -191,9 +191,9 @@ export class WindowTarget extends EventTarget {
     )
   }
   scrollTo(target: ScrollOptions | number, top?: number): void {
-    this.document.documentElement.scrollTo(target, top)
+    this.document.scrollingElement.scrollTo(target, top)
   }
   scrollBy(target: ScrollOptions | number, top?: number): void {
-    this.document.documentElement.scrollBy(target, top)
+    this.document.scrollingElement.scrollBy(target, top)
   }
 }

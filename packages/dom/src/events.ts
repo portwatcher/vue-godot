@@ -181,10 +181,10 @@ export class MouseEvent extends ModifierEvent {
   get offsetY(): number {
     return this.clientY - this.targetRect().y
   }
-  /** The root element of the document in which it happened. The target is a node, a document or a window. */
-  private page(): Page['documentElement'] | undefined {
+  /** What scrolls the page of the document in which it happened. The target is a node, a document or a window. */
+  private page(): Page['scrollingElement'] | undefined {
     const target = this.target as (Partial<Page> & { ownerDocument?: Page | null; document?: Page }) | null
-    return (target?.ownerDocument ?? target?.document ?? target)?.documentElement ?? globalPage()?.documentElement
+    return (target?.ownerDocument ?? target?.document ?? target)?.scrollingElement ?? globalPage()?.scrollingElement
   }
   private targetRect(): { x: number; y: number } {
     const target = this.target as { getBoundingClientRect?(): { x: number; y: number } } | null

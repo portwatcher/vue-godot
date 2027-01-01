@@ -426,6 +426,19 @@ impl Engine {
                 Scheme::Both => "light dark",
             }
             .into(),
+            Prop::ScrollSnapType => match s.snap_type {
+                [false, false] => "none",
+                [true, false] => "x mandatory",
+                [false, true] => "y mandatory",
+                [true, true] => "both mandatory",
+            }
+            .into(),
+            Prop::ScrollSnapAlign => {
+                let name = |snap| crate::style::SNAPS.iter().find(|(_, s)| *s == snap).map_or("none", |(name, _)| name);
+                let [inline, block] = s.snap_align.map(name);
+                if inline == block { block.into() } else { format!("{block} {inline}") }
+            }
+            Prop::ScrollSnapStop => if s.snap_stop { "always".into() } else { "normal".into() },
             Prop::ScrollBehavior => if s.smooth_scroll { "smooth".into() } else { "auto".into() },
             Prop::CaretColor => rgb(s.text.caret.unwrap_or(s.text.color)),
             Prop::ObjectFit => match s.fit {

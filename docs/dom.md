@@ -216,7 +216,7 @@ engine uses them.
 | Attributes | `get`/`set`/`has`/`remove`/`toggleAttribute`, `…NS`, `id`, `className`, `classList`, `dataset`, `style`, `hidden`, `title` with its text below the mouse, `lang`, `dir`, `tabIndex`, `contentEditable`, `isContentEditable` | `inert` | Code in `on…` attributes, `Attr` nodes |
 | Queries | `querySelector(All)`, `matches`, `closest`, `getElementById`, `getElementsBy…`, `elementFromPoint` (contract); all combinators, attributes, `:not`, `:is`, `:where`, `:has`, `:nth-child`, form states, `:hover`, `:active` | `:nth-of-type`, `:has(> x)` | Pseudo elements |
 | Measure | `getBoundingClientRect`, `scrollTop`, `offset…`, `client…`, `getComputedStyle`; `getClientRects` of an element (contract) | | |
-| Scroll | `scrollIntoView`, `scrollTop =`, `scrollTo`, `scrollBy`, `window.scrollTo` | | |
+| Scroll | `scrollIntoView`, `scrollTop =`, `scrollTo`, `scrollBy`, `window.scrollTo`; `document.scrollingElement`, which an app can set: then `window.scrollY`, `window.scrollTo` and the `scroll` of the window are about that box | | |
 | Events | All event classes of the contract, capture, `once`, `passive`, `signal`, `on…` properties, `CustomEvent`, `click()`, `document.createEvent`; `copy`, `cut` and `paste` in editable elements | `cut` and `paste` in a text field, `DragEvent`, touch events | |
 | Pointer | Pointer and mouse events, enter and leave, capture, `auxclick`, `contextmenu` | More than one primary pointer | |
 | Focus | `focus`, `blur`, `activeElement`, focus events | `autofocus` outside a dialog | |

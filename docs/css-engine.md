@@ -373,6 +373,11 @@ Special attributes:
 - With `input_devices/pointing/android/enable_pan_and_scale_gestures`, which is off by default, Godot on Android makes an
   `InputEventPanGesture` of two fingers in place of their drags. The surface takes it as a drag of the first finger, so the way, the throw
   and `touch-action` are those of one finger, and the page gets no `wheel`.
+- `touch-action` can allow one direction: with `pan-x pan-down`, a finger that goes down at the top of a list gives `pointermove`, and one
+  that goes up scrolls. That is what a pull to refresh needs.
+- `scroll-snap-type: x mandatory` (or `y`, `both`) ends a swipe at a child with `scroll-snap-align`, and `scroll-snap-stop: always` lets no
+  swipe go past it. The motion starts with the speed of the finger. Unlike Chrome, only the children of the box count, a wheel and a script
+  stop anywhere, and there is no `proximity`, `scroll-padding` or `scroll-margin`.
 - `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once. A
   finger holds back only the one of the box that it scrolls, and a box that left the page gets none, as in Chrome.
 - `scrollTo` clamps to the valid range. `sticky` follows natively.

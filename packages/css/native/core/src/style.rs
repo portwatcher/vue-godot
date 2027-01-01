@@ -100,6 +100,7 @@ props! {
     TextAlign = "text-align", TextTransform = "text-transform", WhiteSpace = "white-space", TextWrap = "text-wrap" | "text-wrap-mode", TextWrapStyle = "text-wrap-style",
     OverscrollBehavior = "overscroll-behavior", OverscrollBehaviorX = "overscroll-behavior-x" | "overscroll-behavior-inline",
     OverscrollBehaviorY = "overscroll-behavior-y" | "overscroll-behavior-block",
+    ScrollSnapType = "scroll-snap-type", ScrollSnapAlign = "scroll-snap-align", ScrollSnapStop = "scroll-snap-stop",
     ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color",
     TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break", LineBreak = "line-break",
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
@@ -377,6 +378,16 @@ impl Transform {
         Transform { tx: Lp { px: 0.0, pct: 0.0 }, ty: Lp { px: 0.0, pct: 0.0 }, sx: 1.0, sy: 1.0, rotate: 0.0 };
 }
 
+/// A value of `scroll-snap-align`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Snap {
+    None,
+    Start,
+    Center,
+    End,
+}
+pub const SNAPS: [(&str, Snap); 4] = [("none", Snap::None), ("start", Snap::Start), ("center", Snap::Center), ("end", Snap::End)];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     pub text: Text,
@@ -434,8 +445,14 @@ pub struct Style {
     pub polygon: Option<Rc<[(Lp, Lp)]>>,
     /// Axes where a scroll does not go on to the parent.
     pub contain_scroll: [bool; 2],
-    /// Axes that a finger may scroll.
-    pub pan: [bool; 2],
+    /// Axes that a finger may scroll, each toward the start and toward the end.
+    pub pan: [[bool; 2]; 2],
+    /// Axes on which a swipe ends at a place that a child asks for.
+    pub snap_type: [bool; 2],
+    /// Where a box wants to be in the scroll port, for each axis.
+    pub snap_align: [Snap; 2],
+    /// No swipe goes past this box.
+    pub snap_stop: bool,
     pub smooth_scroll: bool,
     /// Index in `BAR_WIDTHS`.
     pub bar_width: u8,
@@ -631,7 +648,10 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         container: Containment::Normal,
         container_name: None,
         contain_scroll: [false; 2],
-        pan: [true; 2],
+        pan: [[true; 2]; 2],
+        snap_type: [false; 2],
+        snap_align: [Snap::None; 2],
+        snap_stop: false,
         smooth_scroll: false,
         bar_width: 0,
         transforms: 0,
@@ -1976,8 +1996,20 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::TouchAction => {
             let has = |names: &[&str]| toks.iter().any(|t| names.contains(&word(Some(t))));
             let all = has(&["auto", "manipulation"]);
-            s.pan = [all || has(&["pan-x", "pan-left", "pan-right"]), all || has(&["pan-y", "pan-up", "pan-down"])];
+            let way = |axis, one| all || has(&[axis, one]);
+            s.pan = [[way("pan-x", "pan-left"), way("pan-x", "pan-right")], [way("pan-y", "pan-up"), way("pan-y", "pan-down")]];
         }
+        Prop::ScrollSnapType => {
+            let has = |names: &[&str]| toks.iter().any(|t| names.contains(&word(Some(t))));
+            let strict = has(&["mandatory"]);
+            s.snap_type = [strict && has(&["x", "inline", "both"]), strict && has(&["y", "block", "both"])];
+        }
+        Prop::ScrollSnapAlign => {
+            let one = |t: &Tok| Some(SNAPS.iter().find(|(name, _)| *name == word(Some(t)))?.1);
+            let (block, inline) = pair(toks, one)?;
+            s.snap_align = [inline, block];
+        }
+        Prop::ScrollSnapStop => s.snap_stop = word(Some(first)) == "always",
         Prop::ClipPath => {
             s.polygon = match first {
                 Tok::Func(name, args) if &**name == "polygon" => {

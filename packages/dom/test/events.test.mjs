@@ -389,6 +389,28 @@ test('details and links', async () => {
   assert.deepEqual(seen, [{ href: '/x', target: '_blank', download: null }])
 })
 
+test('an app can name the box that scrolls its page', () => {
+  mount('<section><p></p></section>')
+  const box = body.querySelector('section')
+  host.metrics.set(box._id, { client: { x: 0, y: 0, width: 100, height: 100 }, scrollWidth: 100, scrollHeight: 1000, scrollTop: 40 })
+  const log = []
+  const page = new AbortController()
+  globalThis.addEventListener('scroll', (event) => log.push(event.target.localName), { signal: page.signal })
+  const engine = () => host.send({ type: 'scroll', target: box._id })
+  engine()
+  assert.deepEqual([log.splice(0), window.scrollY], [[], 0])
+  document.scrollingElement = box
+  engine()
+  assert.deepEqual([log.splice(0), window.scrollY], [['section'], 40])
+  window.scrollTo(0, 70)
+  assert.equal(box.scrollTop, 70)
+  // A box that left the document is no page.
+  box.remove()
+  assert.equal(document.scrollingElement, document.documentElement)
+  document.scrollingElement = null
+  page.abort()
+})
+
 test('a script that scrolls gets one `scroll` at the end of its turn', async () => {
   mount('<section><p><b></b></p></section>')
   const [outer, inner] = [body.querySelector('section'), body.querySelector('p')]

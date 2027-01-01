@@ -27,6 +27,7 @@ export class Document extends ParentNode {
   /** @internal Pictures in the engine. */ readonly _images = new Set<HTMLImageElement>()
   /** @internal Listeners of `window`. */ readonly _window: WindowTarget
   private readonly selection = new Selection(this)
+  private scroller: HTMLElement | null = null
   readonly documentElement: HTMLElement
   readonly head: HTMLElement
   readonly body: HTMLElement
@@ -231,8 +232,15 @@ export class Document extends ParentNode {
   get hidden(): boolean {
     return this.visibilityState === 'hidden'
   }
+  /**
+   * What `window.scrollY`, `window.scrollTo()` and the `scroll` events of the document are about. Browsers give the root
+   * element and allow no other. Here an app that puts its pages in boxes of their own can name the box of the page that shows.
+   */
   get scrollingElement(): HTMLElement {
-    return this.documentElement
+    return this.scroller?.isConnected ? this.scroller : this.documentElement
+  }
+  set scrollingElement(element: HTMLElement | null) {
+    this.scroller = element
   }
   get title(): string {
     return this.head.querySelector('title')?.textContent ?? ''
