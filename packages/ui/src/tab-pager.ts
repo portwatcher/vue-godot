@@ -68,16 +68,23 @@ export const TabPager = defineComponent({
       clearTimeout(timer)
       const element = pager.value
       if (!element || !moving) return
-      const key = props.keys[Math.round(element.scrollLeft / Math.max(element.clientWidth, 1))]
+      const width = Math.max(element.clientWidth, 1)
+      const place = Math.round(element.scrollLeft / width)
+      // Without a snap, such as for a finger that the system took away, it goes the rest of the way here.
+      if (Math.abs(element.scrollLeft - place * width) > 1) {
+        element.scrollTo({ left: place * width, behavior: 'smooth' })
+        return
+      }
+      const key = props.keys[place]
       const gone = past()
       for (const page of pages.values()) page.style.transform = ''
       if (key !== undefined && key !== props.modelValue) {
         opened.add(key)
         emit('update:modelValue', key)
-        const place = places.get(key) ?? 0
+        const before = places.get(key) ?? 0
         void nextTick(() => {
           // The page has the height of the one that shows now, so the scroll range is right only here.
-          if (gone > 0 && scroller) scroller.scrollTop += place - gone
+          if (gone > 0 && scroller) scroller.scrollTop += before - gone
           setMoving(false)
         })
       } else setMoving(false)
