@@ -6,9 +6,12 @@
 #include <utility>
 
 #include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/stream_peer_tls.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/callable.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 
+#include "godot_js_runtime/runtime/runtime_project_settings.hpp"
 #include "godot_js_runtime/runtime/string_conversion.hpp"
 
 namespace godot_js_runtime {
@@ -51,6 +54,22 @@ struct HeaderLine {
 	godot::String value;
 };
 
+// Connects since the first script began to load, until `fetch()` takes it.
+godot::Ref<GodotJavaScriptHttp> early;
+bool has_connected_early = false;
+
+// After the handshake a server of TLS 1.3 sends tickets, mostly one or two. They
+// are an error when Godot reads the response, but a poll of the stream takes one.
+constexpr int MAX_TICKETS = 4;
+
+void poll_connected(const godot::Ref<godot::HTTPClient> &client) {
+	const godot::Ref<godot::StreamPeerTLS> stream = client->get_connection();
+	for (int count = 0; stream.is_valid() && count < MAX_TICKETS; count++) {
+		stream->poll();
+	}
+	client->poll();
+}
+
 HeaderLine parse_header(const godot::String &line) {
 	const int64_t colon = line.find(":");
 	return {
@@ -62,6 +81,13 @@ HeaderLine parse_header(const godot::String &line) {
 } // namespace
 
 void GodotJavaScriptHttp::_bind_methods() {
+	godot::ClassDB::bind_static_method(
+			"GodotJavaScriptHttp",
+			godot::D_METHOD("take_early"),
+			&GodotJavaScriptHttp::take_early);
+	godot::ClassDB::bind_method(
+			godot::D_METHOD("preconnect", "host", "port", "tls"),
+			&GodotJavaScriptHttp::preconnect);
 	godot::ClassDB::bind_method(
 			godot::D_METHOD("send", "host", "port", "tls", "method", "path", "headers", "body"),
 			&GodotJavaScriptHttp::send);
@@ -112,6 +138,65 @@ GodotJavaScriptHttp::~GodotJavaScriptHttp() {
 // Main thread
 // ---------------------------------------------------------------------------
 
+void GodotJavaScriptHttp::connect_early() {
+	if (has_connected_early || godot::Engine::get_singleton()->is_editor_hint()) {
+		return;
+	}
+	has_connected_early = true;
+	for (const godot::String &address : preconnect_origins_from_project_settings()) {
+		const bool tls = address.begins_with("https://");
+		const godot::String origin = address.trim_prefix(tls ? "https://" : "http://").trim_suffix("/");
+		// The last colon of `[::1]` belongs to the address.
+		const int64_t colon = origin.rfind(":");
+		const bool has_port = colon > origin.rfind("]");
+		const godot::String host = has_port ? origin.substr(0, colon) : origin;
+		if ((!tls && !address.begins_with("http://")) || host.is_empty() || host.contains("/")) {
+			godot::UtilityFunctions::push_warning(
+					"godot-js-runtime cannot connect early to ", address, ", which is not an origin");
+			continue;
+		}
+		if (early.is_null()) {
+			early.instantiate();
+		}
+		early->preconnect(
+				host.trim_prefix("[").trim_suffix("]"),
+				has_port ? origin.substr(colon + 1).to_int() : (tls ? 443 : 80),
+				tls);
+	}
+}
+
+godot::Ref<GodotJavaScriptHttp> GodotJavaScriptHttp::take_early() {
+	return std::exchange(early, {});
+}
+
+GodotJavaScriptHttp::ExchangePointer GodotJavaScriptHttp::make_exchange(
+		const godot::String &host,
+		int64_t port,
+		bool tls) {
+	ExchangePointer exchange = std::make_shared<Exchange>();
+	exchange->host = host;
+	exchange->port = static_cast<int32_t>(port);
+	exchange->tls = tls;
+	exchange->origin = (tls ? "s" : "p") + std::to_string(port) + standard_string(host);
+	return exchange;
+}
+
+void GodotJavaScriptHttp::hand_over(ExchangePointer exchange) {
+	if (thread.is_null()) {
+		thread.instantiate();
+		thread->start(godot::Callable(this, "_run"));
+	}
+	arrivals.push_back(std::move(exchange));
+	wake();
+}
+
+void GodotJavaScriptHttp::preconnect(const godot::String &host, int64_t port, bool tls) {
+	ExchangePointer exchange = make_exchange(host, port, tls);
+	exchange->only_connects = true;
+	std::lock_guard<std::mutex> lock(mutex);
+	hand_over(std::move(exchange));
+}
+
 int64_t GodotJavaScriptHttp::send(
 		const godot::String &host,
 		int64_t port,
@@ -121,15 +206,11 @@ int64_t GodotJavaScriptHttp::send(
 		const godot::PackedStringArray &headers,
 		const godot::PackedByteArray &body) {
 	ERR_FAIL_INDEX_V(method, godot::HTTPClient::METHOD_MAX, 0);
-	ExchangePointer exchange = std::make_shared<Exchange>();
-	exchange->host = host;
-	exchange->port = static_cast<int32_t>(port);
-	exchange->tls = tls;
+	ExchangePointer exchange = make_exchange(host, port, tls);
 	exchange->method = static_cast<godot::HTTPClient::Method>(method);
 	exchange->path = path;
 	exchange->headers = headers;
 	exchange->body = body;
-	exchange->origin = (tls ? "s" : "p") + std::to_string(port) + standard_string(host);
 
 	// A range counts the bytes of the packed form, so as in browsers it is not packed then.
 	exchange->asks_for_gzip = true;
@@ -143,15 +224,10 @@ int64_t GodotJavaScriptHttp::send(
 		exchange->headers.push_back("accept-encoding: gzip");
 	}
 
-	if (thread.is_null()) {
-		thread.instantiate();
-		thread->start(godot::Callable(this, "_run"));
-	}
 	std::lock_guard<std::mutex> lock(mutex);
 	exchange->id = ++last_id;
 	exchanges.emplace(exchange->id, exchange);
-	arrivals.push_back(std::move(exchange));
-	wake();
+	hand_over(std::move(exchange));
 	return last_id;
 }
 
@@ -252,7 +328,7 @@ void GodotJavaScriptHttp::_flush() {
 // ---------------------------------------------------------------------------
 
 void GodotJavaScriptHttp::announce(Exchange &exchange) {
-	if (exchange.announced || exchange.dropped) {
+	if (exchange.announced || exchange.dropped || exchange.only_connects) {
 		return;
 	}
 	exchange.announced = true;
@@ -347,13 +423,14 @@ GodotJavaScriptHttp::Duration GodotJavaScriptHttp::advance(Exchange &exchange) {
 
 GodotJavaScriptHttp::Duration GodotJavaScriptHttp::open(Exchange &exchange) {
 	// The one that was used last is the least likely to be closed by now.
-	for (size_t index = idle.size(); index-- > 0 && !exchange.wants_new_connection;) {
+	const bool takes_any = !exchange.wants_new_connection && !exchange.only_connects;
+	for (size_t index = idle.size(); index-- > 0 && takes_any;) {
 		if (idle[index].origin != exchange.origin) {
 			continue;
 		}
 		const godot::Ref<godot::HTTPClient> client = idle[index].client;
 		idle.erase(idle.begin() + static_cast<std::ptrdiff_t>(index));
-		client->poll();
+		poll_connected(client);
 		if (client->get_status() != godot::HTTPClient::STATUS_CONNECTED) {
 			client->close();
 			continue;
@@ -364,8 +441,15 @@ GodotJavaScriptHttp::Duration GodotJavaScriptHttp::open(Exchange &exchange) {
 		return send_request(exchange);
 	}
 
+	if (takes_any && take_over(exchange)) {
+		return wait_for_connection(exchange);
+	}
+
 	// Another look comes as soon as one of them is free.
 	if (busy[exchange.origin] >= CONNECTIONS_PER_ORIGIN) {
+		if (exchange.only_connects) {
+			exchange.step = Step::OVER;
+		}
 		return FOREVER;
 	}
 	exchange.client.instantiate();
@@ -384,23 +468,45 @@ GodotJavaScriptHttp::Duration GodotJavaScriptHttp::open(Exchange &exchange) {
 	return wait_for_connection(exchange);
 }
 
+// Takes a connection that `preconnect()` has begun.
+bool GodotJavaScriptHttp::take_over(Exchange &exchange) {
+	for (const ExchangePointer &other : running) {
+		if (!other->only_connects || other->step != Step::CONNECTING || other->origin != exchange.origin) {
+			continue;
+		}
+		exchange.client = std::exchange(other->client, {});
+		exchange.step = Step::CONNECTING;
+		exchange.last_progress = other->last_progress;
+		// When it fails, the request tries one of its own.
+		exchange.reused = true;
+		other->step = Step::OVER;
+		return true;
+	}
+	return false;
+}
+
 GodotJavaScriptHttp::Duration GodotJavaScriptHttp::wait_for_connection(Exchange &exchange) {
 	exchange.client->poll();
 	const godot::HTTPClient::Status status = exchange.client->get_status();
 	switch (status) {
 		case godot::HTTPClient::STATUS_CONNECTED:
+			if (exchange.only_connects) {
+				release(exchange, true);
+				exchange.step = Step::OVER;
+				return AT_ONCE;
+			}
 			return send_request(exchange);
 		case godot::HTTPClient::STATUS_RESOLVING:
 		case godot::HTTPClient::STATUS_CONNECTING:
 			return look_again_after(exchange.last_progress);
 		case godot::HTTPClient::STATUS_CANT_RESOLVE:
-			return fail(exchange, "DNS resolution failed for " + exchange.host);
+			return lose(exchange, "DNS resolution failed for " + exchange.host);
 		case godot::HTTPClient::STATUS_CANT_CONNECT:
-			return fail(exchange, "connection refused by " + exchange.host);
+			return lose(exchange, "connection refused by " + exchange.host);
 		case godot::HTTPClient::STATUS_TLS_HANDSHAKE_ERROR:
-			return fail(exchange, "TLS handshake failed with " + exchange.host);
+			return lose(exchange, "TLS handshake failed with " + exchange.host);
 		default:
-			return fail(
+			return lose(
 					exchange,
 					"connection to " + exchange.host + " failed (status " + godot::String::num_int64(status) + ")");
 	}
@@ -428,7 +534,7 @@ GodotJavaScriptHttp::Duration GodotJavaScriptHttp::send_request(Exchange &exchan
 
 GodotJavaScriptHttp::Duration GodotJavaScriptHttp::send_body(Exchange &exchange) {
 	for (int64_t written = 0; exchange.sent < exchange.body.size(); ) {
-		exchange.client->poll();
+		poll_connected(exchange.client);
 		// The server can answer before it has everything, for example with 413.
 		if (exchange.client->has_response()) {
 			break;
@@ -459,7 +565,7 @@ GodotJavaScriptHttp::Duration GodotJavaScriptHttp::send_body(Exchange &exchange)
 
 GodotJavaScriptHttp::Duration GodotJavaScriptHttp::wait_for_head(Exchange &exchange) {
 	if (!exchange.client->has_response()) {
-		exchange.client->poll();
+		poll_connected(exchange.client);
 	}
 	if (exchange.client->has_response()) {
 		return receive_head(exchange);

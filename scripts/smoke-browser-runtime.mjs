@@ -43,6 +43,7 @@ async function main() {
     for (const suite of suites) {
       const passed = await runSuite(godot, suite, {
         ...servers,
+        preconnect: [servers.env.VG_TEST_HTTPS],
         isExported: process.env.EXPORTED === '1',
         ...(process.env.ANDROID_SERIAL && {
           android: { ports: Object.values(servers.env).map((url) => new URL(url).port) },

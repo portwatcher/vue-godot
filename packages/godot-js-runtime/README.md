@@ -359,6 +359,8 @@ const id = http.send('example.com', 443, true, HTTPClient.Method.METHOD_GET, '/'
 | `get_head(id)` | `[status, headers]`, or an empty array when it is too early. |
 | `read(id)` | The bytes of the body since the last call. The thread stops to read when 1 MB waits for the script. |
 | `drop(id)` | Forgets a request, and stops it when it still runs. Call it at the end of each request that did not fail. |
+| `preconnect(host, port, tls)` | Opens a connection for a request that comes soon. The request also takes it while it still connects. |
+| `take_early()` | Static. The object that connects since the start, for the first who asks, and then `null`. |
 | `get_connection_count()`, `get_request_count()` | The connections opened so far, and the requests that are not forgotten. |
 
 - Each signal comes in a deferred call of its own, so the promises that it starts
@@ -369,6 +371,11 @@ const id = http.send('example.com', 443, true, HTTPClient.Method.METHOD_GET, '/'
 - The thread asks for gzip and unpacks it, unless the request has a `Range` or an
   `Accept-Encoding` header.
 - Without requests the thread sleeps.
+- The project setting `godot_js_runtime/network/preconnect` is a list of origins,
+  such as `https://api.example.com`. The runtime connects to them when the first script
+  begins to load, so names, TCP and TLS cost the first requests less time. An
+  origin that is in the list three times gets three connections. `fetch()` uses
+  them. Do not list a server that the app does not need at the start.
 
 The runtime also decodes UTF-8 for the packages:
 `globalThis[Symbol.for('godot-js-runtime.decodeUtf8')]` returns the text of a

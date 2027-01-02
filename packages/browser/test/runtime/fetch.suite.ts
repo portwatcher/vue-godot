@@ -1,7 +1,7 @@
 // First, because `ofetch` reads the globals when it loads.
 import '@vue-godot/browser/register'
 import * as api from '@vue-godot/browser'
-import { ClassDB, OS } from 'godot'
+import { Callable, ClassDB, OS, PackedByteArray } from 'godot'
 import { ofetch } from 'ofetch'
 import { check, equal, rejection } from './shared-cases.mjs'
 import { createSuite } from './suite-runner'
@@ -45,9 +45,43 @@ async function waitForNoPending(): Promise<void> {
 /** Whether the runtime has the class behind http-worker.ts. */
 const hasWorker = ClassDB.class_exists('GodotJavaScriptHttp')
 
-async function connection(origin = HTTP): Promise<number> {
-  const response = await api.fetch(`${origin}/connection`)
-  return ((await response.json()) as { connection: number }).connection
+/** The number of the connection that the request went over, and its age in ms. */
+async function usedConnection(
+  origin: string,
+): Promise<{ connection: number; age: number }> {
+  return (await (await api.fetch(`${origin}/connection`)).json()) as {
+    connection: number
+    age: number
+  }
+}
+
+const connection = async (origin = HTTP): Promise<number> =>
+  (await usedConnection(origin)).connection
+
+/** Connects ahead of a request, and sends the request `wait` ms later. */
+async function afterPreconnect(
+  origin: string,
+  wait: number,
+): Promise<{ stage: number; connections: number }> {
+  const http = ClassDB.instantiate('GodotJavaScriptHttp') as unknown as {
+    preconnect(host: string, port: number, tls: boolean): void
+    send(...request: unknown[]): number
+    get_connection_count(): number
+    connect(signal: string, listener: Callable): void
+  }
+  const { hostname, port, protocol } = new api.GodotURL(origin)
+  const server = [hostname, Number(port), protocol === 'https:'] as const
+  const stage = new Promise<number>((resolve) => {
+    const onChanged = (_id: unknown, stage: unknown) => {
+      if (Number(stage) !== 1) resolve(Number(stage))
+    }
+    http.connect('changed', new Callable(onChanged))
+  })
+  http.preconnect(...server)
+  if (wait > 0) await delay(wait)
+  const host = `host: ${hostname}:${port}`
+  http.send(...server, 0, '/json', [host], new PackedByteArray())
+  return { stage: await stage, connections: http.get_connection_count() }
 }
 
 function crc32(bytes: Uint8Array): number {
@@ -68,6 +102,30 @@ function patternBytes(size: number): Uint8Array {
 }
 
 export default createSuite(() => [
+  [
+    'the project setting connects before the first request',
+    async () => {
+      if (!hasWorker) return 'not in this runtime'
+      await delay(300)
+      const { age } = await usedConnection(HTTPS)
+      check(age > 100, `${age} ms`)
+      return `connected ${age} ms before the first request`
+    },
+  ],
+  [
+    'a request takes the connection that is open or opens already',
+    async () => {
+      if (!hasWorker) return 'not in this runtime'
+      const done = { stage: 2, connections: 1 }
+      for (const origin of [HTTP, HTTPS]) {
+        for (const wait of [0, 200]) {
+          equal(await afterPreconnect(origin, wait), done, `${origin} after ${wait} ms`)
+        }
+      }
+      // The request tries it once more on its own.
+      equal(await afterPreconnect(CLOSED, 0), { stage: 3, connections: 2 })
+    },
+  ],
   [
     'json response with a body stream',
     async () => {
@@ -391,6 +449,14 @@ export default createSuite(() => [
     async () => {
       const response = await api.fetch(`${HTTPS}/json`)
       equal(await response.json(), { ok: true, text: 'héllo 漢字 😀' })
+      for (const size of [4, 1_000_000]) {
+        const body = new api.GodotBlob([patternBytes(size)])
+        for (const sent of [body, body.stream()]) {
+          const init = { method: 'POST', body: sent }
+          const posted = await api.fetch(`${HTTPS}/echo`, init)
+          equal(((await posted.json()) as Echo).length, size)
+        }
+      }
       const error = await rejection(api.fetch(`${UNTRUSTED}/json`))
       equal(error.message, 'Failed to fetch')
       const { cause } = error as Error & { cause: Error }

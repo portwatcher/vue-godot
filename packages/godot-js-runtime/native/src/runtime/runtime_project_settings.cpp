@@ -110,6 +110,24 @@ void register_runtime_project_settings() {
 				definition.suffix;
 		settings->add_property_info(property);
 	}
+
+	const char *name = runtime_project_setting::PRECONNECT;
+	if (!settings->has_setting(name)) {
+		settings->set_setting(name, godot::PackedStringArray());
+	}
+	settings->set_initial_value(name, godot::PackedStringArray());
+	settings->set_as_basic(name, true);
+	godot::Dictionary property;
+	property["name"] = name;
+	property["type"] = godot::Variant::PACKED_STRING_ARRAY;
+	settings->add_property_info(property);
+}
+
+godot::PackedStringArray preconnect_origins_from_project_settings() {
+	godot::ProjectSettings *settings = godot::ProjectSettings::get_singleton();
+	return settings == nullptr
+			? godot::PackedStringArray()
+			: godot::PackedStringArray(settings->get_setting(runtime_project_setting::PRECONNECT, godot::PackedStringArray()));
 }
 
 RuntimeOptions runtime_options_from_project_settings() {

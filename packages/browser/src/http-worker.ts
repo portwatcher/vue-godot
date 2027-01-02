@@ -35,6 +35,7 @@ interface NativeHttp {
   connect(signal: 'changed', listener: Callable): void
 }
 
+const CLASS = 'GodotJavaScriptHttp'
 const STAGE_DONE = 2
 const STAGE_FAILED = 3
 
@@ -57,11 +58,17 @@ const unread = new FinalizationRegistry<number>(drop)
 
 let worker: NativeHttp | null | undefined
 
+/** The object that connects since the start, when the project asks for it. */
+const takeEarly = () =>
+  ClassDB.class_has_method(CLASS, 'take_early')
+    ? ClassDB.class_call_static(CLASS, 'take_early')
+    : null
+
 /** `null` on the Web, and with an older runtime. */
 export function getHttpWorker(): NativeHttp | null {
   if (worker === undefined) {
-    worker = ClassDB.class_exists('GodotJavaScriptHttp')
-      ? (ClassDB.instantiate('GodotJavaScriptHttp') as unknown as NativeHttp)
+    worker = ClassDB.class_exists(CLASS)
+      ? ((takeEarly() ?? ClassDB.instantiate(CLASS)) as unknown as NativeHttp)
       : null
     worker?.connect('changed', new Callable((id, stage, error) => onChanged(Number(id), Number(stage), String(error))))
   }

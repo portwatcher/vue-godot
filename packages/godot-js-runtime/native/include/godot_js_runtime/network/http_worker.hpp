@@ -47,6 +47,13 @@ public:
 	GodotJavaScriptHttp() = default;
 	~GodotJavaScriptHttp() override;
 
+	// Connects to the origins of the project setting, only the first time.
+	static void connect_early();
+	// The object behind `connect_early()`, for the first who asks. Then null.
+	static godot::Ref<GodotJavaScriptHttp> take_early();
+
+	// Opens a connection for a request that comes soon.
+	void preconnect(const godot::String &host, int64_t port, bool tls);
 	// Starts a request and returns its number.
 	int64_t send(
 			const godot::String &host,
@@ -104,6 +111,9 @@ private:
 		godot::PackedByteArray body;
 		bool asks_for_gzip = false;
 		std::string origin;
+		// It asks nothing. A request takes its connection over, also when that
+		// is not ready yet.
+		bool only_connects = false;
 		std::atomic_bool dropped = false;
 
 		// Only the worker uses these.
@@ -129,12 +139,17 @@ private:
 	};
 	using ExchangePointer = std::shared_ptr<Exchange>;
 
+	static ExchangePointer make_exchange(const godot::String &host, int64_t port, bool tls);
+	// Wants the mutex.
+	void hand_over(ExchangePointer exchange);
+
 	void _run();
 	void _flush();
 
 	// On the worker. They return how long it can sleep before the next look.
 	Duration advance(Exchange &exchange);
 	Duration open(Exchange &exchange);
+	bool take_over(Exchange &exchange);
 	Duration wait_for_connection(Exchange &exchange);
 	Duration send_request(Exchange &exchange);
 	Duration send_body(Exchange &exchange);

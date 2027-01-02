@@ -20,7 +20,7 @@ const RUN_TIMEOUT_MS = 90_000
 /** What `rendering_method` of Godot can be. */
 export const RENDERERS = ['forward_plus', 'mobile', 'gl_compatibility']
 
-function writeProject(projectDir, trustedCertificate, renderer) {
+function writeProject(projectDir, trustedCertificate, renderer, preconnect) {
   if (trustedCertificate) {
     fs.writeFileSync(path.join(projectDir, 'trusted.crt'), trustedCertificate)
   }
@@ -39,6 +39,8 @@ function writeProject(projectDir, trustedCertificate, renderer) {
             'tls/certificate_bundle_override="res://trusted.crt"',
           ]
         : []),
+      '[godot_js_runtime]',
+      `network/preconnect=PackedStringArray(${preconnect.map((origin) => JSON.stringify(origin)).join()})`,
       '',
     ].join('\n'),
   )
@@ -97,9 +99,15 @@ async function runHere(
 export async function writeSuite(
   projectDir,
   suite,
-  { trustedCertificate, addons = [], files = {}, renderer = 'gl_compatibility' },
+  {
+    trustedCertificate,
+    addons = [],
+    files = {},
+    renderer = 'gl_compatibility',
+    preconnect = [],
+  },
 ) {
-  writeProject(projectDir, trustedCertificate, renderer)
+  writeProject(projectDir, trustedCertificate, renderer, preconnect)
   await build({
     root: path.dirname(suite),
     configFile: false,
@@ -140,7 +148,7 @@ export function hasPassed(output) {
  *
  * `trustedCertificate` is the PEM text of one that Godot trusts, `env` what the suite
  * reads, `addons` the directories of more add-ons, and `files` has more files of the
- * project, by their name in it. Godot draws only with a
+ * project, by their name in it. `preconnect` is the project setting of the runtime. Godot draws only with a
  * `renderer`, such as `mobile`, and shows no window then on a Mac.
  *
  * With `isExported` the suite is a release app of this Mac, without a renderer.
@@ -156,6 +164,7 @@ export async function runSuite(
     env = {},
     addons = [],
     files = {},
+    preconnect,
     godotArguments = [],
     renderer,
     timeout = RUN_TIMEOUT_MS,
@@ -172,6 +181,7 @@ export async function runSuite(
       addons,
       files,
       renderer,
+      preconnect,
     })
 
     const output = android

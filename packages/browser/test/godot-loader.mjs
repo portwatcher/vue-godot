@@ -209,6 +209,10 @@ export function load(url, context, nextLoad) {
           response = null
           bodyRead = false
 
+          get_connection() {
+            return null
+          }
+
           connect_to_host(hostname, port, tlsOptions) {
             this.hostname = hostname
             this.port = port
@@ -535,6 +539,8 @@ export function load(url, context, nextLoad) {
             return Math.round(performance.now() * 1000)
           },
         }
+
+        export class StreamPeerTLS {}
 
         export const TLSOptions = {
           client() {

@@ -9,7 +9,7 @@
 // reads from the connection only when somebody reads from the stream.
 // ---------------------------------------------------------------------------
 
-import { HTTPClient, TLSOptions } from 'godot'
+import { HTTPClient, StreamPeerTLS, TLSOptions } from 'godot'
 import { packedStringArrayToStrings } from '@vue-godot/device'
 import type { GodotAbortSignal } from './abort.js'
 import { checkBodyChunk } from './body.js'
@@ -46,6 +46,12 @@ const Status = {
  */
 const DIRECT_WRITE_THRESHOLD = 16 * 1024
 const WRITE_CHUNK_SIZE = 64 * 1024
+
+/**
+ * After the handshake a server of TLS 1.3 sends tickets, mostly one or two. They
+ * are an error when Godot reads the response, but a poll of the stream takes one.
+ */
+const MAX_TICKETS = 4
 
 /** Longest time that a transfer loop runs before it yields to the engine. */
 const FRAME_BUDGET_MS = 6
@@ -165,7 +171,7 @@ export class ClientExchange implements HttpExchange {
     this._checkRequest(
       this._client.request(method, path, headers.toGodotArray()),
     )
-    this._poll() // Writes the request head.
+    this._pollConnected() // Writes the request head.
 
     if (body instanceof Uint8Array) {
       await this._write(body)
@@ -176,7 +182,7 @@ export class ClientExchange implements HttpExchange {
 
   private async _receiveHead(): Promise<ResponseHead> {
     while (!this._client.has_response()) {
-      const status = this._poll()
+      const status = this._pollConnected()
       if (status === Status.STATUS_BODY || this._client.has_response()) break
       if (status !== Status.STATUS_REQUESTING) {
         throw networkError('connection lost while waiting for the response')
@@ -271,6 +277,14 @@ export class ClientExchange implements HttpExchange {
     return this._client.get_status()
   }
 
+  private _pollConnected(): number {
+    const stream = this._client.get_connection()
+    if (stream instanceof StreamPeerTLS) {
+      for (let count = 0; count < MAX_TICKETS; count++) stream.poll()
+    }
+    return this._poll()
+  }
+
   private _checkRequest(error: number): void {
     if (error !== 0) throw networkError(`request failed (error ${error})`)
   }
@@ -313,7 +327,7 @@ export class ClientExchange implements HttpExchange {
     let offset = 0
 
     while (offset < bytes.byteLength) {
-      const status = this._poll()
+      const status = this._pollConnected()
       if (this._client.has_response()) return false
       if (status !== Status.STATUS_REQUESTING) {
         throw networkError('connection lost while sending the body')
