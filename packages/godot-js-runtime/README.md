@@ -469,13 +469,15 @@ export default class Pet extends AcmeCharacter {
 Members are filled on first use, per class: when an object of the class (or
 a subclass) is wrapped, when the class is constructed or extended, or on the
 first lookup of a member that the constructor does not have yet (so static
-methods and constants exist before any instance). Singletons of such classes
+methods, constants and `prototype` exist before any instance, but
+`Object.keys(Name)` before the first use does not list them). This is so for
+the classes of Godot too, because an app uses some dozens of about 1,000. Singletons of such classes
 fill on their first property lookup; a singleton object carries the
 constants, enums and static methods of its class and of its ancestors (Godot's `IP`
 singleton is a platform subclass such as `IPUnix`). A singleton that the
 running engine lacks is exported as `null`: an editor singleton outside the
 editor, or one that a platform does not have, such as `TextureStreaming` on Web. On the pinned Godot version
-nothing extra runs for generated classes.
+generated classes get their members from tables, without `ClassDB`.
 
 On a newer Godot, the static surface of the generated classes stays
 complete: every enum, enum value, constant and static method of the pinned

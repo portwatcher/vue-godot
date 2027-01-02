@@ -589,13 +589,15 @@ struct GodotBinding::Impl {
 	std::vector<JSValue> builtin_constructors;
 	std::unordered_map<std::string, std::uint32_t> class_index_by_name;
 	std::deque<ClassRecord> class_records;
-	// Hot-path flag per class index: 1 when the ClassDB members of the
-	// class are on its prototype and constructor.
+	// Hot-path flag per class index: 1 when the members of the class are on
+	// its prototype and constructor.
 	std::vector<std::uint8_t> class_members_ready;
 	std::unordered_map<const void *, std::uint32_t> class_index_by_prototype;
 	std::deque<DynamicMethod> dynamic_methods;
 	std::deque<DynamicProperty> dynamic_properties;
 	std::deque<DynamicSignal> dynamic_signals;
+	// Those that had their first lookup in this frame.
+	std::vector<LazyPrototypeState> used_lazy_prototypes;
 	// Per generated method, property and builtin member, filled on first
 	// use (indexes as in the generated tables).
 	std::vector<std::unique_ptr<GeneratedMethodState>> generated_method_states;
@@ -5103,6 +5105,9 @@ struct GodotBinding::Impl {
 		return true;
 	}
 
+	// Only the two objects of a class and their places in the prototype chains.
+	// An app uses some dozens of the classes, so the members come with the
+	// first use (see ensure_class_ready), and `prototype` is one of them.
 	bool build_class(std::uint32_t class_index, std::vector<bool> &building) {
 		if (!JS_IsUndefined(class_prototypes[class_index])) {
 			return true;
@@ -5128,12 +5133,38 @@ struct GodotBinding::Impl {
 		if (JS_IsException(prototype.get())) {
 			return false;
 		}
+		const std::uint32_t parent_index = class_records[class_index].parent;
+		ScopedJSValue constructor(
+				context,
+				new_class_constructor(
+						class_index,
+						parent_index == NO_INDEX
+								? JS_UNDEFINED
+								: class_constructors[parent_index]));
+		if (JS_IsException(constructor.get())) {
+			return false;
+		}
+		class_index_by_prototype[JS_VALUE_GET_PTR(prototype.get())] = class_index;
+		class_prototypes[class_index] = prototype.release();
+		class_constructors[class_index] = constructor.release();
+		building[class_index] = false;
+		return true;
+	}
+
+	// The members of a class from the generated tables.
+	bool define_generated_members(std::uint32_t class_index) {
+		const generated::BindingClass &binding_class = generated::CLASSES[class_index];
+		const JSValueConst prototype = class_prototypes[class_index];
+		const JSValueConst constructor = class_constructors[class_index];
+		if (JS_SetConstructor(context, constructor, prototype) < 0) {
+			return false;
+		}
 		for (std::uint32_t offset = 0; offset < binding_class.methods_count; ++offset) {
 			const std::uint32_t method_index = binding_class.methods_offset + offset;
 			const generated::BindingMethod &method = generated::METHODS[method_index];
 			if ((method.flags & METHOD_STATIC) == 0 &&
 					!define_data_function(
-							prototype.get(),
+							prototype,
 							method.name,
 							js_method,
 							method.required_arguments_count,
@@ -5145,7 +5176,7 @@ struct GodotBinding::Impl {
 			const std::uint32_t property_index = binding_class.properties_offset + offset;
 			const generated::BindingProperty &property = generated::PROPERTIES[property_index];
 			if (!define_indexed_accessor(
-						prototype.get(),
+						prototype,
 						property.name,
 						js_property_getter,
 						property.setter != nullptr && property.setter[0] != '\0'
@@ -5159,7 +5190,7 @@ struct GodotBinding::Impl {
 			const std::uint32_t signal_index = binding_class.signals_offset + offset;
 			const generated::BindingSignal &signal = generated::SIGNALS[signal_index];
 			if (!define_indexed_accessor(
-						prototype.get(),
+						prototype,
 						signal.name,
 						js_signal_getter,
 						nullptr,
@@ -5170,7 +5201,7 @@ struct GodotBinding::Impl {
 		if (std::strcmp(binding_class.name, "Object") == 0) {
 			if (JS_SetPropertyStr(
 						context,
-						prototype.get(),
+						prototype,
 						"free",
 						JS_NewCFunction(context, js_object_free, "free", 0)) < 0) {
 				return false;
@@ -5178,21 +5209,9 @@ struct GodotBinding::Impl {
 		}
 		if (JS_SetPropertyStr(
 					context,
-					prototype.get(),
+					prototype,
 					"toString",
 					JS_NewCFunction(context, js_wrapper_to_string, "toString", 0)) < 0) {
-			return false;
-		}
-
-		const std::uint32_t parent_index = class_records[class_index].parent;
-		ScopedJSValue constructor(
-				context,
-				new_class_constructor(
-						class_index,
-						parent_index == NO_INDEX
-								? JS_UNDEFINED
-								: class_constructors[parent_index]));
-		if (JS_IsException(constructor.get())) {
 			return false;
 		}
 		for (std::uint32_t offset = 0; offset < binding_class.methods_count; ++offset) {
@@ -5200,7 +5219,7 @@ struct GodotBinding::Impl {
 			const generated::BindingMethod &method = generated::METHODS[method_index];
 			if ((method.flags & METHOD_STATIC) != 0 &&
 					!define_own_value(
-							constructor.get(),
+							constructor,
 							method.name,
 							indexed_function(
 									js_method,
@@ -5214,7 +5233,7 @@ struct GodotBinding::Impl {
 			const generated::BindingConstant &constant =
 					generated::CONSTANTS[binding_class.constants_offset + offset];
 			if (!define_own_value(
-						constructor.get(),
+						constructor,
 						constant.name,
 						javascript_integer(context, constant.value))) {
 				return false;
@@ -5225,18 +5244,11 @@ struct GodotBinding::Impl {
 		// materialize_class (define_supplemented_enums).
 		if (!supplement_generated_classes &&
 				!define_enums(
-						constructor.get(),
+						constructor,
 						binding_class.enums_offset,
 						binding_class.enums_count)) {
 			return false;
 		}
-		if (JS_SetConstructor(context, constructor.get(), prototype.get()) < 0) {
-			return false;
-		}
-		class_index_by_prototype[JS_VALUE_GET_PTR(prototype.get())] = class_index;
-		class_prototypes[class_index] = prototype.release();
-		class_constructors[class_index] = constructor.release();
-		building[class_index] = false;
 		return true;
 	}
 
@@ -5362,8 +5374,8 @@ struct GodotBinding::Impl {
 		return class_index;
 	}
 
-	// Puts the ClassDB members of a class and its ancestors on their
-	// prototypes and constructors. Hot path: one flag test.
+	// Puts the members of a class and its ancestors on their prototypes and
+	// constructors. Hot path: one flag test.
 	bool ensure_class_ready(std::uint32_t class_index) {
 		if (class_index >= class_members_ready.size() ||
 				class_members_ready[class_index] != 0U) {
@@ -5445,6 +5457,14 @@ struct GodotBinding::Impl {
 		class_godot_name(class_index);
 		const JSValueConst prototype = class_prototypes[class_index];
 		const JSValueConst constructor = class_constructors[class_index];
+		if (record.generated) {
+			if (!define_generated_members(class_index)) {
+				return false;
+			}
+			if (!supplement_generated_classes) {
+				return true;
+			}
+		}
 		ReflectedClass reflected;
 		std::string error;
 		const bool class_reflected = reflect_class(record.name, reflected, error);
@@ -5850,14 +5870,13 @@ struct GodotBinding::Impl {
 	// the object. The runtime class can be a platform subclass of the
 	// declared one (Godot's IP singleton is an IPUnix).
 	//
-	// When the members of the singleton's class are not filled yet (a
-	// reflected class, or a generated class on a newer engine), filling them
-	// now would reflect dozens of large server classes at every runtime start.
-	// The wrapper then gets a lazy prototype in front of its class prototype:
-	// the first property lookup that reaches it fills the class and copies
-	// the static values; afterwards it only passes lookups on. It stays in
-	// the chain: removing it during a lookup would free the object that
-	// QuickJS's lookup loop continues from.
+	// Filling the members of the singleton's class now would fill dozens of
+	// large server classes at every runtime start. So the wrapper gets a lazy
+	// prototype in front of its class prototype: the first property lookup
+	// that reaches it fills the class and copies the static values;
+	// afterwards it only passes lookups on. It stays in the chain until the
+	// frame ends (see release_lazy_prototypes): removing it during a lookup
+	// would free the object that QuickJS's lookup loop continues from.
 	JSValue named_singleton_object(const char *name) {
 		godot::StringName singleton_name(name);
 		GDExtensionObjectPtr owner =
@@ -5948,6 +5967,7 @@ struct GodotBinding::Impl {
 		if (!binding->ensure_class_ready(class_index)) {
 			return -1;
 		}
+		binding->used_lazy_prototypes.push_back(*state);
 		ScopedJSValue wrapper(call_context, binding->cached_wrapper(state->object_id));
 		if (JS_IsException(wrapper.get())) {
 			return -1;
@@ -5965,6 +5985,19 @@ struct GodotBinding::Impl {
 		// Not found here: QuickJS continues with the class prototype chain
 		// behind this (still referenced) object.
 		return 0;
+	}
+
+	// Each lookup on a singleton would ask its lazy prototype again.
+	void release_lazy_prototypes() {
+		for (const LazyPrototypeState &state : used_lazy_prototypes) {
+			ScopedJSValue wrapper(context, cached_wrapper(state.object_id));
+			if (JS_IsException(wrapper.get()) ||
+					(JS_IsObject(wrapper.get()) &&
+							JS_SetPrototype(context, wrapper.get(), class_prototypes[state.class_index]) < 0)) {
+				clear_exception(context);
+			}
+		}
+		used_lazy_prototypes.clear();
 	}
 
 	// The live wrapper of an object, or undefined.
@@ -6230,9 +6263,7 @@ struct GodotBinding::Impl {
 								static_cast<GDExtensionVariantType>(type));
 			}
 		}
-		class_members_ready.assign(
-				generated::CLASSES_COUNT,
-				supplement_generated_classes ? 0U : 1U);
+		class_members_ready.assign(generated::CLASSES_COUNT, 0U);
 
 		builtin_class_ids.resize(generated::BUILTINS_COUNT);
 		class_prototypes.assign(generated::CLASSES_COUNT, JS_UNDEFINED);
@@ -6424,6 +6455,7 @@ struct GodotBinding::Impl {
 			return;
 		}
 		release_finalized();
+		release_lazy_prototypes();
 		if (container_wrappers.size() >= container_wrappers_prune_size) {
 			prune_container_wrappers();
 		}
