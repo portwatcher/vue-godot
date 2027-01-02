@@ -1192,10 +1192,16 @@ bool CssSurface::can_show_now() const {
 
 void CssSurface::glide() {
 	const double time = now();
-	if (gliding || time - frame_at < GLIDE_EVERY || !is_visible_in_tree() || vgcss_is_draft(engine)) {
+	const uint64_t frame = Engine::get_singleton()->get_process_frames();
+	if (!gliding && busy_in != frame) {
+		// The last picture can be a whole frame old here, and the script still be done in time for the next one.
+		busy_in = frame;
+		busy_since = time;
+	}
+	if (gliding || time - busy_since < GLIDE_EVERY || !is_visible_in_tree() || vgcss_is_draft(engine)) {
 		return;
 	}
-	if (drawn_in == Engine::get_singleton()->get_process_frames() || !can_show_now()) {
+	if (drawn_in == frame || !can_show_now()) {
 		return;
 	}
 	gliding = true;
@@ -1209,7 +1215,7 @@ void CssSurface::glide() {
 		flush_shapes();
 		place_slots();
 		show_now();
-		frame_at = now();
+		busy_since = now();
 		glided = true;
 	}
 	changed = changed || news;
@@ -2010,9 +2016,8 @@ void CssSurface::_notification(int what) {
 			set_process_input(dropped != 0);
 			break;
 		case NOTIFICATION_INTERNAL_PROCESS:
-			frame_at = now();
 			glided = false;
-			vgcss_frame(engine, frame_at);
+			vgcss_frame(engine, now());
 			pump();
 			make_blurs();
 			tell_changes();

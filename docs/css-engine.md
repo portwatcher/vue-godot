@@ -427,7 +427,8 @@ Special attributes:
 
 Scripts and Godot share the main thread, but a script that takes long does not stop what needs no script. A browser moves that in a thread
 of its own. Here the [JavaScript runtime](../packages/godot-js-runtime/README.md#work-during-a-long-script) asks the surface for the next
-picture about every 16 ms while the script works (`CssSurface.glide()`).
+picture about every 16 ms while the script works (`CssSurface.glide()`). The first one comes when the scripts of a frame already took 15 ms:
+a short script that answers a touch does not make the next frame late.
 
 - A finger that scrolls a box, a throw, a smooth scroll, and a transition or animation of a transform or an opacity go on. An endless
   animation alone, such as a spinner, asks for no picture.

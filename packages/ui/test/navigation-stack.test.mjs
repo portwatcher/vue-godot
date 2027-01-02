@@ -97,6 +97,33 @@ test('only some of the pages that the user left stay in memory', async () => {
   assert.ok(view.log.includes('gone /b'))
 })
 
+test('a push and a pop render only the pages that show', async () => {
+  const rendered = []
+  const state = shallowReactive({ entry: root, action: undefined })
+  const view = await mount(() => h(NavigationStack, { ...state, animated: false }, {
+    default: ({ entry, active }) => {
+      rendered.push(entry.key)
+      return h('p', `${entry.key} ${active}`)
+    },
+  }))
+  const go = async (key, action) => {
+    Object.assign(state, { entry: key === root.key ? root : { key }, action })
+    await settle()
+  }
+  for (const key of ['/b', '/c', '/d']) {
+    await go(key, 'push')
+    await go(root.key, 'pop')
+  }
+  await wait(60)
+  rendered.length = 0
+  await go('/e', 'push')
+  await go(root.key, 'pop')
+  await wait(60)
+  assert.deepEqual([...new Set(rendered)].sort(), ['/a', '/e'])
+  assert.deepEqual(view.all('p').map((page) => page.textContent), ['/a true', '/b false', '/c false', '/d false', '/e false'])
+  assert.deepEqual(view.errors, [])
+})
+
 test('work that can wait comes after the motion, one piece in each frame', async () => {
   const view = await stack(root)
   const done = []

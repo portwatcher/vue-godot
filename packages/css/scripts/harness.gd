@@ -851,7 +851,10 @@ func perform(page: Control, step: Dictionary) -> void:
 			var count := func() -> void: drawn[0] += 1
 			RenderingServer.frame_post_draw.connect(count)
 			var calls: int = job.calls.size()
-			busy = {"tops": [], "drawn": 0, "events": 0}
+			# The picture is a whole frame old, but the script only begins.
+			OS.delay_msec(16)
+			page.glide()
+			busy = {"tops": [], "drawn": 0, "events": 0, "early": drawn[0]}
 			for i in 12:
 				if i < 5:
 					finger(step.at, step.at[1] - 40.0 - 10.0 * i)

@@ -46,6 +46,13 @@ function throwsWith(callback, errorType, fragment) {
   return false
 }
 
+// Nothing has used this class yet, so this lookup makes its members.
+assertExtension(
+  Object.hasOwn(FixtureData.prototype, 'constructor') &&
+    Object.getOwnPropertyNames(FixtureData.prototype).length > 1,
+  'prototype of a reflected class before its first use',
+)
+
 function methodNames(className, wantStatic) {
   const names = []
   const methods = ClassDB.class_get_method_list(className, true)

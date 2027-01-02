@@ -58,7 +58,8 @@ const steps = [
     assert.equal(s.events.filter((e) => e.startsWith('scrollend')).length, 1)
   }],
   [{ do: 'wheel', at: middle(scroller), up: true, factor: 9, wait: 0.4 }, () => {}],
-  [{ do: 'busy', at: middle(scroller), wait: 2.5 }, ({ busy: { tops, drawn, events } }) => {
+  [{ do: 'busy', at: middle(scroller), wait: 2.5 }, ({ busy: { tops, drawn, events, early } }) => {
+    assert.equal(early, 0, 'a script that only begins gets no picture of its own: it would make the next frame late')
     // The throw is short where each picture takes long.
     assert.ok(tops.every((top, i) => i === 0 || (i < 5 ? top > tops[i - 1] : top >= tops[i - 1])), `the finger goes on: ${tops}`)
     assert.ok(tops[11] > tops[4] + 1, `the throw goes on: ${tops}`)

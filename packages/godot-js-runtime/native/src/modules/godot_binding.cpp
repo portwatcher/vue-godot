@@ -5156,9 +5156,6 @@ struct GodotBinding::Impl {
 		const generated::BindingClass &binding_class = generated::CLASSES[class_index];
 		const JSValueConst prototype = class_prototypes[class_index];
 		const JSValueConst constructor = class_constructors[class_index];
-		if (JS_SetConstructor(context, constructor, prototype) < 0) {
-			return false;
-		}
 		for (std::uint32_t offset = 0; offset < binding_class.methods_count; ++offset) {
 			const std::uint32_t method_index = binding_class.methods_offset + offset;
 			const generated::BindingMethod &method = generated::METHODS[method_index];
@@ -5358,8 +5355,7 @@ struct GodotBinding::Impl {
 				JS_IsException(prototype.get())
 						? JS_EXCEPTION
 						: new_class_constructor(class_index, class_constructors[*parent]));
-		if (JS_IsException(constructor.get()) ||
-				JS_SetConstructor(context, constructor.get(), prototype.get()) < 0) {
+		if (JS_IsException(constructor.get())) {
 			class_records.pop_back();
 			class_members_ready.pop_back();
 			class_prototypes.pop_back();
@@ -5457,6 +5453,9 @@ struct GodotBinding::Impl {
 		class_godot_name(class_index);
 		const JSValueConst prototype = class_prototypes[class_index];
 		const JSValueConst constructor = class_constructors[class_index];
+		if (JS_SetConstructor(context, constructor, prototype) < 0) {
+			return false;
+		}
 		if (record.generated) {
 			if (!define_generated_members(class_index)) {
 				return false;

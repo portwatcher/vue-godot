@@ -203,8 +203,9 @@ class CssSurface : public Control {
 	/// Those of them that Godot does not give to the surface any more, see `_input`.
 	uint32_t dropped = 0;
 	bool render_queued = false;
-	/// When the last frame or the last picture between two frames began, in milliseconds.
-	double frame_at = 0.0;
+	/// When `glide` was first called in the frame `busy_in`, or showed its last picture there, in milliseconds.
+	double busy_since = 0.0;
+	uint64_t busy_in = UINT64_MAX;
 	/// In `glide`: no script may run.
 	bool gliding = false;
 	/// `glide` showed what this frame changed so far.

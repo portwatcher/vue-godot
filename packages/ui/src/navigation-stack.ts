@@ -1,6 +1,6 @@
 import {
   computed, type ComputedRef, defineComponent, getCurrentInstance, h, nextTick, onBeforeUnmount, onMounted, type PropType, provide, shallowReactive, shallowRef,
-  type ShallowRef, type SlotsType, Suspense, type VNode, watch,
+  type ShallowRef, type SlotsType, Suspense, type VNode, watch, withMemo,
 } from 'vue'
 import { followDrag } from './gesture.js'
 import { useHeldUpdates } from './held-updates.js'
@@ -25,6 +25,8 @@ interface Layer {
   readonly ready: ShallowRef<boolean>
   readonly page: ShallowRef<HTMLElement | null>
   readonly scroller: ShallowRef<HTMLElement | null>
+  /** What it rendered last. */
+  readonly drawn: VNode[]
 }
 
 const DURATION = 350
@@ -151,6 +153,7 @@ export const NavigationStack = defineComponent({
       ready: shallowRef(true),
       page: shallowRef(null),
       scroller: shallowRef(null),
+      drawn: [],
     })
     /** The page of a new entry: the one that the user left before, from its top, or a new one. */
     const open = (entry: StackEntry): Layer => {
@@ -320,7 +323,8 @@ export const NavigationStack = defineComponent({
       const shows = layer === active.value
       const visible = shows || layer === leaving.value || layer === below.value
       const entry = layer.entry.value
-      return h(
+      // One that nobody sees stays as it is: many pages wait here, and each step would render all of them again.
+      return withMemo([visible ? Symbol() : entry, layer.ready.value], () => h(
         'div',
         {
           key: layer.key,
@@ -333,13 +337,13 @@ export const NavigationStack = defineComponent({
         [
           h('div', { ref: (element) => (layer.scroller.value = element as HTMLElement | null), class: 'vg-stack-scroller' }, [
             h(StackLayer, { active: shows, ready: layer.ready.value, scroller: layer.scroller }, {
-              default: () => slots.default?.({ entry: layer.entry.value, active: layer === active.value }),
+              default: () => slots.default?.({ entry, active: shows }),
               fallback: () => slots.fallback?.({ entry }),
             }),
           ]),
           props.edgeSwipe && shows && !layer.root ? h('div', { ref: edge, class: 'vg-stack-edge' }) : null,
         ],
-      )
+      ), layer.drawn, 0)
     }
     return () => {
       const top = leaving.value
