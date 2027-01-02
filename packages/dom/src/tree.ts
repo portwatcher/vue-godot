@@ -461,7 +461,13 @@ export abstract class ParentNode extends Node {
     return out
   }
   getElementsByTagName(name: string): Element[] {
-    return this.querySelectorAll(name)
+    const out = new NodeList<Element>()
+    const lower = name.toLowerCase()
+    this._walk((element) => {
+      if (name === '*' || element.localName === lower || element.localName === name) out.push(element)
+      return false
+    })
+    return out
   }
   getElementsByClassName(names: string): Element[] {
     return this.querySelectorAll(words(names).map((name) => `.${escapeCss(name)}`).join(''))
