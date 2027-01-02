@@ -246,9 +246,10 @@ export interface ElementHost {
   loadTable(table: Uint8Array, origin?: 'author' | 'user-agent'): void
   /**
    * Adds a font file. A variable font covers every weight. `unicodeRange` is the text of the
-   * `unicode-range` descriptor, for a family in several files.
+   * `unicode-range` descriptor, for a family in several files. Give the path of a large file
+   * (`res://…`): the engine reads it when the first text needs it.
    */
-  addFont(family: string, data: Uint8Array, unicodeRange?: string): void
+  addFont(family: string, file: Uint8Array | string, unicodeRange?: string): void
   /**
    * Starts to read the system fonts for Chinese, Japanese or Korean in other
    * threads, for instance `['zh-Hans', 'ja']`. Without it the first text in

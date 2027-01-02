@@ -312,6 +312,7 @@ public:
 
 	/// Registers font data for a family. Variable fonts get a `wght` axis. `unicode_range` is empty for every character.
 	void add_font(const String &family, const PackedByteArray &data, const String &unicode_range);
+	void add_font_file(const String &family, const String &path, const String &unicode_range);
 	void warm_fonts(const String &languages);
 	bool load_table(const PackedByteArray &table, bool user_agent);
 	/// Forgets every table, so that new ones can take their place on the same page.

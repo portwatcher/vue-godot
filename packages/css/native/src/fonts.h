@@ -35,6 +35,8 @@ public:
 
 	/// `ranges` is the value of `unicode-range`, or empty for every character.
 	void add_face(const String &family, const PackedByteArray &data, const String &ranges);
+	/// The same for a file that is read when the first text needs it.
+	void add_face_at(const String &family, const String &path, const String &ranges);
 	/// A family list at one weight, slant and language.
 	uint32_t open(const String &families, int weight, bool italic, const String &language);
 	/// Starts to read the system fonts for these languages in other threads. The first text then finds them in memory.
@@ -81,13 +83,19 @@ private:
 	struct Face {
 		String family;
 		PackedByteArray data;
+		/// Where `data` comes from, if it is not there yet.
+		String path;
 		Ranges ranges;
+
+		/// Whether a text with this character can use the file.
+		bool covers(char32_t c) const;
 	};
 	struct Member {
+		/// A font of the system, or the cut of `face` after `opened` was called.
 		RID rid;
-		Ranges ranges;
-		/// For a font with an optical size axis: the file, and the ends of the axis.
+		/// The file of the application.
 		int face = -1;
+		/// The ends of the optical size axis, for a font that has one.
 		Vector2i optical;
 	};
 	struct Font {
@@ -177,15 +185,18 @@ private:
 	void read_ahead(const String &path, const String &name, int weight);
 	const PackedByteArray &contents(const String &path, const Source &source, int weight);
 	RID cut(const PackedByteArray &data, int weight, bool italic, float optical_size = 0.0f) const;
+	const PackedByteArray &data_of(int face);
 	RID cut_of(int face, int weight, bool italic, int twice_size = 0);
-	Member member_of(int face, int weight, bool italic);
-	RID at_size(const Member &member, const Font &font, float size);
+	const RID &opened(Member &member, const Font &font);
+	bool may_have(const Member &member, char32_t c) const { return member.face < 0 || faces[size_t(member.face)].covers(c); }
+	bool has(Member &member, const Font &font, char32_t c) { return may_have(member, c) && ts->font_has_char(opened(member, font), c); }
+	RID at_size(Member &member, const Font &font, float size);
 	RID open_named(const String &family, const Font &font);
 	RID open_system(const String &path, const String &name, const Font &font, char32_t sample);
 	void add_system(Font &font, char32_t sample);
 	void check_line_breaks();
 	/// Makes Godot load its line break rules for a language. Returns whether a line can end between two ideographs.
-	bool load_line_breaks(const String &language) const;
+	bool load_line_breaks(const String &language);
 	bool checked_breaks = false;
 };
 
