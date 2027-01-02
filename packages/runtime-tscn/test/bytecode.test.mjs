@@ -4,7 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { build } from 'vite'
-import { commonJsBundleFormat } from '../dist/bundle-format.js'
+import {
+  commonJsBundleFormat,
+  hasCommonJsBundleBanner,
+} from '../dist/bundle-format.js'
 import { compileBytecode, precompiledBytecode } from '../dist/bytecode.js'
 
 /** Stands in for Godot: writes a marker file for each job. */
@@ -14,7 +17,7 @@ const path = require('node:path')
 const work = process.argv[process.argv.indexOf('--path') + 1]
 fs.accessSync(path.join(work, 'addons/godot_js_runtime/godot_js_runtime.gdextension'))
 const jobs = JSON.parse(fs.readFileSync(path.join(work, 'jobs.json'), 'utf-8'))
-for (const { source, resource } of jobs) fs.writeFileSync(source + '.qbc', resource)
+for (const { source, resource, standIn } of jobs) fs.writeFileSync(source + '.qbc', resource + standIn)
 if (jobs.some(({ source }) => source.includes('broken'))) process.exit(1)
 console.log('[vue-godot] BYTECODE_COMPILED')
 `
@@ -84,6 +87,26 @@ test(
     assert.equal(read('chunks/lazy.js.qbc'), 'res://dist/chunks/lazy.js')
     assert.equal(warnings.length, 1)
     assert.match(warnings[0], /export filter .* of: Android\./)
+  }),
+)
+
+test(
+  'the plugin can leave the source out',
+  { skip },
+  withProject(async (root, godot) => {
+    await buildApp(root, { godot, source: 'omit' })
+    const read = (name) =>
+      fs.readFileSync(path.join(root, 'dist', name), 'utf-8')
+    for (const name of ['app.js', 'chunks/lazy.js']) {
+      const text = read(name)
+      assert.equal(read(`${name}.qbc`), `res://dist/${name}${text}`)
+      assert.ok(hasCommonJsBundleBanner(text))
+      assert.throws(() => new Function(text)(), /Build the app again/)
+    }
+    assert.notEqual(
+      read('app.js').split('\n')[1],
+      read('chunks/lazy.js').split('\n')[1],
+    )
   }),
 )
 

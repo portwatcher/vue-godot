@@ -1287,6 +1287,18 @@ void test_commonjs_bytecode_and_fallback() {
 	unchecked.back() = static_cast<char>(unchecked.back() ^ 1);
 	run(source, unchecked, 0, "incomplete or damaged");
 
+	// An app can hold a short text in place of the source.
+	const std::string stand_in = "/*! godot-js-runtime:format=commonjs */\nthrow new Error('no source')";
+	std::string without_source;
+	{
+		MemoryResources none;
+		RecordingConsole console;
+		RuntimeHost compiler(none, console, leak_checked_options());
+		expect_ok(compiler.compile_bytecode(source, path, without_source, stand_in), "bytecode for a stand-in");
+	}
+	run(stand_in, without_source, 1, "");
+	run(source, without_source, 0, "the source has changed");
+
 	// Same results and same error locations as from the source.
 	for (const bool with_bytecode : { true, false }) {
 		MemoryResources resources;

@@ -230,10 +230,16 @@ exists, the runtime starts the bundle from that bytecode and does not parse
 the source. The build step is in `@vue-godot/runtime-tscn/bytecode`; it calls
 `GodotJavaScriptRuntimeInfo.compile_bytecode(source, path)`.
 
+The comparison of the source with the bytecode reads the whole source. For a
+bundle of some megabytes that is most of the start time. A third argument of
+`compile_bytecode` is a short text that the app has in the `.js` file in place
+of the source. The option `source: 'omit'` of the build step does this.
+
 The bytecode file names the QuickJS-ng version and commit, the resource path,
 and the size and hash of the source. When one of them differs, the runtime
 prints a warning and compiles the source. So the `.js` file must stay in the
-package, and a runtime update needs a new build only for the speed.
+package. With the full source in it, a runtime update needs a new build only
+for the speed. With the short text, it always needs a new build.
 
 QuickJS-ng does not check that bytecode is safe to run. The runtime therefore
 reads it only from `res://`. Do not mount resource packs from people that you

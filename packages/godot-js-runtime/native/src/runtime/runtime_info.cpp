@@ -51,8 +51,9 @@ void GodotJavaScriptRuntimeInfo::_bind_methods() {
 			godot::D_METHOD("get_bytecode_module_count"),
 			&GodotJavaScriptRuntimeInfo::get_bytecode_module_count);
 	godot::ClassDB::bind_method(
-			godot::D_METHOD("compile_bytecode", "source", "path"),
-			&GodotJavaScriptRuntimeInfo::compile_bytecode);
+			godot::D_METHOD("compile_bytecode", "source", "path", "stand_in"),
+			&GodotJavaScriptRuntimeInfo::compile_bytecode,
+			DEFVAL(godot::String()));
 	godot::ClassDB::bind_method(
 			godot::D_METHOD("get_garbage_collection_info"),
 			&GodotJavaScriptRuntimeInfo::get_garbage_collection_info);
@@ -145,7 +146,8 @@ int64_t GodotJavaScriptRuntimeInfo::get_bytecode_module_count() const {
 
 godot::PackedByteArray GodotJavaScriptRuntimeInfo::compile_bytecode(
 		const godot::String &source,
-		const godot::String &path) const {
+		const godot::String &path,
+		const godot::String &stand_in) const {
 	GodotResourceProvider resources;
 	GodotConsoleSink console;
 	RuntimeOptions options;
@@ -156,7 +158,8 @@ godot::PackedByteArray GodotJavaScriptRuntimeInfo::compile_bytecode(
 	const EvaluationResult result = host.compile_bytecode(
 			standard_string(source),
 			standard_string(path),
-			package);
+			package,
+			standard_string(stand_in));
 	godot::PackedByteArray bytes;
 	if (!result.ok) {
 		godot::UtilityFunctions::push_error(

@@ -98,11 +98,13 @@ public:
 			const std::string &source_path,
 			bool module);
 	// Compiles a CommonJS bundle for the resource `path` into the contents of
-	// its bytecode file (see bytecode_package.hpp).
+	// its bytecode file (see bytecode_package.hpp). An app that has another
+	// text than `source` at `path` gives that text as `stand_in`.
 	EvaluationResult compile_bytecode(
 			const std::string &source,
 			const std::string &path,
-			std::string &package);
+			std::string &package,
+			const std::string &stand_in = {});
 	EvaluationResult evaluate_module(const std::string &entry_path);
 	EvaluationResult evaluate_commonjs(const std::string &entry_path);
 	EvaluationResult evaluate_module_default(

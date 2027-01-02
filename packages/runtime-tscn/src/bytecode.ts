@@ -1,8 +1,12 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { hasCommonJsBundleBanner } from './bundle-format.js'
+import {
+  commonJsBundleBanner,
+  hasCommonJsBundleBanner,
+} from './bundle-format.js'
 
 /** godot-js-runtime looks for the bytecode of `app.js` in `app.js.qbc`. */
 export const bytecodeSuffix = '.qbc' as const
@@ -15,11 +19,20 @@ export interface BytecodeOptions {
   godot?: string
   /** The folder with `project.godot`. Default: found from the output folder. */
   project?: string
+  /**
+   * `omit` replaces each `.js` file with a short text after the compilation.
+   * The app starts sooner and uses less memory, because the runtime reads the
+   * whole source only to compare it with the bytecode. Such an app runs only
+   * with the version of godot-js-runtime that made the bytecode.
+   * Default: `keep`.
+   */
+  source?: 'keep' | 'omit'
 }
 
 interface CompileJob {
   source: string
   resource: string
+  standIn: string
 }
 
 // Runs in Godot, because only the engine in the add-on writes bytecode that
@@ -28,12 +41,16 @@ const compileScript = `extends SceneTree
 
 func _init() -> void:
 	var info: Object = ClassDB.instantiate("GodotJavaScriptRuntimeInfo")
-	if info == null or not info.has_method("compile_bytecode"):
-		printerr("The installed godot-js-runtime cannot compile bytecode. Install a newer version.")
-		quit(1)
-		return
+	var known: int = info.get_method_argument_count("compile_bytecode") if info != null and info.has_method("compile_bytecode") else 0
 	for job: Dictionary in JSON.parse_string(FileAccess.get_file_as_string("res://jobs.json")):
-		var bytes: PackedByteArray = info.compile_bytecode(FileAccess.get_file_as_string(job.source), job.resource)
+		var arguments := [FileAccess.get_file_as_string(job.source), job.resource]
+		if job.standIn != "":
+			arguments.append(job.standIn)
+		if known < arguments.size():
+			printerr("The installed godot-js-runtime cannot compile this bytecode. Install a newer version.")
+			quit(1)
+			return
+		var bytes: PackedByteArray = info.callv("compile_bytecode", arguments)
 		var output := FileAccess.open(job.source + "${bytecodeSuffix}", FileAccess.WRITE)
 		if bytes.is_empty() or output == null or not output.store_buffer(bytes):
 			printerr("No bytecode for " + job.source)
@@ -53,6 +70,17 @@ function findProject(directory: string): string | undefined {
   }
 }
 
+/** The text that an app without the source of `resource` has in its place. */
+function standInFor(resource: string, source: string): string {
+  const hash = createHash('sha256').update(source).digest('hex')
+  const message =
+    `${resource} has only bytecode, which another version of godot-js-runtime made. ` +
+    'Build the app again with the version that it contains.'
+  const map =
+    /\n\/\/# sourceMappingURL=(?!data:)\S+\s*$/.exec(source)?.[0] ?? ''
+  return `${commonJsBundleBanner}\n// ${hash}\nthrow new Error(${JSON.stringify(message)})${map}\n`
+}
+
 /**
  * Compiles CommonJS bundles of a Godot project to `<file>.qbc` with the
  * godot-js-runtime add-on of that project. Godot runs headless in a temporary
@@ -60,7 +88,7 @@ function findProject(directory: string): string | undefined {
  */
 export function compileBytecode(
   files: readonly string[],
-  options: { godot: string; project: string },
+  options: { godot: string; project: string } & BytecodeOptions,
 ): void {
   const project = path.resolve(options.project)
   const jobs = files.map((file): CompileJob => {
@@ -68,9 +96,14 @@ export function compileBytecode(
     if (relative.startsWith('..') || path.isAbsolute(relative)) {
       throw new Error(`${file} is outside the Godot project ${project}`)
     }
+    const resource = `res://${relative.split(path.sep).join('/')}`
     return {
       source: path.resolve(file),
-      resource: `res://${relative.split(path.sep).join('/')}`,
+      resource,
+      standIn:
+        options.source === 'omit'
+          ? standInFor(resource, fs.readFileSync(file, 'utf-8'))
+          : '',
     }
   })
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'vue-godot-bytecode-'))
@@ -110,6 +143,9 @@ export function compileBytecode(
       throw new Error(
         `Godot could not compile the bytecode: ${result.error?.message ?? ''}\n${result.stdout}${result.stderr}`,
       )
+    }
+    for (const { source, standIn } of jobs) {
+      if (standIn) fs.writeFileSync(source, standIn)
     }
   } finally {
     // Remove the link itself first, so that nothing follows it into the project.
@@ -183,9 +219,9 @@ export interface PrecompiledBytecodePlugin {
 /**
  * Vite (and Rollup/Rolldown) plugin that writes `<chunk>.qbc` next to every
  * CommonJS chunk. godot-js-runtime then starts without parsing the source.
- * Use it after `commonJsBundleFormat()`. The source stays necessary: the
- * runtime uses it when the bytecode does not belong to its engine version or
- * to the source.
+ * Use it after `commonJsBundleFormat()`. The `.js` files stay necessary: the
+ * runtime compares them with the bytecode, and uses the source when the
+ * bytecode does not belong to its engine version or to the source.
  *
  * Without a Godot executable the build only warns, and in watch mode the
  * plugin does nothing.
@@ -225,7 +261,7 @@ export function precompiledBytecode(
           return
         }
         try {
-          compileBytecode(files, { godot, project })
+          compileBytecode(files, { ...options, godot, project })
         } catch (error) {
           this.error(error instanceof Error ? error.message : String(error))
         }

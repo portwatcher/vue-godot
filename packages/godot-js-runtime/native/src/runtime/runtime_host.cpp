@@ -1304,7 +1304,8 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 	EvaluationResult compile_bytecode(
 			const std::string &source,
 			const std::string &path,
-			std::string &package) {
+			std::string &package,
+			const std::string &stand_in) {
 		if (context == nullptr) {
 			return host_error("JavaScript runtime has been shut down");
 		}
@@ -1328,7 +1329,7 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		}
 		package = pack_bytecode(
 				path,
-				source,
+				stand_in.empty() ? source : stand_in,
 				std::string_view(reinterpret_cast<const char *>(bytes), size));
 		js_free(context, bytes);
 		EvaluationResult result;
@@ -2044,7 +2045,8 @@ EvaluationResult RuntimeHost::validate_syntax(
 EvaluationResult RuntimeHost::compile_bytecode(
 		const std::string &source,
 		const std::string &path,
-		std::string &package) {
+		std::string &package,
+		const std::string &stand_in) {
 	return impl == nullptr
 			? EvaluationResult{
 				  false,
@@ -2052,7 +2054,7 @@ EvaluationResult RuntimeHost::compile_bytecode(
 				  JavaScriptException{ "RuntimeError", "Runtime host was moved", {}, {}, 0, 0, false },
 				  0,
 			  }
-			: impl->compile_bytecode(source, path, package);
+			: impl->compile_bytecode(source, path, package, stand_in);
 }
 
 EvaluationResult RuntimeHost::evaluate_module(const std::string &entry_path) {

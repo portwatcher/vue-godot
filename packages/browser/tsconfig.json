@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "target": "es2016",
+    "lib": ["es2016", "dom", "dom.iterable", "es2024.string"],
     "module": "ESNext",
     "rootDir": "src",
     "moduleResolution": "bundler",

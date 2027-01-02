@@ -10,6 +10,24 @@ import { isReadableStream, ReadableStream } from './streams.js'
 import { GodotURLSearchParams } from './url-search-params.js'
 import { concatBytes } from './utf8.js'
 
+/**
+ * A body that came as a string. `text()` and `json()` give it back without a
+ * conversion to bytes, which is slow in an interpreter. A clone shares it.
+ *
+ * @internal
+ */
+export class TextSource {
+  readonly text: string
+
+  constructor(text: string) {
+    this.text = text.toWellFormed()
+  }
+
+  bytes(): Uint8Array {
+    return new GodotTextEncoder().encode(this.text)
+  }
+}
+
 export type GodotBodyInit =
   | string
   | ArrayBuffer
@@ -18,9 +36,10 @@ export type GodotBodyInit =
   | GodotFormData
   | GodotURLSearchParams
   | ReadableStream<Uint8Array>
+  | TextSource
 
 /** A body that can be read more than once, because it is not a stream. */
-type BodySource = Uint8Array | GodotBlob | GodotFormData
+type BodySource = Uint8Array | GodotBlob | GodotFormData | TextSource
 
 interface ExtractedBody {
   source: BodySource | null
@@ -33,6 +52,9 @@ const EMPTY_BODY: ExtractedBody = { source: null, stream: null, type: null }
 /** The specification's "extract a body": copy the data, find its type. */
 function extractBody(body: GodotBodyInit | null | undefined): ExtractedBody {
   if (body === null || body === undefined) return EMPTY_BODY
+  if (body instanceof TextSource) {
+    return { source: body, stream: null, type: null }
+  }
   if (body instanceof GodotBlob) {
     return { source: body, stream: null, type: body.type || null }
   }
@@ -50,7 +72,7 @@ function extractBody(body: GodotBodyInit | null | undefined): ExtractedBody {
     return { source: null, stream: body, type: null }
   }
   return {
-    source: new GodotTextEncoder().encode(String(body)),
+    source: new TextSource(String(body)),
     stream: null,
     type:
       body instanceof GodotURLSearchParams
@@ -88,7 +110,8 @@ export async function bodyInitToArrayBuffer(
 function sourceToArrayBuffer(source: BodySource): Promise<ArrayBuffer> {
   if (source instanceof GodotFormData) return source._toMultipartArrayBuffer()
   if (source instanceof GodotBlob) return source.arrayBuffer()
-  return Promise.resolve(source.slice().buffer as ArrayBuffer)
+  const bytes = source instanceof TextSource ? source.bytes() : source.slice()
+  return Promise.resolve(bytes.buffer as ArrayBuffer)
 }
 
 /**
@@ -141,6 +164,11 @@ export abstract class GodotBody {
   }
 
   async text(): Promise<string> {
+    if (this._source instanceof TextSource && this._stream === null) {
+      this._assertUnused()
+      this._used = true
+      return this._source.text.replace(/^\uFEFF/, '')
+    }
     return new GodotTextDecoder().decode(await this.arrayBuffer())
   }
 
