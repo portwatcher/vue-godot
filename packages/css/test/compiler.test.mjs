@@ -33,6 +33,12 @@ test('::-webkit-scrollbar has rules, so that a page can hide its scroll bars', (
   assert.equal(result.warnings.length, 0)
 })
 
+test('::-webkit-input-placeholder is the old name of ::placeholder', () => {
+  const [old, now] = ['::-webkit-input-placeholder', '::placeholder'].map((name) => compileCss(`input${name} { color: red }`))
+  assert.deepEqual(old.table, now.table)
+  assert.equal(old.warnings.length, 0)
+})
+
 test('::marker is a pseudo element with rules of its own', () => {
   const result = compileCss('li::marker, .a *::marker { color: red }')
   assert.equal(result.stats.rules, 1)

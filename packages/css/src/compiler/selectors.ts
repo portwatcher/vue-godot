@@ -44,6 +44,7 @@ export const PSEUDO_ELEMENTS = {
   before: 1,
   after: 2,
   placeholder: 3,
+  '-webkit-input-placeholder': 3,
   backdrop: 4,
   '-webkit-slider-runnable-track': 5,
   '-webkit-slider-thumb': 6,

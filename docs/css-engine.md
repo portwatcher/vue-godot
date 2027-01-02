@@ -590,6 +590,7 @@ Rules for text controls:
 - Running composition text is shown, but it is not part of the value. `compositionend` has no data and comes *before*
   the last `input`, because Godot delivers the final characters as typed text. Browsers differ here.
 - `text-transform` changes the shown text and the placeholder. The value stays as typed.
+- `::-webkit-input-placeholder` is another name of `::placeholder`.
 - A `textarea` shows its lines in the padding too, and typing scrolls only until the letters of the caret's line show, as in Chrome.
   A key that moves the caret out of sight brings it to the middle.
 - There are no selection handles for touch and no `::selection` colours yet.
