@@ -230,10 +230,16 @@ exists, the runtime starts the bundle from that bytecode and does not parse
 the source. The build step is in `@vue-godot/runtime-tscn/bytecode`; it calls
 `GodotJavaScriptRuntimeInfo.compile_bytecode(source, path)`.
 
+The comparison of the source with the bytecode reads the whole source. For a
+bundle of some megabytes that is most of the start time. A third argument of
+`compile_bytecode` is a short text that the app has in the `.js` file in place
+of the source. The option `source: 'omit'` of the build step does this.
+
 The bytecode file names the QuickJS-ng version and commit, the resource path,
 and the size and hash of the source. When one of them differs, the runtime
 prints a warning and compiles the source. So the `.js` file must stay in the
-package, and a runtime update needs a new build only for the speed.
+package. With the full source in it, a runtime update needs a new build only
+for the speed. With the short text, it always needs a new build.
 
 QuickJS-ng does not check that bytecode is safe to run. The runtime therefore
 reads it only from `res://`. Do not mount resource packs from people that you
@@ -311,23 +317,53 @@ example `while (!done) OS.delay_msec(100)`) is therefore not stopped by the
 limit; it freezes the frame like any long native call. Keep waits
 asynchronous (signals, `await`, timers).
 
+## Work during a long script
+
+Scripts share the main thread with Godot, so nothing moves while one runs for
+long. A GDExtension can go on in the middle of it, for example to draw the next
+picture of an animation that needs no script:
+
+```ts
+const runtime = ClassDB.instantiate('GodotJavaScriptRuntimeInfo')
+runtime.add_busy_listener(new Callable(nativeObject, 'method_name'))
+runtime.remove_busy_listener(new Callable(nativeObject, 'method_name'))
+```
+
+- The runtime calls it about every millisecond while JavaScript runs. It is not
+  called inside a native call or a function of the engine such as `sort()`. Each
+  call makes the script longer, so return at once when there is nothing to do.
+- Its time does not count toward the execution limit.
+- It must be a method of an engine object. No JavaScript can run in the middle
+  of JavaScript: what Godot calls in that time (a `Callable`, a signal handler or
+  a script method) gets its call after the script, and returns `null` at once.
+- It goes with its object, and it stays when the scripts are loaded again.
+
 ## Garbage collection
 
 JavaScript frees most values at once, when the last reference to them goes
 away. Values that refer to each other in a circle, which Vue makes for each
-component, wait for a garbage collection. A collection stops everything while
-it walks the whole heap, so its time grows with the heap and not with the
-garbage, and it cannot be split. The runtime therefore chooses its moment:
+component, wait for a garbage collection. There are two kinds:
 
-- **On a still screen**: nothing on the screen changed for 250 ms and the heap
-  grew by 1 MB or more since the last collection.
+- **Of the new objects**: it looks only at what JavaScript made since the last
+  collection, so its time does not grow with the heap. It takes a few
+  milliseconds, and comes when the screen stood still for 250 ms and the heap
+  grew by 1 MB, in a frame without JavaScript after 2 MB, and in any frame
+  after 4 MB. An object that lives through it counts as old from then on.
+- **Of everything**: only this one frees old objects that refer to each other.
+  It stops everything while it walks the whole heap, for about 100 ms with a
+  heap of 100 MB, and it cannot be split.
+
+The runtime chooses the moment for the second kind:
+
+- **In a long pause**: nothing on the screen changed for 2 seconds, and the heap
+  grew by a quarter of the limit below.
 - **On a screen that never stops moving** (a 3D character, a video): no
-  JavaScript ran for 250 ms, and the heap grew by half of the limit below.
+  JavaScript ran for 2 seconds, and the heap grew by half of the limit.
 - **At the limit**: when the heap has grown by
   `godot_js_runtime/runtime/garbage_growth_mb` (default 32 MB), or by half of
   its size when that is more, a collection interrupts JavaScript at once.
 
-So the heap is never larger than its size after the last collection plus that
+So the heap is never larger than its size after the last one of everything plus that
 growth: an app that keeps 12 MB alive uses at most 44 MB, one that keeps 80 MB
 at most 112 MB (with a higher memory limit up to 120 MB). A collection also comes before the heap reaches 7/8 of
 `godot_js_runtime/runtime/memory_limit_mb` (default 128 MB), because an
@@ -338,7 +374,8 @@ saves memory and makes collections during an animation more likely.
 not matter, for example behind a loading screen.
 `GodotJavaScriptRuntimeInfo.get_garbage_collection_info()` returns a
 Dictionary with `heap_bytes`, `threshold_bytes` (where the next collection
-interrupts JavaScript), `idle_collections`, `longest_idle_usec` and
+interrupts JavaScript), `young_collections` and `longest_young_usec` for the
+new objects, `idle_collections` and `longest_idle_usec` for everything, and
 `forced_collections`. The last one counts the collections at the limit; it
 includes one that just interrupted the JavaScript that asks. Several in one
 frame count as one.

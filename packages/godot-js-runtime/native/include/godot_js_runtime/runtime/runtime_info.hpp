@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/callable.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/string.hpp>
@@ -35,14 +36,20 @@ public:
 	int64_t get_first_module_evaluation_time_usec() const;
 	int64_t get_bytecode_module_count() const;
 	// The contents of `<path>.qbc` for a CommonJS bundle that the project
-	// loads from `path`; empty after an error, which goes to the log.
+	// loads from `path`; empty after an error, which goes to the log. With a
+	// `stand_in` the bytecode belongs to that text instead of the source.
 	godot::PackedByteArray compile_bytecode(
 			const godot::String &source,
-			const godot::String &path) const;
-	// heap_bytes, threshold_bytes, idle_collections, longest_idle_usec and
-	// forced_collections; see "Garbage collection" in the README.
+			const godot::String &path,
+			const godot::String &stand_in) const;
+	// heap_bytes, threshold_bytes, and the number and the longest time of
+	// each kind of collection; see "Garbage collection" in the README.
 	godot::Dictionary get_garbage_collection_info() const;
 	void collect_garbage() const;
+	// Called every millisecond or so in the middle of JavaScript that runs
+	// for long; see "Work during a long script" in the README.
+	void add_busy_listener(const godot::Callable &listener) const;
+	void remove_busy_listener(const godot::Callable &listener) const;
 	bool is_initialized() const;
 };
 

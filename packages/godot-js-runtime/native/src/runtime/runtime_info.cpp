@@ -51,14 +51,21 @@ void GodotJavaScriptRuntimeInfo::_bind_methods() {
 			godot::D_METHOD("get_bytecode_module_count"),
 			&GodotJavaScriptRuntimeInfo::get_bytecode_module_count);
 	godot::ClassDB::bind_method(
-			godot::D_METHOD("compile_bytecode", "source", "path"),
-			&GodotJavaScriptRuntimeInfo::compile_bytecode);
+			godot::D_METHOD("compile_bytecode", "source", "path", "stand_in"),
+			&GodotJavaScriptRuntimeInfo::compile_bytecode,
+			DEFVAL(godot::String()));
 	godot::ClassDB::bind_method(
 			godot::D_METHOD("get_garbage_collection_info"),
 			&GodotJavaScriptRuntimeInfo::get_garbage_collection_info);
 	godot::ClassDB::bind_method(
 			godot::D_METHOD("collect_garbage"),
 			&GodotJavaScriptRuntimeInfo::collect_garbage);
+	godot::ClassDB::bind_method(
+			godot::D_METHOD("add_busy_listener", "listener"),
+			&GodotJavaScriptRuntimeInfo::add_busy_listener);
+	godot::ClassDB::bind_method(
+			godot::D_METHOD("remove_busy_listener", "listener"),
+			&GodotJavaScriptRuntimeInfo::remove_busy_listener);
 	godot::ClassDB::bind_method(
 			godot::D_METHOD("is_initialized"),
 			&GodotJavaScriptRuntimeInfo::is_initialized);
@@ -139,7 +146,8 @@ int64_t GodotJavaScriptRuntimeInfo::get_bytecode_module_count() const {
 
 godot::PackedByteArray GodotJavaScriptRuntimeInfo::compile_bytecode(
 		const godot::String &source,
-		const godot::String &path) const {
+		const godot::String &path,
+		const godot::String &stand_in) const {
 	GodotResourceProvider resources;
 	GodotConsoleSink console;
 	RuntimeOptions options;
@@ -150,7 +158,8 @@ godot::PackedByteArray GodotJavaScriptRuntimeInfo::compile_bytecode(
 	const EvaluationResult result = host.compile_bytecode(
 			standard_string(source),
 			standard_string(path),
-			package);
+			package,
+			standard_string(stand_in));
 	godot::PackedByteArray bytes;
 	if (!result.ok) {
 		godot::UtilityFunctions::push_error(
@@ -176,6 +185,8 @@ godot::Dictionary GodotJavaScriptRuntimeInfo::get_garbage_collection_info() cons
 	godot::Dictionary result;
 	result["heap_bytes"] = static_cast<std::int64_t>(info.heap_bytes);
 	result["threshold_bytes"] = static_cast<std::int64_t>(info.threshold_bytes);
+	result["young_collections"] = static_cast<std::int64_t>(info.young_collections);
+	result["longest_young_usec"] = static_cast<std::int64_t>(info.longest_young_microseconds);
 	result["idle_collections"] = static_cast<std::int64_t>(info.idle_collections);
 	result["longest_idle_usec"] = static_cast<std::int64_t>(info.longest_idle_microseconds);
 	result["forced_collections"] = static_cast<std::int64_t>(info.forced_collections);
@@ -189,6 +200,30 @@ void GodotJavaScriptRuntimeInfo::collect_garbage() const {
 			: language->project_runtime();
 	if (runtime != nullptr) {
 		runtime->collect_garbage();
+	}
+}
+
+void GodotJavaScriptRuntimeInfo::add_busy_listener(const godot::Callable &listener) const {
+	// A JavaScript function cannot run in the middle of JavaScript.
+	ERR_FAIL_COND_MSG(
+			!listener.is_valid() || listener.is_custom(),
+			"A busy listener must be a method of an engine object: new Callable(object, 'method').");
+	JavaScriptLanguage *language = JavaScriptLanguage::get_singleton();
+	JavaScriptProjectRuntime *runtime = language == nullptr
+			? nullptr
+			: language->project_runtime();
+	if (runtime != nullptr) {
+		runtime->add_busy_listener(listener);
+	}
+}
+
+void GodotJavaScriptRuntimeInfo::remove_busy_listener(const godot::Callable &listener) const {
+	JavaScriptLanguage *language = JavaScriptLanguage::get_singleton();
+	JavaScriptProjectRuntime *runtime = language == nullptr
+			? nullptr
+			: language->project_runtime();
+	if (runtime != nullptr) {
+		runtime->remove_busy_listener(listener);
 	}
 }
 

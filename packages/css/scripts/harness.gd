@@ -12,6 +12,8 @@ var presses := 0
 ## The picture of the "late" step, and how often the listener of the "close" step ran.
 var late: Texture2D
 var closed := 0
+## What a step `busy` saw.
+var busy := {}
 ## What the "boxes" step read.
 var boxes := []
 ## What the "place" step read.
@@ -706,8 +708,10 @@ func blur() -> Dictionary:
 func input() -> Dictionary:
 	var page := open_page()
 	var seen := []
+	job.calls = []
 	page.set_event_listener(func(json: String) -> bool:
 		var event: Dictionary = JSON.parse_string(json)
+		job.calls.append(event.type)
 		seen.append("%s:%d" % [event.type, event.target])
 		if job.get("buttons", false) and event.has("buttons"):
 			seen[-1] += " %d %d" % [event.button, event.buttons]
@@ -738,7 +742,7 @@ func input() -> Dictionary:
 		if is_instance_valid(control) and control.is_inside_tree():
 			var at := control.get_global_rect()
 			held = {"rect": [at.position.x, at.position.y, at.size.x, at.size.y], "visible": control.is_visible_in_tree(), "pressed": presses}
-		out.append({"cursor": page.mouse_default_cursor_shape, "holders": late.get_reference_count() if late else 0, "closed": closed, "values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10], "aside": page.get_metrics(int(job.texts[0]))[9] if job.texts else 0.0})
+		out.append({"busy": busy, "cursor": page.mouse_default_cursor_shape, "holders": late.get_reference_count() if late else 0, "closed": closed, "values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10], "aside": page.get_metrics(int(job.texts[0]))[9] if job.texts else 0.0})
 		if job.has("covers"):
 			var caret: Rect2 = page.get_caret_rect()
 			out[-1].merge({"pictures": pictures[0], "unseen": pictures[1], "caret": [caret.position.x, caret.position.y, caret.size.x, caret.size.y], "places": places, "covers": job.covers.map(func(at: Array) -> bool: return page.covers(Vector2(at[0], at[1])))})
@@ -759,6 +763,15 @@ func send(event: InputEvent, at: Array = []) -> void:
 	if at:
 		event.position = Vector2(at[0], at[1])
 	root.push_input(event)
+
+
+## A finger in the queue of Godot: it goes down, moves (without `pressed`) or up.
+func finger(at: Array, y: float, pressed: Variant = null) -> void:
+	var event: InputEvent = InputEventScreenDrag.new() if pressed == null else InputEventScreenTouch.new()
+	if pressed != null:
+		event.pressed = pressed
+	event.position = Vector2(at[0], y)
+	Input.parse_input_event(event)
 
 
 func perform(page: Control, step: Dictionary) -> void:
@@ -814,6 +827,33 @@ func perform(page: Control, step: Dictionary) -> void:
 			var up := InputEventScreenTouch.new()
 			send(up, [from.x + step.by[0], from.y + step.by[1]])
 			await create_timer(step.wait).timeout
+		"busy":
+			# A finger drags and throws a box while a script works, which asks for pictures as the JavaScript runtime does.
+			finger(step.at, step.at[1], true)
+			for i in range(1, 4):
+				await process_frame
+				finger(step.at, step.at[1] - 10.0 * i)
+			await process_frame
+			await process_frame
+			var drawn := [0]
+			var count := func() -> void: drawn[0] += 1
+			RenderingServer.frame_post_draw.connect(count)
+			var calls: int = job.calls.size()
+			busy = {"tops": [], "drawn": 0, "events": 0}
+			for i in 12:
+				if i < 5:
+					finger(step.at, step.at[1] - 40.0 - 10.0 * i)
+				elif i == 5:
+					finger(step.at, step.at[1] - 80.0, false)
+				OS.delay_msec(16)
+				page.glide()
+				# The picture is new, so there is no other one yet.
+				page.glide()
+				busy.tops.append(page.get_metrics(int(job.scroller))[10])
+			busy.drawn = drawn[0]
+			busy.events = job.calls.size() - calls
+			RenderingServer.frame_post_draw.disconnect(count)
+			await create_timer(step.wait).timeout
 		"hide":
 			# The surface goes while a finger is on it, so Godot sends no release.
 			var event := InputEventScreenTouch.new()
@@ -866,7 +906,7 @@ func perform(page: Control, step: Dictionary) -> void:
 			page.set_scrollbars(step.on)
 		"wheel":
 			var event := InputEventMouseButton.new()
-			event.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			event.button_index = MOUSE_BUTTON_WHEEL_UP if step.get("up", false) else MOUSE_BUTTON_WHEEL_DOWN
 			event.factor = step.get("factor", 1.0)
 			event.shift_pressed = step.get("shift", false)
 			event.pressed = true

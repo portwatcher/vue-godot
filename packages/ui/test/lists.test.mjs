@@ -3,7 +3,7 @@ import test from 'node:test'
 import { box, drag, endTransition, h, host, mount, settle, wait } from './setup.mjs'
 
 const { defineComponent, ref, shallowReactive } = await import('vue')
-const { RefreshControl, TabPager, useRowStage, VirtualList } = await import('../dist/index.js')
+const { afterInteractions, beginInteraction, RefreshControl, TabPager, useRowStage, VirtualList } = await import('../dist/index.js')
 
 async function list(count, options = {}, Row = undefined) {
   const state = shallowReactive({ items: Array.from({ length: count }, (_, id) => ({ id })) })
@@ -48,7 +48,7 @@ test('the end is told once, and again after more rows', async () => {
   assert.deepEqual(view.log, ['end', 'end'])
 })
 
-test('a heavy row comes in stages, but the first rows are complete', async () => {
+test('a heavy row comes in stages', async () => {
   const seen = []
   const Row = defineComponent({ setup() {
     const stage = useRowStage()
@@ -58,7 +58,7 @@ test('a heavy row comes in stages, but the first rows are complete', async () =>
     }
   } })
   const view = await list(40, { stages: 3 }, Row)
-  assert.deepEqual([...new Set(seen.splice(0, 2))], [Infinity])
+  assert.deepEqual(seen.splice(0), [0])
   await view.scroll(1500)
   assert.ok([0, 1, 2].every((stage) => seen.includes(stage)), seen.join())
   assert.equal(seen.includes(3), false)
@@ -98,9 +98,12 @@ test('a pull at the top refreshes, and one in the middle of the page does not', 
   assert.equal(spinner.getAttribute('role'), null)
 })
 
+/** Whether nothing moves now. */
+const rests = () => Promise.race([afterInteractions().then(() => true), wait(5).then(() => false)])
+
 test('a tab gets its content when it opens, and a swipe opens it', async () => {
   const state = shallowReactive({ tab: 'a' })
-  const view = await mount(() => h(TabPager, { keys: ['a', 'b', 'c'], modelValue: state.tab, 'onUpdate:modelValue': (key) => (state.tab = key) }, {
+  const view = await mount(() => h(TabPager, { keys: ['a', 'b', 'c'], modelValue: state.tab, ahead: false, 'onUpdate:modelValue': (key) => (state.tab = key) }, {
     default: ({ tab, active }) => h('p', `${tab} ${active}`),
     placeholder: ({ tab }) => h('i', tab),
   }))
@@ -113,7 +116,7 @@ test('a tab gets its content when it opens, and a swipe opens it', async () => {
     host.send({ type, target: pager._id })
   }
   at(150)
-  assert.ok(pager.classList.contains('vg-pager-moving'))
+  assert.equal(await rests(), false)
   // It never rests between two pages.
   const ways = []
   pager.scrollTo = ({ left, behavior }) => ways.push([left, behavior])
@@ -121,18 +124,32 @@ test('a tab gets its content when it opens, and a swipe opens it', async () => {
   at(250, 'scrollend')
   delete pager.scrollTo
   assert.deepEqual(ways, [[0, 'smooth'], [400, 'smooth']])
-  assert.ok(pager.classList.contains('vg-pager-moving'))
+  assert.equal(await rests(), false)
   assert.equal(state.tab, 'a')
   at(400)
   at(400, 'scrollend')
   await wait(200)
   await settle()
   assert.deepEqual([state.tab, texts()], ['b', ['a false', 'b true', 'c']])
-  assert.equal(pager.classList.contains('vg-pager-moving'), false)
+  assert.equal(await rests(), true)
   state.tab = 'c'
   await settle()
   assert.equal(pager.scrollLeft, 800)
   assert.deepEqual(view.errors, [])
+})
+
+test('the pages beside the open one come while nothing moves', async () => {
+  const view = await mount(() => h(TabPager, { keys: ['a', 'b', 'c', 'd'], modelValue: 'b' }, { default: ({ tab }) => tab, placeholder: () => '-' }))
+  const texts = () => view.all('.vg-pager-page').map((page) => page.textContent).join('')
+  assert.equal(texts(), '-b--')
+  const end = beginInteraction()
+  await wait(450)
+  assert.equal(texts(), '-b--')
+  end()
+  await settle()
+  assert.equal(texts(), '-bc-')
+  await wait(450)
+  assert.equal(texts(), 'abc-')
 })
 
 test('the pages of a window with a broken width stay in line', async () => {

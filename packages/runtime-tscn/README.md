@@ -88,10 +88,17 @@ export default defineConfig({
   bytecode was made with another engine version or for another source, and it
   prints a warning.
 - One bytecode file is valid on every platform.
+- The runtime reads the whole source at the start to compare it with the
+  bytecode. For a large bundle that takes longer than to load the bytecode.
+  `precompiledBytecode({ source: 'omit' })` leaves a short text in each `.js`
+  file, so the app starts sooner, needs less memory and is smaller. Such a
+  bundle runs only with the godot-js-runtime version that made the bytecode.
+  With another version the start fails with an error that says so. Use it for
+  the build that you export, not during development.
 
 | Export                       | Purpose                                                       |
 | ---------------------------- | ------------------------------------------------------------- |
-| `precompiledBytecode()`      | Vite/Rollup plugin; options `godot` and `project`.            |
+| `precompiledBytecode()`      | Vite/Rollup plugin; options `godot`, `project` and `source`.  |
 | `compileBytecode(files, …)`  | The same for files that another tool has written.             |
 | `bytecodeSuffix`             | `.qbc`                                                        |
 

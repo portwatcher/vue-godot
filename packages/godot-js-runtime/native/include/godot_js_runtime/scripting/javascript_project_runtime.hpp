@@ -8,6 +8,7 @@
 
 #include <gdextension_interface.h>
 #include <godot_cpp/classes/global_constants.hpp>
+#include <godot_cpp/variant/callable.hpp>
 #include <godot_cpp/variant/string_name.hpp>
 #include <godot_cpp/variant/variant.hpp>
 
@@ -70,6 +71,10 @@ public:
 	void collect_garbage();
 	void collect_idle_garbage(bool screen_changed);
 	GarbageCollectionInfo garbage_collection_info() const;
+	// See RuntimeHost::set_busy_listener. It stays when the scripts are
+	// loaded again, and goes with its object.
+	void add_busy_listener(const godot::Callable &listener);
+	void remove_busy_listener(const godot::Callable &listener);
 
 private:
 	struct Impl;

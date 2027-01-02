@@ -118,6 +118,7 @@ impl Engine {
         if self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
             return;
         }
+        self.draft = false;
         self.refresh_marks();
         if self.paint_dirty {
             self.paint_boxes();

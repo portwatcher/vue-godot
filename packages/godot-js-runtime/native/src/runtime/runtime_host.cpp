@@ -26,10 +26,24 @@ namespace {
 
 std::atomic_size_t live_runtimes = 0;
 
-// How long the screen or JavaScript has to be quiet before a collection.
+// How long the screen has to be still before a collection of the new objects.
 constexpr std::chrono::milliseconds IDLE_TIME{ 250 };
+// The same for the whole heap. That stops the app for longer, and someone who
+// only reads for a moment goes on before this.
+constexpr std::chrono::milliseconds LONG_IDLE_TIME{ 2000 };
 // Less new memory than this is not worth a collection.
 constexpr std::size_t MINIMUM_IDLE_GARBAGE_BYTES = 1024 * 1024;
+// New memory that does not wait for a still screen, in a frame without
+// JavaScript and in any frame. Its collection is still shorter than a frame.
+constexpr std::size_t SPARE_FRAME_YOUNG_BYTES = 2 * 1024 * 1024;
+constexpr std::size_t MAXIMUM_YOUNG_BYTES = 4 * 1024 * 1024;
+
+std::uint64_t microseconds_since(std::chrono::steady_clock::time_point start) {
+	return static_cast<std::uint64_t>(
+			std::chrono::duration_cast<std::chrono::microseconds>(
+					std::chrono::steady_clock::now() - start)
+					.count());
+}
 
 bool has_suffix(const std::string &value, const std::string &suffix) {
 	return value.size() >= suffix.size() &&
@@ -125,6 +139,10 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 	// Jobs that already ran since the last pump_frame_jobs().
 	std::size_t frame_jobs = 0;
 	PromiseJobHooks job_hooks;
+	std::function<void()> busy_listener;
+	bool telling_busy = false;
+	// Calls from Godot that came while the busy listener ran.
+	std::vector<std::function<void()>> waiting_calls;
 	struct RejectedPromise {
 		JSValue promise;
 		std::string source;
@@ -134,6 +152,10 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 	std::vector<RejectedPromise> rejected_promises;
 	std::size_t garbage_threshold = 0;
 	std::size_t heap_after_collection = 0;
+	// The same after any collection, also one of the new objects only.
+	std::size_t heap_at_last_look = 0;
+	// The object in the heap that the new ones come after.
+	JSValue young_marker = JS_UNDEFINED;
 	std::uint64_t calls = 0;
 	std::uint64_t calls_at_last_frame = 0;
 	std::chrono::steady_clock::time_point screen_changed_at;
@@ -220,6 +242,7 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		}
 		JS_SetContextOpaque(context, this);
 		live_runtimes.fetch_add(1, std::memory_order_acq_rel);
+		godot_js_runtime_begin_young(context, &young_marker);
 
 		if (!install_console()) {
 			const JavaScriptException exception = capture_exception(context);
@@ -286,8 +309,9 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		if (host->interrupt_requested.load(std::memory_order_acquire)) {
 			return 1;
 		}
-		if (!host->execution_active ||
-				host->options.execution_timeout_milliseconds == 0) {
+		const bool limited = host->execution_active &&
+				host->options.execution_timeout_milliseconds != 0;
+		if (!limited && !host->busy_listener) {
 			return 0;
 		}
 		const auto now = std::chrono::steady_clock::now();
@@ -296,12 +320,26 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		}
 		host->next_interrupt_check = now + std::chrono::milliseconds(
 				host->options.interrupt_interval_milliseconds);
+		host->tell_busy();
+		if (!limited) {
+			return 0;
+		}
 		const auto javascript = host->javascript_time(now);
 		if (javascript < std::chrono::milliseconds(host->options.execution_timeout_milliseconds)) {
 			return 0;
 		}
 		host->pending_timeout_message = host->timeout_message(javascript);
 		return 1;
+	}
+
+	void tell_busy() noexcept {
+		if (!busy_listener || telling_busy) {
+			return;
+		}
+		const NativeCallScope native_call(&execution_budget, "", "busy listener");
+		telling_busy = true;
+		busy_listener();
+		telling_busy = false;
 	}
 
 	std::string timeout_message(std::chrono::nanoseconds javascript) const {
@@ -1266,7 +1304,8 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 	EvaluationResult compile_bytecode(
 			const std::string &source,
 			const std::string &path,
-			std::string &package) {
+			std::string &package,
+			const std::string &stand_in) {
 		if (context == nullptr) {
 			return host_error("JavaScript runtime has been shut down");
 		}
@@ -1290,7 +1329,7 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		}
 		package = pack_bytecode(
 				path,
-				source,
+				stand_in.empty() ? source : stand_in,
 				std::string_view(reinterpret_cast<const char *>(bytes), size));
 		js_free(context, bytes);
 		EvaluationResult result;
@@ -1690,9 +1729,32 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		++calls;
 	}
 
+	bool calls_wait() const noexcept override {
+		return telling_busy;
+	}
+
+	void postpone(std::function<void()> call) override {
+		waiting_calls.push_back(std::move(call));
+		if (job_hooks.schedule) {
+			job_hooks.schedule();
+		}
+	}
+
+	void run_waiting_calls() {
+		if (call_depth > 0 || execution_active) {
+			return;
+		}
+		for (const std::function<void()> &call : std::exchange(waiting_calls, {})) {
+			call();
+		}
+	}
+
 	void leave_call(CallMoment moment) noexcept override {
 		if (call_depth > 0) {
 			--call_depth;
+		}
+		if (call_depth == 0 && !waiting_calls.empty() && job_hooks.schedule) {
+			job_hooks.schedule();
 		}
 		if (moment == CallMoment::SETTLED) {
 			run_waiting_jobs();
@@ -1748,13 +1810,31 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		if (module_provider != nullptr && context != nullptr) {
 			module_provider->after_garbage_collection(context);
 		}
+		if (context != nullptr) {
+			godot_js_runtime_begin_young(context, &young_marker);
+		}
 		set_garbage_threshold();
+		heap_at_last_look = heap_after_collection;
 	}
 
 	void collect_garbage() {
 		finish_forced_collection();
 		JS_RunGC(runtime);
 		release_after_collection();
+	}
+
+	// The threshold stays: it counts from the last collection of everything.
+	void collect_young_garbage() {
+		const auto started = std::chrono::steady_clock::now();
+		godot_js_runtime_collect_young(context, &young_marker);
+		if (module_provider != nullptr) {
+			module_provider->after_garbage_collection(context);
+		}
+		heap_at_last_look = godot_js_runtime_heap_size(runtime);
+		++garbage_info.young_collections;
+		garbage_info.longest_young_microseconds = std::max(
+				garbage_info.longest_young_microseconds,
+				microseconds_since(started));
 	}
 
 	void collect_idle_garbage(
@@ -1774,13 +1854,26 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		if (module_provider != nullptr) {
 			module_provider->after_frame();
 		}
-		const std::size_t heap = godot_js_runtime_heap_size(runtime);
-		const std::size_t growth =
-				heap > heap_after_collection ? heap - heap_after_collection : 0;
-		const bool screen_is_still = now - screen_changed_at >= IDLE_TIME;
-		const bool javascript_is_quiet = now - javascript_ran_at >= IDLE_TIME;
-		if (!(screen_is_still && growth >= MINIMUM_IDLE_GARBAGE_BYTES) &&
-				!(javascript_is_quiet && growth >= garbage_growth_limit() / 2)) {
+		const auto growth_since = [this](std::size_t before) {
+			const std::size_t heap = godot_js_runtime_heap_size(runtime);
+			return heap > before ? heap - before : 0;
+		};
+		const auto screen_still = now - screen_changed_at;
+		const auto javascript_quiet = now - javascript_ran_at;
+		const std::size_t young = growth_since(heap_at_last_look);
+		if (young >= MAXIMUM_YOUNG_BYTES ||
+				(javascript_ran_at != now && young >= SPARE_FRAME_YOUNG_BYTES) ||
+				(screen_still >= IDLE_TIME && young >= MINIMUM_IDLE_GARBAGE_BYTES)) {
+			collect_young_garbage();
+			return;
+		}
+		// What is left are live objects and circles that became garbage later.
+		// On a screen that never stops moving the pause shows, so more of them
+		// have to be there.
+		const std::size_t growth = growth_since(heap_after_collection);
+		const std::size_t limit = garbage_growth_limit();
+		if (!(screen_still >= LONG_IDLE_TIME && growth >= limit / 4) &&
+				!(javascript_quiet >= LONG_IDLE_TIME && growth >= limit / 2)) {
 			return;
 		}
 		const auto started = std::chrono::steady_clock::now();
@@ -1788,10 +1881,7 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		++garbage_info.idle_collections;
 		garbage_info.longest_idle_microseconds = std::max(
 				garbage_info.longest_idle_microseconds,
-				static_cast<std::uint64_t>(
-						std::chrono::duration_cast<std::chrono::microseconds>(
-								std::chrono::steady_clock::now() - started)
-								.count()));
+				microseconds_since(started));
 	}
 
 	EvaluationResult pump_frame_jobs() {
@@ -1875,6 +1965,8 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 			commonjs_cache.clear();
 			source_maps.clear();
 			JS_SetContextOpaque(context, nullptr);
+			JS_FreeValue(context, young_marker);
+			young_marker = JS_UNDEFINED;
 			JS_FreeContext(context);
 			context = nullptr;
 		}
@@ -1953,7 +2045,8 @@ EvaluationResult RuntimeHost::validate_syntax(
 EvaluationResult RuntimeHost::compile_bytecode(
 		const std::string &source,
 		const std::string &path,
-		std::string &package) {
+		std::string &package,
+		const std::string &stand_in) {
 	return impl == nullptr
 			? EvaluationResult{
 				  false,
@@ -1961,7 +2054,7 @@ EvaluationResult RuntimeHost::compile_bytecode(
 				  JavaScriptException{ "RuntimeError", "Runtime host was moved", {}, {}, 0, 0, false },
 				  0,
 			  }
-			: impl->compile_bytecode(source, path, package);
+			: impl->compile_bytecode(source, path, package, stand_in);
 }
 
 EvaluationResult RuntimeHost::evaluate_module(const std::string &entry_path) {
@@ -2059,7 +2152,14 @@ JavaScriptCallBoundary *RuntimeHost::call_boundary() noexcept {
 
 void RuntimeHost::run_waiting_jobs() noexcept {
 	if (impl != nullptr) {
+		impl->run_waiting_calls();
 		impl->run_waiting_jobs();
+	}
+}
+
+void RuntimeHost::set_busy_listener(std::function<void()> listener) {
+	if (impl != nullptr) {
+		impl->busy_listener = std::move(listener);
 	}
 }
 

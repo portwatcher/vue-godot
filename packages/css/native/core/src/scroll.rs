@@ -91,6 +91,9 @@ pub struct Scrolling {
     pub grip: Option<Grip>,
     /// The host wants no scroll bars.
     pub no_bars: bool,
+    /// Positions that the script read since the last frame, and whether anything went on since then without it, see `glide`.
+    pub read: Vec<(NodeId, [f32; 2])>,
+    pub glided: bool,
 }
 
 pub struct Motion {

@@ -1,6 +1,8 @@
 #ifndef GODOT_JS_RUNTIME_CALL_BOUNDARY_HPP
 #define GODOT_JS_RUNTIME_CALL_BOUNDARY_HPP
 
+#include <functional>
+
 namespace godot_js_runtime {
 
 // What Godot does while it calls into JavaScript.
@@ -20,6 +22,11 @@ public:
 	virtual ~JavaScriptCallBoundary() = default;
 	virtual void enter_call() noexcept = 0;
 	virtual void leave_call(CallMoment moment) noexcept = 0;
+	// The busy listener runs, in the middle of a script (see
+	// RuntimeHost::set_busy_listener). No other JavaScript may run then: a
+	// call has to wait for the end of the script.
+	virtual bool calls_wait() const noexcept = 0;
+	virtual void postpone(std::function<void()> call) = 0;
 };
 
 // Marks one call from Godot into JavaScript (no-op without a boundary). It

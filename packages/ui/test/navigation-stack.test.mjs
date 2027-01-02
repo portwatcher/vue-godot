@@ -3,7 +3,7 @@ import test from 'node:test'
 import { box, drag, endTransition, h, mount, nextTick, settle, wait } from './setup.mjs'
 
 const { defineComponent, onActivated, onDeactivated, onMounted, onUnmounted, shallowReactive } = await import('vue')
-const { NavigationStack, usePageScope } = await import('../dist/index.js')
+const { afterInteractions, NavigationStack, usePageScope } = await import('../dist/index.js')
 
 async function stack(first, options = {}) {
   const log = []
@@ -40,32 +40,74 @@ async function stack(first, options = {}) {
 }
 const root = { key: '/a', root: true }
 
-test('a push slides first and makes the content of the page after that', async () => {
+test('a push slides in with the content of the page', async () => {
   const view = await stack(root)
   assert.deepEqual(view.log.splice(0), ['mounted /a', 'active /a', 'settled /a'])
   await view.go({ key: '/b' })
-  assert.equal(view.top().textContent, 'wait /b')
-  assert.match(view.top().style.transform, /translateX\(0(\.000)?%\)/)
-  assert.deepEqual(view.log.splice(0), ['covered /a'])
-  await view.end('wait /b')
   assert.equal(view.top().textContent, '/b true')
-  assert.deepEqual(view.log.splice(0), ['settled /b', 'mounted /b', 'active /b'])
+  assert.match(view.top().style.transform, /translateX\(0(\.000)?%\)/)
+  assert.deepEqual(view.log.splice(0), ['covered /a', 'mounted /b', 'active /b'])
+  await view.end('/b')
+  assert.deepEqual(view.log.splice(0), ['settled /b'])
   assert.deepEqual(view.errors, [])
 })
 
-test('a pop shows the page below as it was, and removes the top one after the slide', async () => {
+test('a page with a slow async setup shows the fallback after a moment', async () => {
+  let ready
+  const Slow = defineComponent({ async setup() { await new Promise((done) => (ready = done)); return () => h('p', 'here') } })
+  const view = await mount(() => h(NavigationStack, { entry: root }, { default: () => h(Slow), fallback: () => h('i', 'wait') }))
+  assert.equal(view.find('.vg-stack-page').textContent, '')
+  await wait(200)
+  assert.equal(view.find('.vg-stack-page').textContent, 'wait')
+  ready()
+  await settle()
+  assert.equal(view.find('.vg-stack-page').textContent, 'here')
+})
+
+test('a pop shows the page below as it was, and the page that it leaves comes back as it was', async () => {
   const view = await stack(root)
   await view.go({ key: '/b' })
-  await view.end('wait /b')
-  const below = view.all('.vg-stack-page')[0]
+  await view.end('/b')
+  const [below, left] = view.all('.vg-stack-page')
+  box(view.all('.vg-stack-scroller')[1], { scrollTop: 90, scrollHeight: 2000 })
   view.log.length = 0
   await view.go(root, 'pop')
   assert.equal(view.top(), below)
-  assert.equal(view.all('.vg-stack-page').length, 2)
   await view.end('/b')
-  assert.deepEqual([view.all('.vg-stack-page').length, view.top()], [1, below])
-  assert.deepEqual(view.log.filter((line) => /^(mounted|gone)/.test(line)), ['gone /b'])
+  assert.deepEqual(view.all('.vg-stack-page'), [below, left])
+  assert.ok(left.classList.contains('vg-stack-hidden'))
+  assert.deepEqual(view.log.filter((line) => /^(mounted|gone)/.test(line)), [])
   assert.ok(view.log.includes('active /a'))
+  await view.go({ key: '/b' }, 'push')
+  assert.equal(view.top(), left)
+  assert.equal(view.all('.vg-stack-scroller')[1].scrollTop, 0)
+  await view.end('/b')
+  assert.deepEqual(view.log.filter((line) => /^(mounted|gone)/.test(line)), [])
+})
+
+test('only some of the pages that the user left stay in memory', async () => {
+  const view = await stack(root, { keep: 1, animated: false })
+  for (const key of ['/b', '/d']) {
+    await view.go({ key }, 'push')
+    await settle()
+    await view.go(root, 'pop')
+    await settle()
+  }
+  assert.deepEqual(view.all('.vg-stack-page').map((page) => page.textContent), ['/a true', '/d false'])
+  assert.ok(view.log.includes('gone /b'))
+})
+
+test('work that can wait comes after the motion, one piece in each frame', async () => {
+  const view = await stack(root)
+  const done = []
+  await afterInteractions()
+  await view.go({ key: '/b' })
+  for (const name of ['one', 'two']) void afterInteractions().then(() => done.push(name))
+  await settle()
+  assert.deepEqual(done, [])
+  await view.end('/b')
+  await wait(60)
+  assert.deepEqual(done, ['one', 'two'])
 })
 
 test('pages of the tab bar change without a motion and stay', async () => {
@@ -82,7 +124,7 @@ test('pages of the tab bar change without a motion and stay', async () => {
 test('`replace` takes the place of the top page', async () => {
   const view = await stack(root)
   await view.go({ key: '/b' })
-  await view.end('wait /b')
+  await view.end('/b')
   await view.go({ key: '/d' }, 'replace')
   await settle()
   assert.deepEqual(view.all('.vg-stack-page').map((page) => page.textContent), ['/a false', '/d true'])
@@ -94,7 +136,7 @@ test('only the newest pages keep their content', async () => {
     await view.go({ key })
     await settle()
   }
-  assert.deepEqual(view.all('.vg-stack-page').map((page) => page.textContent), ['/a false', 'wait /b', '/d true'])
+  assert.deepEqual(view.all('.vg-stack-page').map((page) => page.textContent), ['/a false', '', '/d true'])
   await view.go({ key: '/b' })
   await settle()
   assert.equal(view.top().textContent, '/b true')
@@ -103,7 +145,7 @@ test('only the newest pages keep their content', async () => {
 test('a drag from the edge goes back, and a short one does not', async () => {
   const view = await stack(root, { edgeSwipe: true })
   await view.go({ key: '/b' })
-  await view.end('wait /b')
+  await view.end('/b')
   view.log.length = 0
   const edge = view.find('.vg-stack-edge')
   await drag(edge, [[2, 300], [20, 300], [30, 300], [30, 300]], 'pointercancel')
@@ -114,7 +156,7 @@ test('a drag from the edge goes back, and a short one does not', async () => {
   assert.ok(view.log.includes('back'))
   await view.go(root, 'pop')
   await settle()
-  assert.equal(view.all('.vg-stack-page').length, 1)
+  assert.equal(view.top().textContent, '/a true')
 })
 
 test('each page has its own box that scrolls, and the top one is that of the window', async () => {
@@ -123,7 +165,7 @@ test('each page has its own box that scrolls, and the top one is that of the win
   box(scroller, { scrollTop: 120, scrollHeight: 2000 })
   assert.equal(document.scrollingElement, scroller)
   await view.go({ key: '/b' })
-  await view.end('wait /b')
+  await view.end('/b')
   assert.notEqual(document.scrollingElement, scroller)
   assert.equal(scroller.scrollTop, 120)
   view.app.unmount()

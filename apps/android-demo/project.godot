@@ -34,6 +34,10 @@ window/frame_pacing/android/swappy_mode=0
 
 enabled=PackedStringArray("res://addons/vuegodot_android/plugin.cfg")
 
+[input_devices]
+
+buffering/agile_event_flushing=true
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"

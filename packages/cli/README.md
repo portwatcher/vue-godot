@@ -111,6 +111,10 @@ Godot then draws only when something changed. See
 [Draw Only What Changed](../../docs/performance.md#draw-only-what-changed) for
 the few apps that should turn it off.
 
+`input_devices/buffering/agile_event_flushing=true` lets a finger scroll a page on
+Android while a script works. See
+[Motion during a script](../../docs/css-engine.md#motion-during-a-script-works).
+
 It also selects the Compatibility renderer, which takes about a third of the memory
 of Forward+. Compatibility has no compute shaders, no HDR or MSAA for 2D, and none
 of the large 3D effects, such as volumetric fog, global illumination in real time,

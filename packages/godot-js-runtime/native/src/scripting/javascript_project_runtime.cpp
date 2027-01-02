@@ -307,6 +307,7 @@ struct JavaScriptProjectRuntime::Impl {
 	bool first_module_evaluation_recorded = false;
 	bool stopping = false;
 	bool jobs_scheduled = false;
+	std::vector<godot::Callable> busy_listeners;
 
 	// Godot frees scripts and nodes on any thread. The tables above and QuickJS
 	// belong to the owner thread, so another thread only leaves a note here.
@@ -478,10 +479,29 @@ struct JavaScriptProjectRuntime::Impl {
 					report("<project>", "Promise job drain", evaluation_error(result));
 				},
 		});
+		listen_while_busy();
 		godot::UtilityFunctions::print(
 				"[godot-js-runtime] PROJECT_RUNTIME_STARTED live=",
 				static_cast<int64_t>(RuntimeHost::live_runtime_count()));
 		return true;
+	}
+
+	void listen_while_busy() {
+		if (host == nullptr) {
+			return;
+		}
+		if (busy_listeners.empty()) {
+			host->set_busy_listener({});
+			return;
+		}
+		host->set_busy_listener([this] {
+			for (std::size_t index = 0; index < busy_listeners.size(); ++index) {
+				const godot::Callable listener = busy_listeners[index];
+				if (listener.is_valid()) {
+					listener.call();
+				}
+			}
+		});
 	}
 
 	void free_value(JSValue &value) {
@@ -1064,6 +1084,32 @@ struct JavaScriptProjectRuntime::Impl {
 			error.error = GDEXTENSION_CALL_ERROR_INSTANCE_IS_NULL;
 			return false;
 		}
+		if (host->call_boundary()->calls_wait()) {
+			std::vector<godot::Variant> values;
+			for (int index = 0; index < argument_count; ++index) {
+				values.push_back(*arguments[index]);
+			}
+			host->call_boundary()->postpone(
+					[this, target = &instance, owner = instance.owner_id(), method, values = std::move(values)] {
+						if (instances.find(target) == instances.end() || target->owner_id() != owner) {
+							return;
+						}
+						std::vector<const godot::Variant *> pointers;
+						for (const godot::Variant &value : values) {
+							pointers.push_back(&value);
+						}
+						godot::Variant ignored;
+						GDExtensionCallError call_error{};
+						call_method(
+								*target,
+								method,
+								pointers.data(),
+								static_cast<int>(pointers.size()),
+								ignored,
+								call_error);
+					});
+			return true;
+		}
 		const std::string method_name = standard_string(method);
 		const JavaScriptCallScope call_scope(host->call_boundary(), CallMoment::ENGINE_WORK);
 		std::string conversion_error;
@@ -1556,6 +1602,32 @@ std::uint64_t JavaScriptProjectRuntime::initialization_time_microseconds() const
 
 std::uint64_t JavaScriptProjectRuntime::first_module_evaluation_time_microseconds() const {
 	return impl == nullptr ? 0 : impl->first_module_evaluation_time_microseconds;
+}
+
+void JavaScriptProjectRuntime::add_busy_listener(const godot::Callable &listener) {
+	if (impl == nullptr) {
+		return;
+	}
+	remove_busy_listener(listener);
+	impl->busy_listeners.push_back(listener);
+	impl->listen_while_busy();
+}
+
+void JavaScriptProjectRuntime::remove_busy_listener(const godot::Callable &listener) {
+	if (impl == nullptr) {
+		return;
+	}
+	// Those of objects that are gone leave too.
+	std::vector<godot::Callable> &listeners = impl->busy_listeners;
+	listeners.erase(
+			std::remove_if(
+					listeners.begin(),
+					listeners.end(),
+					[&listener](const godot::Callable &other) {
+						return other == listener || !other.is_valid();
+					}),
+			listeners.end());
+	impl->listen_while_busy();
 }
 
 void JavaScriptProjectRuntime::collect_garbage() {

@@ -1495,6 +1495,24 @@ test('GodotRequest normalizes init and exposes body helpers', async () => {
   assert.throws(() => request.clone(), /already been consumed/)
 })
 
+test('a text body reads as the specification says', async () => {
+  const response = new GodotResponse('\uFEFFa\uD800b\u{1F600}', {
+    headers: { 'content-type': 'text/x' },
+  })
+  const copies = [response.clone(), response.clone(), response.clone()]
+  assert.equal(await response.text(), 'a\uFFFDb\u{1F600}')
+  await assert.rejects(response.text(), /already been consumed/)
+  assert.equal(response.bodyUsed, true)
+  const bytes = new TextEncoder().encode('\uFEFFa\uFFFDb\u{1F600}')
+  assert.deepEqual([...(await copies[0].bytes())], [...bytes])
+  assert.equal(copies[1].headers.get('content-type'), 'text/x')
+  const { value } = await copies[1].body.getReader().read()
+  assert.deepEqual([...value], [...bytes])
+  assert.equal(copies[2].bodyUsed, false)
+  copies[2].headers.delete('content-type')
+  assert.equal(copies[2].clone().headers.get('content-type'), null)
+})
+
 test('GodotRequest clones request bodies before consumption', async () => {
   const original = new GodotRequest('https://example.com/upload', {
     method: 'PUT',

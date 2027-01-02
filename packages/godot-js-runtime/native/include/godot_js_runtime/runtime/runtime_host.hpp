@@ -34,7 +34,10 @@ struct GarbageCollectionInfo {
 	std::size_t heap_bytes = 0;
 	// The heap size at which a collection interrupts JavaScript.
 	std::size_t threshold_bytes = 0;
-	// Collections in idle time, and the longest of them.
+	// Collections of the new objects between two frames, and the longest.
+	std::uint64_t young_collections = 0;
+	std::uint64_t longest_young_microseconds = 0;
+	// Collections of the whole heap in idle time, and the longest.
 	std::uint64_t idle_collections = 0;
 	std::uint64_t longest_idle_microseconds = 0;
 	// Collections that interrupted JavaScript. Several inside one call count
@@ -95,11 +98,13 @@ public:
 			const std::string &source_path,
 			bool module);
 	// Compiles a CommonJS bundle for the resource `path` into the contents of
-	// its bytecode file (see bytecode_package.hpp).
+	// its bytecode file (see bytecode_package.hpp). An app that has another
+	// text than `source` at `path` gives that text as `stand_in`.
 	EvaluationResult compile_bytecode(
 			const std::string &source,
 			const std::string &path,
-			std::string &package);
+			std::string &package,
+			const std::string &stand_in = {});
 	EvaluationResult evaluate_module(const std::string &entry_path);
 	EvaluationResult evaluate_commonjs(const std::string &entry_path);
 	EvaluationResult evaluate_module_default(
@@ -123,6 +128,11 @@ public:
 	JavaScriptCallBoundary *call_boundary() noexcept;
 	void set_promise_job_hooks(PromiseJobHooks hooks);
 	void run_waiting_jobs() noexcept;
+	// Called about every interrupt_interval_milliseconds while JavaScript
+	// runs, in the middle of it. Its time does not count toward the
+	// execution limit, and calls into JavaScript wait until the script has
+	// ended. An empty function takes it away.
+	void set_busy_listener(std::function<void()> listener);
 	std::vector<std::string> consume_changed_resource_module_paths();
 
 	void request_interrupt();

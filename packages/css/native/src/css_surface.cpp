@@ -4,6 +4,7 @@
 #include <godot_cpp/classes/color_picker.hpp>
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/input.hpp>
 #include <godot_cpp/classes/input_event_key.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
 #include <godot_cpp/classes/input_event_mouse_motion.hpp>
@@ -16,6 +17,10 @@
 #include <godot_cpp/classes/text_server_manager.hpp>
 #include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/core/class_db.hpp>
+
+#ifdef ANDROID_ENABLED
+#include <EGL/egl.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -45,6 +50,9 @@ constexpr float WHEEL_STEP = 64.0f; // Chrome takes the way of the system there,
 #else
 constexpr float WHEEL_STEP = 100.0f;
 #endif
+/// Milliseconds between two pictures while a script runs: a little less than a frame, because a screen with 60 pictures a second
+/// is the one that waits for the script, and not the script for the screen.
+constexpr double GLIDE_EVERY = 15.0;
 /// Meta data of a gesture that the window has given before.
 constexpr const char *GIVEN_BEFORE = "_vuegodot_given_before";
 constexpr float PI = 3.14159265f;
@@ -1133,10 +1141,74 @@ void CssSurface::sweep(bool everything) {
 }
 
 void CssSurface::work_after_draw() {
+	if (gliding) {
+		// The script still waits for its turn, so this does too.
+		RenderingServer::get_singleton()->connect("frame_post_draw", Callable(this, "_work_after_draw"), CONNECT_ONE_SHOT);
+		return;
+	}
 	work_queued = false;
 	paint_late();
 	ask_for_backdrops();
 	sweep();
+}
+
+void CssSurface::godot_draws() {
+	if (!gliding) {
+		drawn_in = Engine::get_singleton()->get_process_frames();
+	}
+}
+
+/// Draws and shows a picture in the middle of a frame.
+void CssSurface::show_now() {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	rs->force_draw(true, 0.0);
+#ifdef ANDROID_ENABLED
+	if (rs->get_current_rendering_method() == "gl_compatibility") {
+		// The view of Android shows a picture only after the frame of Godot.
+		eglSwapBuffers(eglGetCurrentDisplay(), eglGetCurrentSurface(EGL_DRAW));
+	}
+#endif
+	// What is in the buffer now can be any older picture, and the view will show it after this frame. So Godot draws again, which
+	// in its low processor mode takes a change.
+	rs->canvas_item_set_light_mask(get_canvas_item(), get_light_mask());
+}
+
+/// Whether `show_now` can show a picture before the frame ends.
+bool CssSurface::can_show_now() const {
+#ifdef WEB_ENABLED
+	return false; // A browser shows nothing before the script ends.
+#elif defined(IOS_ENABLED)
+	// With OpenGL the view of Godot shows its picture itself, after the frame.
+	return RenderingServer::get_singleton()->get_current_rendering_method() != "gl_compatibility";
+#else
+	return true;
+#endif
+}
+
+void CssSurface::glide() {
+	const double time = now();
+	if (gliding || time - frame_at < GLIDE_EVERY || !is_visible_in_tree() || vgcss_is_draft(engine)) {
+		return;
+	}
+	if (drawn_in == Engine::get_singleton()->get_process_frames() || !can_show_now()) {
+		return;
+	}
+	gliding = true;
+	const bool news = std::exchange(changed, changed && !glided);
+	if (pumping == 0) {
+		// Android adds to this queue while the script runs, see `input_devices/buffering/agile_event_flushing`.
+		Input::get_singleton()->flush_buffered_events();
+	}
+	vgcss_glide(engine, time);
+	if (changed) {
+		flush_shapes();
+		place_slots();
+		show_now();
+		frame_at = now();
+		glided = true;
+	}
+	changed = changed || news;
+	gliding = false;
 }
 
 /// Draws the rest of a long page, which does not show, so that a scroll finds it ready.
@@ -1582,8 +1654,12 @@ Array CssSurface::get_accessibility_tree() {
 
 /// Sends the waiting events. A listener can call every method of this class.
 void CssSurface::pump() {
+	if (gliding) {
+		return;
+	}
 	const uint8_t *data;
 	size_t length;
+	pumping++;
 	follow_typing();
 	while (vgcss_next_event(engine, &data, &length)) {
 		// A listener can take itself off, so the call holds its own reference.
@@ -1596,6 +1672,7 @@ void CssSurface::pump() {
 		follow_typing();
 	}
 	follow_typing();
+	pumping--;
 	queue_render();
 }
 
@@ -1913,6 +1990,7 @@ void CssSurface::_notification(int what) {
 		case NOTIFICATION_ENTER_TREE:
 			set_process_internal(true);
 			watch_gestures(true);
+			RenderingServer::get_singleton()->connect("frame_pre_draw", Callable(this, "_godot_draws"));
 			break;
 		case NOTIFICATION_READY:
 			// Godot turns it on for each class that has `_input`.
@@ -1927,7 +2005,9 @@ void CssSurface::_notification(int what) {
 			set_process_input(dropped != 0);
 			break;
 		case NOTIFICATION_INTERNAL_PROCESS:
-			vgcss_frame(engine, now());
+			frame_at = now();
+			glided = false;
+			vgcss_frame(engine, frame_at);
 			pump();
 			make_blurs();
 			tell_changes();
@@ -1948,6 +2028,7 @@ void CssSurface::_notification(int what) {
 		case NOTIFICATION_EXIT_TREE:
 			if (what == NOTIFICATION_EXIT_TREE) {
 				watch_gestures(false);
+				RenderingServer::get_singleton()->disconnect("frame_pre_draw", Callable(this, "_godot_draws"));
 				// Godot has taken the elements out with that of the node.
 				semantics.forget();
 				telling = false;
@@ -2517,6 +2598,7 @@ void CssSurface::_bind_methods() {
 	// one of `callable_mp` reads that from the freed surface (godot-cpp, also its `master` of December 2026).
 	ClassDB::bind_method(D_METHOD("_work_after_draw"), &CssSurface::work_after_draw);
 	ClassDB::bind_method(D_METHOD("_watch_gesture", "event"), &CssSurface::watch_gesture);
+	ClassDB::bind_method(D_METHOD("_godot_draws"), &CssSurface::godot_draws);
 	ClassDB::bind_method(D_METHOD("add_font", "family", "data", "unicode_range"), &CssSurface::add_font, DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("warm_fonts", "languages"), &CssSurface::warm_fonts);
 	ClassDB::bind_method(D_METHOD("load_table", "table", "user_agent"), &CssSurface::load_table);
@@ -2524,6 +2606,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_environment", "viewport", "dark", "reduced_motion", "hover"), &CssSurface::set_environment);
 	ClassDB::bind_method(D_METHOD("set_scrollbars", "shows"), &CssSurface::set_scrollbars);
 	ClassDB::bind_method(D_METHOD("set_screen", "pixel_ratio", "safe_area"), &CssSurface::set_screen);
+	ClassDB::bind_method(D_METHOD("glide"), &CssSurface::glide);
 	ClassDB::bind_method(D_METHOD("apply", "numbers", "texts"), &CssSurface::apply);
 	ClassDB::bind_method(D_METHOD("restyle"), &CssSurface::restyle);
 	ClassDB::bind_method(D_METHOD("update_layout"), &CssSurface::update_layout);
