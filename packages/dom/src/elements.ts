@@ -697,6 +697,9 @@ export class HTMLSelectElement extends FormControl {
   declare multiple: boolean
   private line: NodeId = 0
   private shown = ''
+  /** Every label, because the widest one gives the control its width. */
+  private others: NodeId = 0
+  private wide = ''
   private list: Overlay | null = null
   private readonly words = new TypeAhead()
 
@@ -796,21 +799,35 @@ export class HTMLSelectElement extends FormControl {
     this.line = bridge.allocateInner(this)
     bridge.batch.createText(this.line, this.shown)
     bridge.batch.insert(this.line, this._id)
+    this.widen(bridge)
   }
   private text(): string {
     return this.selectedOptions.map((option) => option.label).join(', ')
   }
+  private widen(bridge: Bridge): void {
+    const wide = this.options.map((option) => option.label).join('\n')
+    if (this.others) {
+      if (wide !== this.wide) bridge.batch.setText(this.others, wide)
+    } else if (wide !== this.shown) {
+      this.others = bridge.allocateInner(this)
+      bridge.batch.createText(this.others, wide)
+      bridge.batch.insert(this.others, this._id)
+    }
+    this.wide = wide
+  }
   private writeLine(): void {
     if (!this.line) return
     this._check()
+    const { _bridge: bridge } = this.ownerDocument
     const text = this.text()
-    if (text !== this.shown) this.ownerDocument._bridge.batch.setText(this.line, (this.shown = text))
+    if (text !== this.shown) bridge.batch.setText(this.line, (this.shown = text))
+    this.widen(bridge)
   }
   override _released(): void {
     super._released()
     this.list?.close()
-    if (this.line) this.ownerDocument._bridge.releaseInner(this.line)
-    this.line = 0
+    for (const node of [this.line, this.others]) if (node) this.ownerDocument._bridge.releaseInner(node)
+    this.line = this.others = 0
   }
 }
 

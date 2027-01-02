@@ -76,7 +76,7 @@ test('v-model on every kind of control', async () => {
   const [area, select] = [root.querySelector('textarea'), root.querySelector('select')]
   assert.equal(host.getTextState(text._id).value, 'a')
   assert.equal(host.getTextState(area._id).value, 'b')
-  assert.equal(host.dump(select._id), '<select>two!</select>')
+  assert.equal(host.dump(select._id), '<select>two!one!\ntwo!</select>')
   host.type(text._id, ' c ')
   host.type(area._id, 'd')
   host.type(number._id, '42')
@@ -90,7 +90,7 @@ test('v-model on every kind of control', async () => {
   await nextTick()
   await inStep(assert)
   assert.equal(host.getTextState(text._id).value, 'script')
-  assert.equal(host.dump(select._id), '<select>two!</select>')
+  assert.equal(host.dump(select._id), '<select>two!one!\ntwo!</select>')
 })
 
 test('v-model hears Cut and Paste of the context menu, and v-model.lazy when the focus leaves', async () => {

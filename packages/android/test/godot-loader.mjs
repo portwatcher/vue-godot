@@ -59,6 +59,7 @@ export function resetGodot() {
 }
 resetGodot()
 
+export const ClassDB = { class_exists: () => true }
 export class Engine {
   static has_singleton(name) { return name in state.singletons }
   static get_singleton(name) { return state.singletons[name] }

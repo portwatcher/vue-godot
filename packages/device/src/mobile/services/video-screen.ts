@@ -1,4 +1,4 @@
-import { ColorRect, Control, Engine, ExternalTexture, RenderingServer, SceneTree, Shader, ShaderMaterial, SubViewport, Vector2, Vector2i, Vector4 } from 'godot'
+import { ClassDB, ColorRect, Control, Engine, ExternalTexture, RenderingServer, SceneTree, Shader, ShaderMaterial, SubViewport, Vector2, Vector2i, Vector4 } from 'godot'
 import type { RID, Texture2D } from 'godot'
 import type { NativeVideoFrame } from '../native/bridge.js'
 
@@ -69,7 +69,8 @@ export class VideoScreen {
     const tree: unknown = Engine.get_main_loop()
     if (!(tree instanceof SceneTree)) throw new Error('A video needs a SceneTree as the main loop.')
     const viewport = new SubViewport()
-    viewport.disable_3d = true
+    // An engine without 3D has no such property.
+    if (ClassDB.class_exists('Node3D')) viewport.disable_3d = true
     viewport.gui_disable_input = true
     viewport.render_target_clear_mode = SubViewport.ClearMode.CLEAR_MODE_NEVER
     viewport.render_target_update_mode = SubViewport.UpdateMode.UPDATE_DISABLED

@@ -101,7 +101,7 @@ props! {
     OverscrollBehavior = "overscroll-behavior", OverscrollBehaviorX = "overscroll-behavior-x" | "overscroll-behavior-inline",
     OverscrollBehaviorY = "overscroll-behavior-y" | "overscroll-behavior-block",
     ScrollSnapType = "scroll-snap-type", ScrollSnapAlign = "scroll-snap-align", ScrollSnapStop = "scroll-snap-stop",
-    ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color",
+    ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color", AccentColor = "accent-color",
     TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break", LineBreak = "line-break",
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
     TextDecorationLine = "text-decoration-line", TextDecorationColor = "text-decoration-color",
@@ -272,6 +272,8 @@ pub struct Text {
     pub select: u8,
     /// `None` is `auto`: the text colour.
     pub caret: Option<Rgba>,
+    /// `None` is `auto`: the blue of browsers.
+    pub accent: Option<Rgba>,
     /// `scrollbar-color`, the thumb and the track. As written, because `currentcolor` in it is the colour of each element that
     /// inherits it.
     pub bar_color: Option<Rc<[Tok; 2]>>,
@@ -527,6 +529,7 @@ impl Style {
             && self.floats == other.floats
             && self.container == other.container
             && self.ellipsis == other.ellipsis
+            && self.plain == other.plain
             && self.line_clamp == other.line_clamp
             && self.vertical_align == other.vertical_align
             && self.content == other.content
@@ -594,6 +597,7 @@ pub fn initial_text() -> Text {
         cursor: 0,
         select: 0,
         caret: None,
+        accent: None,
         bar_color: None,
         scheme: Scheme::Normal,
         underline_offset: None,
@@ -1383,6 +1387,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::ObjectPosition => fields!(fit_at),
         Prop::Transition | Prop::Animation | Prop::TransitionProperty | Prop::AnimationName => fields!(motion),
         Prop::CaretColor => fields!(text.caret),
+        Prop::AccentColor => fields!(text.accent),
         Prop::ScrollbarColor => fields!(text.bar_color),
         Prop::ScrollbarWidth => fields!(bar_width),
         Prop::ColorScheme => fields!(text.scheme),
@@ -1401,7 +1406,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
             | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak | Prop::LineBreak
-            | Prop::Visibility | Prop::PointerEvents | Prop::UserSelect | Prop::Cursor | Prop::CaretColor | Prop::ScrollbarColor
+            | Prop::Visibility | Prop::PointerEvents | Prop::UserSelect | Prop::Cursor | Prop::CaretColor | Prop::AccentColor | Prop::ScrollbarColor
             | Prop::ColorScheme | Prop::UnderlineOffset | Prop::TextShadow
             | Prop::ListStyle | Prop::ListStyleType | Prop::ListStylePosition);
         match &**w {
@@ -2034,6 +2039,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::ScrollBehavior => s.smooth_scroll = word(Some(first)) == "smooth",
         Prop::CaretColor => s.text.caret = if word(Some(first)) == "auto" { None } else { Some(paint(first)?) },
+        Prop::AccentColor => s.text.accent = if word(Some(first)) == "auto" { None } else { Some(paint(first)?) },
         Prop::ScrollbarColor => {
             s.text.bar_color = match toks {
                 [Tok::Ident(name)] if &**name == "auto" => None,

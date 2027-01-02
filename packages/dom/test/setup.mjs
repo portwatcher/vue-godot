@@ -12,12 +12,17 @@ export const ENVIRONMENT = {
 }
 document.attach(host, ENVIRONMENT)
 
+/** The chosen label, and every label in a second text when the first one does not say the width. */
+const selectText = (select) => {
+  const labels = (options, sign) => options.map((option) => option.label).join(sign)
+  return labels(select.selectedOptions, ', ') + (select.others ? labels(select.options, '\n') : '')
+}
 /** The document as text in the format of `host.dump()`. */
 export function expected(node = document.documentElement) {
   if (node.nodeType === 3) return node.data
   if (node.nodeType === 8 || node._hidden) return ''
   const attributes = node.attributes.map(({ name, value }) => ` ${name}="${value}"`).join('')
-  const inner = node.localName === 'select' ? node.selectedOptions.map((o) => o.label).join(', ') : ['textarea', 'iframe'].includes(node.localName) ? '' : node.childNodes.map(expected).join('')
+  const inner = node.localName === 'select' ? selectText(node) : ['textarea', 'iframe'].includes(node.localName) ? '' : node.childNodes.map(expected).join('')
   return `<${node.localName}${attributes}>${inner}</${node.localName}>`
 }
 

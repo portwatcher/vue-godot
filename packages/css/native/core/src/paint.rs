@@ -265,7 +265,7 @@ impl Engine {
             } else if is_input && !self.is_multiline(node) {
                 self.content_box(node)
             } else if is_select {
-                let [x, _, width, _] = self.content_box(node);
+                let [x, _, width, _] = self.value_box(node);
                 [x, top, width, (size[1] - top - bottom).max(0.0)]
             } else {
                 [left, top, (size[0] - left - right).max(0.0), (size[1] - top - bottom).max(0.0)]
@@ -568,6 +568,7 @@ impl Engine {
             self.draw_marker(node, over, baseline);
         }
         self.draw_parts(node, over, size);
+        self.draw_look(node, over, size);
         self.draw_lines(node, over, place);
         self.draw_page_caret(node, over);
         self.draw_control(node, over);
@@ -997,11 +998,8 @@ impl Engine {
                     self.host.draw_box(item, &dot);
                 }
                 Mark::Strip(line) => {
-                    let (points, tones): (Vec<_>, Vec<_>) = dashes::strip(&line, width, 1.0 / self.pixel_ratio)
-                        .into_iter()
-                        .map(|(p, alpha)| ([at[0] + p[0], at[1] + p[1]], Rgba { a: color.a * alpha, ..color }))
-                        .unzip();
-                    self.host.draw_mesh(item, &points, &tones);
+                    let line: Vec<_> = line.into_iter().map(|p| [at[0] + p[0], at[1] + p[1]]).collect();
+                    self.draw_strip(item, &line, width, color);
                 }
             }
         }

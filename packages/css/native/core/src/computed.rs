@@ -444,6 +444,7 @@ impl Engine {
             Prop::ScrollSnapStop => if s.snap_stop { "always".into() } else { "normal".into() },
             Prop::ScrollBehavior => if s.smooth_scroll { "smooth".into() } else { "auto".into() },
             Prop::CaretColor => rgb(s.text.caret.unwrap_or(s.text.color)),
+            Prop::AccentColor => s.text.accent.map_or_else(|| "auto".into(), rgb),
             Prop::ObjectFit => match s.fit {
                 Fit::Fill => "fill",
                 Fit::Contain => "contain",

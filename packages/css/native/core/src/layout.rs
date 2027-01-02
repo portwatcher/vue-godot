@@ -15,10 +15,10 @@ use taffy::tree::{
     AxisStaticEdge, AxisStaticPosition, Cache, Layout, LayoutInput, LayoutOutput, NodeId as TId, OofCandidate, OofCandidates, OofPositioningArea, RequestedAxis,
     RunMode, SizingMode,
 };
-use taffy::style::Position;
+use taffy::style::{Direction, Position};
 use taffy::{
     compute_block_layout, compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout,
-    compute_leaf_layout, compute_oof_layout, compute_root_layout,
+    compute_leaf_layout, compute_oof_layout, compute_root_layout, BlockContext,
 };
 
 #[derive(Default)]
@@ -311,6 +311,17 @@ impl Engine {
         self.nodes[atom as usize].style.outer == crate::style::Outer::Block
     }
 
+    /// Where a block in a line begins. `text-align` does not move it, and margins of `auto` share the free space.
+    fn block_start(&self, atom: NodeId, direction: Direction, free: f32) -> f32 {
+        let margin = &self.nodes[atom as usize].style.layout.margin;
+        match (margin.left.is_auto(), margin.right.is_auto()) {
+            (true, true) => free / 2.0,
+            (true, false) => free,
+            (false, false) if direction == Direction::Rtl => free,
+            _ => 0.0,
+        }
+    }
+
     fn gather_node(&mut self, owner: NodeId, node: NodeId, own_text: bool, within: u32, ifc: &mut Ifc, boxes: &mut Vec<NodeId>, space: &mut bool) {
         // The text of the item is already at the end of `ifc.text`.
         let push = |ifc: &mut Ifc, within: u32, item: Item, edge: f32| {
@@ -516,6 +527,12 @@ impl Engine {
         // Chrome floors the half leading above the text.
         let above = ascent + ((height - ascent - descent) / 2.0 * ratio + 0.001).floor() / ratio;
         (above, height - above, ascent, descent)
+    }
+
+    /// The same for the value of a control. The arrow of a `<select>` comes with the line height of the font, as in browsers.
+    pub fn value_extent(&mut self, node: NodeId, style: &Style) -> (f32, f32, f32, f32) {
+        let (above, below, ascent, descent) = self.text_extent(style);
+        if self.has_arrow(node, style) { (ascent, descent, ascent, descent) } else { (above, below, ascent, descent) }
     }
 
     /// Shapes the text if something changed. The boxes in the lines depend on the width of the lines.
@@ -763,6 +780,9 @@ impl Engine {
     fn atom_size(&mut self, child: NodeId, room: AvailableSpace, tall: Option<f32>) -> Size<f32> {
         let line = room.into_option();
         let margin = self.margins(child, line.unwrap_or(0.0));
+        if let Some(width) = Some(room).filter(|r| *r == AvailableSpace::MinContent).and_then(|_| self.pressed_width(child)) {
+            return Size { width: width + margin.left + margin.right, height: 0.0 };
+        }
         let inputs = |width: Option<f32>, space: AvailableSpace| LayoutInput {
             run_mode: RunMode::ComputeSize,
             sizing_mode: SizingMode::InherentSize,
@@ -805,6 +825,24 @@ impl Engine {
             }
         }
         Size { width: out.width + margin.left + margin.right, height: out.height + margin.top + margin.bottom }
+    }
+
+    /// What a control or a picture with a width in percent adds to the narrowest line: the percentage counts as 0 there.
+    /// Browsers look at `max-width` only for pictures.
+    fn pressed_width(&self, node: NodeId) -> Option<f32> {
+        let slot = &self.nodes[node as usize];
+        let style = &slot.style.layout;
+        let limited = slot.control.is_none() && style.max_size.width.into_raw().uses_percentage();
+        if !style.item_is_compressible_replaced || !(limited || style.size.width.into_raw().uses_percentage()) {
+            return None;
+        }
+        let calcs = self.calcs.borrow();
+        let calc = |h: CalcHandle, b: f32| calcs.resolve(h, b);
+        let edges = edges(style, Some(0.0), calc).width;
+        let more = if style.box_sizing == BoxSizing::ContentBox { edges } else { 0.0 };
+        let side = |v: LengthPercentageAuto| v.resolve_to_option(0.0, calc).map(|v| v + more);
+        let width = [style.size.width.maybe_resolve(Some(0.0), calc).map(|v| v + more), side(style.max_size.width)].into_iter().flatten().fold(f32::INFINITY, f32::min);
+        Some(width.max(side(style.min_size.width).unwrap_or(0.0)).max(edges))
     }
 
     fn margins(&self, node: NodeId, basis: f32) -> Rect<f32> {
@@ -961,7 +999,7 @@ impl Engine {
         if self.shows_value(atom) && !self.is_multiline(atom) {
             // The text of a control with one line stands on the line around it.
             let style = self.nodes[atom as usize].style.clone();
-            let (above, below, ..) = self.text_extent(&style);
+            let (above, below, ..) = self.value_extent(atom, &style);
             let (margin, edges) = (self.margins(atom, line), self.edges(&style, line));
             let (top, bottom) = (margin.top + edges.top, margin.bottom + edges.bottom);
             return top + ((size.height - top - bottom - above - below) / 2.0).round() + above;
@@ -1290,6 +1328,9 @@ impl Engine {
                             _ => self.atom_extent(atom, size, style, content).map_or(0.0, |e| e.0),
                         };
                         let [dx, dy] = self.relative_shift(atom, content);
+                        if self.is_block_in_line(atom) {
+                            x = left + self.block_start(atom, style.layout.direction, (content - size.width).max(0.0));
+                        }
                         let mut inner = self.place_atom(atom, size, x + dx, baseline - above + dy, seg.run, content);
                         output.oof_candidates.append(&mut inner);
                     }
@@ -1369,7 +1410,7 @@ impl Engine {
         let align = slot.style.text.align;
         // An anonymous box has no direction of its own.
         let block = if slot.kind == Kind::Anonymous { slot.box_parent } else { node };
-        let rtl = self.nodes[block as usize].style.layout.direction == taffy::style::Direction::Rtl;
+        let rtl = self.nodes[block as usize].style.layout.direction == Direction::Rtl;
         let start_of = |line: usize| left + align.shift(content - lines.get(line).map_or(0.0, |l| l.width));
         let top_of = |line: usize| top + lines[..line].iter().map(|l| l.ascent + l.descent).sum::<f32>();
         let spot = |&(outside, before): &(NodeId, u32)| {
@@ -1488,8 +1529,9 @@ impl Engine {
                 Size { width: (style.text.size * 0.6 * columns).round(), height: (above + below) * rows }
             }
             "select" => {
-                let (above, below, ..) = self.text_extent(&style);
-                Size { width: self.widest_option(node, &style), height: above + below }
+                let (above, below, ..) = self.value_extent(node, &style);
+                let [top, right, bottom, left] = self.arrow_room(node, &style);
+                Size { width: self.widest_option(node, &style) + left + right, height: above + below + top + bottom }
             }
             "img" => Size::ZERO,
             "svg" => {
@@ -1829,9 +1871,21 @@ impl taffy::LayoutPartialTree for Engine {
         self.state_mut(node).layout = *layout;
     }
 
-    fn compute_child_layout(&mut self, node: TId, mut inputs: LayoutInput) -> LayoutOutput {
+    fn compute_child_layout(&mut self, node: TId, inputs: LayoutInput) -> LayoutOutput {
+        self.layout_box(node, inputs, None)
+    }
+}
+
+impl Engine {
+    /// `flow` is the block formatting context of the parent, for a block box that takes part in it. Margins collapse
+    /// through an empty box only there.
+    fn layout_box(&mut self, node: TId, mut inputs: LayoutInput, flow: Option<&mut BlockContext<'_>>) -> LayoutOutput {
         if self.stack.abs_diff(stack_address()) > LAYOUT_STACK {
             return LayoutOutput::HIDDEN;
+        }
+        // Taffy tells the size of a box with a fixed height at once, without its margins. Those of an empty box collapse.
+        if flow.is_some() && inputs.run_mode == RunMode::ComputeSize && self.box_style(usize::from(node)).size.height == Dimension::length(0.0) {
+            inputs.run_mode = RunMode::PerformLayout;
         }
         // CSS has one content height, not a smallest and a largest one. For the smallest one Taffy gives no height
         // to the rows of clipped grid items.
@@ -1874,7 +1928,7 @@ impl taffy::LayoutPartialTree for Engine {
                 match slot.style.layout.display {
                     Display::Flex => tree.layout_flex(node, inputs),
                     Display::Grid => compute_grid_layout(tree, node, inputs),
-                    _ => compute_block_layout(tree, node, inputs, None),
+                    _ => compute_block_layout(tree, node, inputs, flow),
                 }
             };
             let legend = tree.state(node).legend;
@@ -1948,5 +2002,8 @@ impl taffy::LayoutBlockContainer for Engine {
     }
     fn get_block_child_style(&self, node: TId) -> &TStyle<Ident> {
         self.box_style(usize::from(node))
+    }
+    fn compute_block_child_layout(&mut self, node: TId, inputs: LayoutInput, flow: Option<&mut BlockContext<'_>>) -> LayoutOutput {
+        self.layout_box(node, inputs, flow)
     }
 }

@@ -6,6 +6,7 @@ use crate::edit::Control;
 use crate::host::Host;
 use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
+use crate::looks::TOGGLE_SIZE;
 use crate::motion::Effects;
 use crate::paint::LateBoxes;
 use crate::places::{Places, RuleSet};
@@ -19,7 +20,7 @@ use crate::value::{self, Rgba, Tok, Toks, Unit};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use taffy::style::{Display, LengthPercentageAuto};
+use taffy::style::{Dimension, Display, LengthPercentageAuto, Style as TStyle};
 
 pub struct Node {
     /// Id that the renderer uses; 0 for boxes that the engine made.
@@ -916,6 +917,7 @@ impl Engine {
             *flags = if plain { *flags & !flag::REPLACED } else { *flags | flag::REPLACED };
             self.mark(node, flag::STYLE);
             self.dirty_boxes(node);
+            self.redraw(node);
         }
         if self.is_drawing(node) {
             self.mark(node, flag::STYLE);
@@ -950,6 +952,7 @@ impl Engine {
             element.state = next;
         }
         self.invalidate(node, reached | self.reach_of_states(node, old ^ next));
+        self.follow_look(node, old ^ next);
     }
 
     fn invalidate(&mut self, node: NodeId, reached: u8) {
@@ -1517,8 +1520,22 @@ impl Engine {
         if pseudo == 0 && control && parent.layout.display == Display::Flex && style.layout.min_size.width.is_auto() && size.into_raw().uses_percentage() {
             style.layout.min_size.width = LengthPercentageAuto::length(0.0);
         }
-        let blockified = matches!(parent.layout.display, Display::Flex | Display::Grid) || is_root;
-        style::finish(&mut style, blockified, self.pixel_ratio);
+        let in_rows = matches!(parent.layout.display, Display::Flex | Display::Grid);
+        style::finish(&mut style, in_rows || is_root, self.pixel_ratio);
+        let toggles = pseudo == 0 && !style.plain && self.toggle(node).is_some();
+        if toggles {
+            let TStyle { size, min_size, .. } = &mut style.layout;
+            for (size, least) in [(size.width, &mut min_size.width), (size.height, &mut min_size.height)] {
+                if size.is_auto() && least.is_auto() {
+                    *least = LengthPercentageAuto::length(TOGGLE_SIZE);
+                }
+            }
+        }
+        // A button as a block is as wide as its content, also as a flex box or a grid. So is a check box.
+        let is_button = pseudo == 0 && self.element(node).is_some_and(|e| e.tag == self.names.button);
+        if (is_button || toggles) && !in_rows && style.outer == Outer::Block && !style.layout.position.is_out_of_flow() && style.layout.size.width.is_auto() {
+            style.layout.size.width = Dimension::fit_content();
+        }
         style
     }
 

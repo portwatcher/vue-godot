@@ -195,7 +195,7 @@ fn a_tall_button_centres_its_text_and_a_select_is_as_wide_as_its_options() {
     let mut page = Page::new(&[
         (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
         (2, 1, "button", "", "height: 90px; display: block; line-height: 30px"),
-        (3, 1, "select", "", "font-size: 20px; line-height: 30px"),
+        (3, 1, "select", "", "appearance: none; font-size: 20px; line-height: 30px"),
         (4, 3, "option", "", ""),
         (5, 3, "option", "", ""),
     ]);
@@ -216,11 +216,18 @@ fn a_tall_button_centres_its_text_and_a_select_is_as_wide_as_its_options() {
     page.engine.insert(9, 3, 0);
     assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "bb");
     assert_eq!(page.rect(3)[2], 20.0);
+    // A second text has all the labels, one in each line. It gives only the width.
+    page.engine.create_text(10, "a\nbbbb\nbb");
+    page.engine.insert(10, 3, 0);
+    assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "bb");
+    assert_eq!(page.rect(3)[2], 40.0);
+    page.engine.set_text(10, "bbb");
+    assert_eq!(page.rect(3)[2], 30.0);
 }
 
 #[test]
 fn a_long_option_stays_in_the_content_box_of_its_select() {
-    let look = "font-size: 20px; line-height: 30px; width: 60px; padding: 5px 20px 5px 10px";
+    let look = "appearance: none; font-size: 20px; line-height: 30px; width: 60px; padding: 5px 20px 5px 10px";
     let mut page = Page::new(&[
         (1, 0, "div", "", ""),
         (2, 1, "select", "", look),
@@ -2735,4 +2742,140 @@ fn a_block_in_an_inline_element_takes_a_keyword_as_its_limit() {
     ]);
     page.flush();
     assert_eq!([page.rect(3)[2], page.rect(6)[2]], [400.0, 80.0]);
+}
+
+#[test]
+fn a_button_as_a_block_is_as_wide_as_its_content() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "width: 300px; font-size: 20px; line-height: 30px"),
+        (2, 1, "button", "", "display: flex; padding: 0 5px"),
+        (3, 1, "button", "", "display: flex; width: 100%"),
+        (4, 1, "div", "", "display: flex; flex-direction: column"),
+        (5, 4, "button", "", "display: flex"),
+    ]);
+    page.engine.create_text(6, "aaaa");
+    page.engine.insert(6, 2, 0);
+    assert_eq!([2, 3, 5].map(|id| page.rect(id)[2]), [50.0, 300.0, 300.0]);
+}
+
+#[test]
+fn a_width_in_percent_adds_nothing_to_the_narrowest_line() {
+    let widths = |tag: &str, look: &str| {
+        let mut page = Page::new(&[
+            (1, 0, "div", "", "display: flex; width: 300px"),
+            (2, 1, "div", "", "width: 200px"),
+            (3, 1, "div", "", "flex: 1"),
+            (4, 3, tag, "", &format!("{look}; box-sizing: border-box; padding: 0 10px")),
+        ]);
+        page.engine.set_natural_size(4, 250.0, 20.0);
+        (page.rect(2)[2], page.rect(4)[2])
+    };
+    for tag in ["img", "input"] {
+        assert_eq!(widths(tag, "width: 100%"), (200.0, 100.0), "{tag}");
+        assert_eq!(widths(tag, "width: 100%; min-width: 120px"), (180.0, 120.0), "{tag}");
+        assert_eq!(widths(tag, "width: 250px"), (50.0, 250.0), "{tag}");
+    }
+    // Only a picture also shrinks for `max-width`.
+    assert_eq!(widths("img", "max-width: 100%"), (200.0, 100.0));
+    assert_eq!(widths("input", "width: 250px; max-width: 100%"), (50.0, 250.0));
+}
+
+#[test]
+fn margins_collapse_through_an_empty_box() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "display: flex; flex-direction: column; align-items: flex-start"),
+        (2, 1, "div", "", "width: 100px"),
+        (3, 2, "div", "", "height: 10px; margin-bottom: 12px"),
+        (4, 2, "div", "", ""),
+        (5, 4, "div", "", "height: 0"),
+        (6, 2, "div", "", "height: 10px; margin-top: 20px"),
+    ]);
+    assert_eq!(page.rect(6)[1], 30.0);
+    assert_eq!(page.rect(2)[3], 40.0);
+}
+
+#[test]
+fn a_block_in_a_line_shares_the_free_space_between_its_margins() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "width: 100px; text-align: center"),
+        (2, 1, "a", "", "display: inline"),
+        (3, 2, "img", "", "display: block; width: 40px; height: 10px; margin: 0 auto"),
+        (4, 2, "div", "", "width: 40px; height: 10px; margin-left: auto"),
+        (5, 2, "div", "", "width: 40px; height: 10px"),
+    ]);
+    assert_eq!([3, 4, 5].map(|id| page.rect(id)[0]), [30.0, 60.0, 0.0]);
+}
+
+#[test]
+fn a_select_leaves_room_for_its_arrow() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "select", "", "line-height: 30px; padding: 0 3px"),
+        (3, 1, "select", "", "line-height: 30px; padding: 0 3px; appearance: none"),
+        (4, 1, "select", "", "line-height: 30px; padding: 0 3px; direction: rtl"),
+    ]);
+    for (text, parent) in [(5, 2), (6, 3), (7, 4)] {
+        page.engine.create_text(text, "aa");
+        page.engine.insert(text, parent, 0);
+    }
+    page.flush();
+    // The font is 20 px high. The arrow comes with one pixel above and below, and takes the line height away.
+    assert_eq!([2, 3, 4].map(|id| [page.rect(id)[2], page.rect(id)[3]]), [[46.0, 22.0], [26.0, 30.0], [46.0, 22.0]]);
+    let clip = |page: &Page, id: u32| {
+        let rect = page.log.borrow().states[&page.engine.item_of(page.engine.node_of(id))].clip_rect;
+        [rect[0], rect[2]]
+    };
+    assert_eq!([2, 3, 4].map(|id| clip(&page, id)), [[7.0, 20.0], [3.0, 20.0], [19.0, 20.0]]);
+    page.engine.set_attribute(3, "style", Some("line-height: 30px; padding: 0 3px"));
+    page.flush();
+    assert_eq!(page.rect(3)[2], 46.0);
+}
+
+#[test]
+fn check_boxes_and_radio_buttons_have_the_look_of_browsers() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "input", "", "display: block; width: 20px; height: 20px"),
+        (3, 1, "input", "", "display: block; width: 20px; height: 10px; accent-color: red"),
+    ]);
+    page.engine.set_attribute(2, "type", Some("checkbox"));
+    page.engine.set_attribute(3, "type", Some("radio"));
+    let boxes = |page: &mut Page, id: u32| {
+        page.flush();
+        let item = page.engine.item_of(page.engine.node_of(id));
+        page.log.borrow().boxes_in.get(&item).cloned().unwrap_or_default()
+    };
+    let (square, ring) = (boxes(&mut page, 2), boxes(&mut page, 3));
+    assert_eq!((square.len(), square[0].border, square[0].w), (1, [1.0; 4], 20.0));
+    // The circle stands in the middle of its box.
+    assert_eq!((ring.len(), ring[0].x, ring[0].w, ring[0].radius[0]), (1, 5.0, 10.0, [5.0; 2]));
+    let before = page.log.borrow().triangles;
+    for id in [2, 3] {
+        page.engine.set_state(id, state::CHECKED, true);
+    }
+    let (square, ring) = (boxes(&mut page, 2), boxes(&mut page, 3));
+    assert!(square.len() == 1 && square[0].fill.b == 1.0 && page.log.borrow().triangles > before);
+    assert_eq!((ring.len(), ring[1].x, ring[1].w, ring[1].fill.r), (2, 7.0, 6.0, 1.0));
+    page.engine.set_attribute(2, "style", Some("display: block; width: 20px; height: 20px; appearance: none"));
+    assert!(boxes(&mut page, 2).is_empty());
+    // Without a size of its own it takes the one that the grid gives it, and at least that of Chrome.
+    page.engine.set_attribute(1, "style", Some("display: grid; grid-template-columns: 30px; justify-content: start; align-items: start"));
+    page.engine.set_attribute(3, "style", Some("display: block"));
+    page.flush();
+    assert_eq!(page.rect(3)[2..], [30.0, 13.0]);
+    page.engine.set_attribute(1, "style", Some(""));
+    page.flush();
+    assert_eq!(page.rect(3)[2..], [13.0, 13.0]);
+}
+
+#[test]
+fn a_picture_in_a_container_gets_its_height_from_its_ratio() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "position: relative; width: 100px; height: 200px; container-type: inline-size; overflow: hidden; isolation: isolate"),
+        (2, 1, "img", "", "display: block; position: absolute; z-index: 1; top: 50%; left: 50%; width: 28%; max-width: 48px; transform: translate(-50%, -50%)"),
+    ]);
+    page.flush();
+    assert_eq!(page.rect(2)[3], 0.0);
+    page.engine.set_natural_size(2, 159.0, 159.0);
+    assert_eq!(page.rect(2)[2..], [28.0, 28.0]);
 }

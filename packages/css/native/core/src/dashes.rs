@@ -120,23 +120,37 @@ pub fn edge(size: [f32; 2], border: [f32; 4], side: usize, look: LineLook) -> Op
     marks(&path, border[side], look, false)
 }
 
-/// Triangles with their alpha: the strip fades out over `soft` pixels on both sides.
+/// Triangles with their alpha: the strip fades out over `soft` pixels at its sides and its ends. Its corners are sharp.
 pub fn strip(line: &[[f32; 2]], width: f32, soft: f32) -> Vec<([f32; 2], f32)> {
-    let across: Vec<[f32; 2]> = (0..line.len())
-        .map(|i| {
-            let (a, b) = (line[i.saturating_sub(1)], line[(i + 1).min(line.len() - 1)]);
-            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let along: Vec<[f32; 2]> = line
+        .windows(2)
+        .map(|pair| {
+            let (dx, dy) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
             let length = dx.hypot(dy).max(1.0e-6);
-            [-dy / length, dx / length]
+            [dx / length, dy / length]
         })
         .collect();
-    let (inner, outer) = ((width / 2.0 - soft / 2.0).max(0.0), width / 2.0 + soft / 2.0);
+    let (Some(first), Some(last)) = (along.first(), along.last()) else { return Vec::new() };
+    // Points with the way across the strip there, and the alpha.
+    let mut spine = Vec::with_capacity(line.len() + 2);
+    let end = |p: [f32; 2], d: &[f32; 2], by: f32| [p[0] + d[0] * by, p[1] + d[1] * by];
+    let half = soft / 2.0;
+    spine.extend([(end(line[0], first, -half), [-first[1], first[0]], 0.0), (end(line[0], first, half), [-first[1], first[0]], 1.0)]);
+    for (i, pair) in along.windows(2).enumerate() {
+        let sum = [-pair[0][1] - pair[1][1], pair[0][0] + pair[1][0]];
+        // The corner is further out than the sides. That of a very sharp one is cut short.
+        let scale = 2.0 / (sum[0] * sum[0] + sum[1] * sum[1]).max(0.125);
+        spine.push((line[i + 1], [sum[0] * scale, sum[1] * scale], 1.0));
+    }
+    let tail = line[line.len() - 1];
+    spine.extend([(end(tail, last, -half), [-last[1], last[0]], 1.0), (end(tail, last, half), [-last[1], last[0]], 0.0)]);
+    let (inner, outer) = ((width / 2.0 - half).max(0.0), width / 2.0 + half);
     let rows = [(-outer, 0.0), (-inner, 1.0), (inner, 1.0), (outer, 0.0)];
-    let mut out = Vec::new();
-    for i in 1..line.len() {
+    let mut out = Vec::with_capacity((spine.len() - 1) * 18);
+    for step in spine.windows(2) {
         for pair in rows.windows(2) {
-            let at = |i: usize, (d, alpha): (f32, f32)| ([line[i][0] + across[i][0] * d, line[i][1] + across[i][1] * d], alpha);
-            let (a, b, c, d) = (at(i - 1, pair[0]), at(i, pair[0]), at(i, pair[1]), at(i - 1, pair[1]));
+            let at = |(p, across, fade): ([f32; 2], [f32; 2], f32), (d, alpha): (f32, f32)| ([p[0] + across[0] * d, p[1] + across[1] * d], alpha * fade);
+            let (a, b, c, d) = (at(step[0], pair[0]), at(step[1], pair[0]), at(step[1], pair[1]), at(step[0], pair[1]));
             out.extend([a, b, c, a, c, d]);
         }
     }
