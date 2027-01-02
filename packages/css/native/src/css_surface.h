@@ -332,7 +332,6 @@ public:
 	void flush_shapes();
 	Rect2 get_element_rect(int64_t id) const;
 	/// Four numbers for each line of inline content.
-	PackedFloat32Array get_element_rects(const PackedInt32Array &ids) const;
 	PackedFloat32Array get_line_rects(int64_t id) const;
 	/// For each piece of a text of the page with one font: the text, the family, the weight and whether it is drawn thicker.
 	/// The family is empty for letters without a glyph.
@@ -361,7 +360,7 @@ public:
 	/// also has the place of the window on the screen when `gui_embed_subwindows` is off.
 	Transform2D get_window_transform() const;
 	/// NaN keeps an axis. `behavior` is 0 as in CSS, 1 instant, 2 smooth.
-	void scroll_element_to(int64_t id, Vector2 to, int64_t behavior);
+	bool scroll_element_to(int64_t id, Vector2 to, int64_t behavior);
 	void scroll_element_into_view(int64_t id, int64_t block, int64_t inline_axis, bool smooth);
 	/// `offsetParent`, then the 12 numbers of `BoxMetrics` in their order.
 	PackedFloat32Array get_metrics(int64_t id);

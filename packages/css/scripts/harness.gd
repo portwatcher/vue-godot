@@ -440,10 +440,19 @@ func reuse() -> Dictionary:
 		times.append(measure.call(page, unpack(Marshalls.base64_to_raw(step))))
 	await swept(page)
 	memory = int(Performance.get_monitor(Performance.MEMORY_STATIC)) - memory
-	var rects: PackedFloat32Array = page.get_element_rects(PackedInt32Array(range(1, int(job.ids) + 1)))
+	var rects := boxes_of(page)
 	var stats: Dictionary = page.take_stats()
 	page.free()
 	return {"mounts": mounts, "times": times, "memory": memory, "rects": rects, "stats": stats}
+
+
+## x, y, width and height of each element. The size is -1 without a box.
+func boxes_of(page: Control) -> Array:
+	var boxes := []
+	for id in range(1, int(job.ids) + 1):
+		var box: Rect2 = page.get_element_rect(id)
+		boxes.append_array([box.position.x, box.position.y, box.size.x, box.size.y])
+	return boxes
 
 
 ## Waits until the surface has freed everything that is gone. Returns how much waited after each frame.
@@ -640,7 +649,7 @@ func texts() -> Dictionary:
 		var lines := []
 		for id in range(1, int(job.ids) + 1):
 			lines.append(Array(page.get_line_rects(id)))
-		looks.append({"rects": Array(page.get_element_rects(PackedInt32Array(range(1, int(job.ids) + 1)))), "lines": lines, "stats": page.take_stats()})
+		looks.append({"rects": boxes_of(page), "lines": lines, "stats": page.take_stats()})
 	look.call()
 	for step: Dictionary in job.steps:
 		if step.has("ratio"):

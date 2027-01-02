@@ -38,7 +38,6 @@ export interface CssSurface extends Control {
   update_layout(): void
   paint(): void
   get_element_rect(id: number): Rect2
-  get_element_rects(ids: PackedInt32Array): PackedFloat32Array
   get_line_rects(id: number): PackedFloat32Array
   get_metrics(id: number): PackedFloat32Array
   hit_test(at: Vector2): number
@@ -48,7 +47,7 @@ export interface CssSurface extends Control {
   focus_element(id: number, focusVisible: number, preventScroll: boolean): boolean
   blur_element(): void
   get_focused_element(): number
-  scroll_element_to(id: number, to: Vector2, behavior: number): void
+  scroll_element_to(id: number, to: Vector2, behavior: number): boolean
   scroll_element_into_view(id: number, block: number, inline: number, smooth: boolean): void
   show_top_layer(id: number, kind: number): void
   hide_top_layer(id: number): void
@@ -235,11 +234,6 @@ export class SurfaceHost implements ElementHost {
     const { position, size } = surface.get_element_rect(id)
     return size.x < 0 ? null : { x: position.x, y: position.y, width: size.x, height: size.y }
   }
-  getRects(ids: readonly NodeId[]): Float32Array {
-    const surface = this.ready()
-    surface.update_layout()
-    return surface.get_element_rects(PackedInt32Array.fromTypedArray(Int32Array.from(ids))).toTypedArray()
-  }
   getLineRects(id: NodeId): Rect[] {
     const surface = this.ready()
     surface.update_layout()
@@ -266,8 +260,8 @@ export class SurfaceHost implements ElementHost {
   }
 
   // ---------------------------------------------------------------- scroll
-  scrollTo(id: NodeId, { left = NaN, top = NaN, behavior }: ScrollTarget): void {
-    this.ready().scroll_element_to(id, new Vector2(left, top), BEHAVIOR[behavior ?? 'auto'])
+  scrollTo(id: NodeId, { left = NaN, top = NaN, behavior }: ScrollTarget): boolean {
+    return this.ready().scroll_element_to(id, new Vector2(left, top), BEHAVIOR[behavior ?? 'auto'])
   }
   scrollIntoView(id: NodeId, { block = 'start', inline = 'nearest', behavior }: ScrollIntoViewOptions = {}): void {
     this.ready().scroll_element_into_view(id, ALIGN[block], ALIGN[inline], behavior === 'smooth')

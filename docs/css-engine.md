@@ -344,7 +344,6 @@ Special attributes:
   `display: none`, in a detached tree, and for comments. All values are fractional
   CSS pixels. They are not rounded.
 - Positions are relative to the viewport, so they change when the page scrolls.
-- `getRects(ids)` has the numbers of `getRect` for many elements in one call, four for each. The size is -1 without a box.
 - `getMetrics` has the numbers for `offsetWidth`, `clientWidth`, `scrollHeight` and
   their relatives. The DOM subset rounds them, the engine does not.
 - `getComputedValue` gives the resolved value as text, for example `rgb(…)` and `12px`.
@@ -386,7 +385,7 @@ Special attributes:
   stop anywhere, and there is no `proximity`, `scroll-padding` or `scroll-margin`.
 - `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once. A
   finger holds back only the one of the box that it scrolls, and a box that left the page gets none, as in Chrome.
-- `scrollTo` clamps to the valid range. `sticky` follows natively.
+- `scrollTo` clamps to the valid range, and returns whether the content is at another place now. `sticky` follows natively.
 - A step of a scroll changes one transform and one clip rectangle. It lays out and paints nothing.
 - Frames start a little early or late, but the display shows them evenly. A throw and a smooth scroll therefore follow an even
   clock, and the first step of a throw is in the frame after the last step of the finger. The speed of a throw comes from the
@@ -497,6 +496,10 @@ picture about every 16 ms while the script works (`CssSurface.glide()`).
   stops that too. So a caller can send `mousedown` there, as browsers do.
 - `resize` (for `ResizeObserver`) arrives after layout and before paint. The first one arrives after `listen`, with the size at that time. If a listener
   changes the size again, there is one more layout in the same frame, never a loop.
+- `intersection` (for `IntersectionObserver`) tells which targets of `ChangeBatch.watch` came into view or left it. There is at most one
+  in a frame, for all observers of the document together, after everything moved and was laid out. A target that is far away costs
+  nothing: the engine looks at it again when the content has gone far enough to reach it, or after a layout or a transition. So a page
+  with hundreds of watched pictures scrolls without a script, except in the frames where one of them comes or goes.
 
 ### Focus (works)
 
@@ -692,12 +695,12 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2027-01-02: On Android, a large system font is not copied into memory any more. The array that Godot gets has the pages of the file
   (`file_pages.h`), which the system shares with other apps. The font for Chinese, Japanese and Korean has 32 MB there.
 - 2027-01-02: `addFont` also takes the path of a file in place of its bytes. The engine reads the file when the first text needs it.
+- 2027-01-02: `ChangeBatch.watch` and `unwatch`, and the event `intersection`: the engine compares targets with their root, so the DOM
+  layer no longer asks for their boxes in each frame. `getRects` and the `distance` of the `scroll` event, which were only for that, are
+  gone. `scrollTo` returns whether the content moved. A host of your own needs the two operations, and the library has to be built again.
 - 2026-12-23: `warmFonts(languages)` reads the system fonts for East Asian text ahead. Nobody has to call it.
 - 2026-12-23: `ChangeBatch.setFallbackText`, asked by the DOM layer. `focus()` and Tab put an element that was out of sight in the
   middle of each scroll container, as Chrome does; one that shows in part moves by the shortest way.
-- 2026-12-25: `getRects(ids)`, and `distance` in the `scroll` event: how many pixels of the viewport the content can have moved at
-  most. It is missing when a transition or animation can have moved something too. Both are for `IntersectionObserver`, which
-  asks only for the boxes that can have crossed an edge. No call has changed.
 - 2026-12-25: `editText(id, inputType, text)`, for the Cut and Paste of a menu that the page draws (asked by the DOM layer).
   `setTextState` ends the undo history. The control needs the focus before the call, or no `change` follows. A host of your own needs the
   method too. The side buttons of a mouse arrive now, and `:active` is also

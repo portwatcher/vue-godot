@@ -26,9 +26,6 @@ export class NullHost implements ElementHost {
   getRect(_id: number): Rect | null {
     return null
   }
-  getRects(ids: readonly number[]): Float32Array {
-    return new Float32Array(ids.length * 4).fill(-1)
-  }
   getLineRects(): [] {
     return []
   }
@@ -42,7 +39,9 @@ export class NullHost implements ElementHost {
   hitTest(_x: number, _y: number): number {
     return 0
   }
-  scrollTo(_id: number, _target: ScrollTarget): void {}
+  scrollTo(_id: number, _target: ScrollTarget): boolean {
+    return false
+  }
   scrollIntoView(_id: number, _options?: ScrollIntoViewOptions): void {}
   listen(_id: number, _type: HostEventType, _on: boolean): void {}
   queueTask(): void {}

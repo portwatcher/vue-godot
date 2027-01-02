@@ -16,12 +16,12 @@ use std::collections::VecDeque;
 use std::fmt::Write;
 
 /// Names in the order of the bits in `Node::listens`.
-pub const EVENTS: [&str; 37] = [
+pub const EVENTS: [&str; 38] = [
     "pointerover", "pointerout", "pointerdown", "pointermove", "pointerup", "pointercancel", "click", "contextmenu", "wheel",
     "keydown", "keyup", "focusin", "focusout", "beforeinput", "input", "change", "compositionstart", "compositionupdate",
     "compositionend", "selectionchange", "scroll", "scrollend", "load", "error", "transitionrun", "transitionstart",
     "transitionend", "transitioncancel", "animationstart", "animationiteration", "animationend", "animationcancel", "resize",
-    "dismiss", "selectstart", "copy", "",
+    "dismiss", "selectstart", "copy", "intersection", "",
 ];
 /// An act without an event for the caller.
 /// Milliseconds.
@@ -1585,13 +1585,9 @@ impl Engine {
             }
         }
         self.follow_text(now);
-        // Who watches where elements are has nothing to do until they went far enough.
-        let adrift = !self.scroll.moved.is_empty() && std::mem::take(&mut self.scroll.adrift);
-        for (node, before) in std::mem::take(&mut self.scroll.moved) {
+        for node in std::mem::take(&mut self.scroll.moved) {
             let id = self.public(node);
-            let distance = self.scroll_distance(node, before);
-            let fields = if adrift || !distance.is_finite() { String::new() } else { format!("\"distance\":{distance}") };
-            self.push_event("scroll", id, &fields, Act::None);
+            self.push_event("scroll", id, "", Act::None);
             if !self.scroll.ending.contains(&node) {
                 self.scroll.ending.push(node);
             }
@@ -1613,6 +1609,7 @@ impl Engine {
         if focused != NONE && !self.is_focusable(focused) {
             self.blur();
         }
+        self.look();
     }
 
     /// After the layout of a frame: `resize` for the elements that somebody watches.

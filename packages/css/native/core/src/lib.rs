@@ -30,6 +30,7 @@ pub mod places;
 pub mod quick;
 pub mod scroll;
 pub mod select;
+pub mod sight;
 pub mod style;
 pub mod svg;
 pub mod table;

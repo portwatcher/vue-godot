@@ -22,7 +22,7 @@ const signal = () => {
 function fakeSurface() {
   const calls = []
   const packed = (...numbers) => ({ toTypedArray: () => Float32Array.from(numbers) })
-  const answers = { get_element_rects: packed(1, 2, 3, 4, -1, -1, -1, -1), get_metrics: packed(9, ...Array.from({ length: 12 }, (_, index) => index)), apply: 1, load_table: true, get_text_rects: packed(1, 2, 3, 4, 5, 6, 7, 8), get_selection: packed(3, 1, 5, 2), get_element_rect: { position: { x: 1, y: 2 }, size: { x: 3, y: 4 } }, focus_element: true }
+  const answers = { get_metrics: packed(9, ...Array.from({ length: 12 }, (_, index) => index)), apply: 1, load_table: true, get_text_rects: packed(1, 2, 3, 4, 5, 6, 7, 8), get_selection: packed(3, 1, 5, 2), get_element_rect: { position: { x: 1, y: 2 }, size: { x: 3, y: 4 } }, focus_element: true }
   const target = { calls, answers, isFreed: false, tree_entered: signal(), tree_exiting: signal() }
   return new Proxy(target, {
     get: (_, name) => target[name] ?? ((...args) => (calls.push([name, ...args]), answers[name])),
@@ -59,13 +59,11 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     assert.deepEqual(listeners.map(({ call, method }) => [call === surface, method]), [[true, 'glide']])
   })
 
-  await t.test('many rectangles and the metrics take one call each', () => {
-    const { surface, host, names } = create()
-    assert.deepEqual([...host.getRects([5, 6])], [1, 2, 3, 4, -1, -1, -1, -1])
-    assert.deepEqual([...surface.calls[1][1]], [5, 6])
+  await t.test('the metrics take one call', () => {
+    const { host, names } = create()
     const { offsetParent, offset, scrollTop, scrollHeight } = host.getMetrics(5)
     assert.deepEqual([offsetParent, offset, scrollTop, scrollHeight], [9, { x: 0, y: 1, width: 2, height: 3 }, 9, 11])
-    assert.deepEqual(names(), ['update_layout', 'get_element_rects', 'get_metrics'])
+    assert.deepEqual(names(), ['get_metrics'])
   })
 
   await t.test('an edit of a menu comes after the waiting changes', () => {

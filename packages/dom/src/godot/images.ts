@@ -101,6 +101,7 @@ async function spreadColors(image: Image, run: typeof atOnce): Promise<void> {
 /** Files under a hash of the address. The name also has the end of the life and the size. */
 class DiskCache {
   private files: Map<string, { name: string; expires: number; size: number }> | null = null
+  private total = 0
   constructor(
     private readonly directory: string,
     private readonly limit: number,
@@ -116,8 +117,10 @@ class DiskCache {
       const [, expires, size] = CACHED.exec(name) ?? []
       // The app can have other files in this folder.
       if (!expires) continue
-      if (Number(expires) > Date.now()) this.files.set(name.slice(0, 64), { name, expires: Number(expires), size: Number(size) })
-      else DirAccess.remove_absolute(`${this.directory}/${name}`)
+      if (Number(expires) > Date.now()) {
+        this.files.set(name.slice(0, 64), { name, expires: Number(expires), size: Number(size) })
+        this.total += Number(size)
+      } else DirAccess.remove_absolute(`${this.directory}/${name}`)
     }
     return this.files
   }
@@ -125,6 +128,7 @@ class DiskCache {
     const file = this.list().get(key)
     if (!file) return
     this.list().delete(key)
+    this.total -= file.size
     DirAccess.remove_absolute(`${this.directory}/${file.name}`)
   }
   has(url: string): boolean {
@@ -146,13 +150,12 @@ class DiskCache {
     const key = hash(url)
     this.drop(key)
     const files = this.list()
-    let total = bytes.length
-    for (const { size } of files.values()) total += size
-    // Each picture of a list is written while the list moves, so the order is made only when it is needed.
-    for (const [old, { size }] of total > this.limit ? [...files].sort(([, a], [, b]) => a.expires - b.expires) : []) {
-      if (total <= this.limit) break
-      total -= size
-      this.drop(old)
+    if (this.total + bytes.length > this.limit) {
+      // Each picture of a list is written while the list moves, and a full cache has thousands of files. So this makes room for many.
+      for (const [old] of [...files].sort(([, a], [, b]) => a.expires - b.expires)) {
+        if (this.total + bytes.length <= this.limit * 0.9) break
+        this.drop(old)
+      }
     }
     const expires = Date.now() + age * 1000
     const name = `${key}-${expires}-${bytes.length}`
@@ -161,6 +164,7 @@ class DiskCache {
     file.store_buffer(PackedByteArray.fromTypedArray(bytes))
     file.close()
     files.set(key, { name, expires, size: bytes.length })
+    this.total += bytes.length
   }
 }
 

@@ -204,7 +204,7 @@ test('50 page changes leave nothing behind', async () => {
 
 test('an element that is observed and removed in one turn is not kept', () => {
   const element = body.appendChild(document.createElement('p'))
-  bridge.watchSize(element)
+  bridge.watch(element)
   element.remove()
   bridge.settle()
   assert.equal(bridge.unwatched.size, 0)
@@ -216,16 +216,17 @@ test('lazy loading works after another host took over', async () => {
   const element = body.appendChild(document.createElement('p'))
   observer.observe(element)
   await task(20)
+  host.look()
   document.detach()
   await task(20)
   host.batch.nodes.clear()
   host.batch.root = 0
   document.attach(host, ENVIRONMENT)
   await task(20)
-  const before = checks
+  host.look()
+  assert.equal(checks, 1)
   host.rects.set(element._id, { x: 0, y: 0, width: 10, height: 10 })
-  element.className = 'x'
-  await task(20)
-  assert.equal(checks, before + 1)
+  host.look()
+  assert.equal(checks, 2)
   observer.disconnect()
 })

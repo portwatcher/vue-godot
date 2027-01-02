@@ -180,7 +180,6 @@ The Godot class of the add-on, a `Control`.
 | `restyle()`, `update_layout()`, `paint()` | The steps of a frame. `update_layout()` includes `restyle()` |
 | `glide()` | For the middle of a script that takes long: a finger on a list, a throw, a smooth scroll and a transition of a transform or an opacity go on, and the picture shows. Returns at once when the picture is less than 15 ms old, or when a change of the script is not painted yet. The events wait. `SurfaceHost` gives it to the JavaScript runtime, see [Motion during a script](../../docs/css-engine.md#motion-during-a-script-works). Does nothing in a browser |
 | `get_element_rect(id)` | The border box in the viewport. The size is -1 when there is no box |
-| `get_element_rects(ids)` | The same for many elements, four numbers for each |
 | `get_line_rects(id)` | x, y, width and height of each line of inline content |
 | `get_metrics(id)` | Client, scroll and offset sizes, and the scroll position |
 | `hit_test(position)` | The element at a point |
@@ -194,7 +193,7 @@ The Godot class of the add-on, a `Control`.
 | `set_event_listener(callable)` | Gets each event as JSON. Returns whether the default action is prevented |
 | `listen(id, type, on)`, `set_pointer_capture(id, pointer, on)` | Which events the caller wants |
 | `focus_element(id, focus_visible, prevent_scroll)`, `blur_element()`, `get_focused_element()` | Focus |
-| `scroll_element_to(id, position, behavior)`, `scroll_element_into_view(id, block, inline_axis, smooth)` | Scrolling by script |
+| `scroll_element_to(id, position, behavior)`, `scroll_element_into_view(id, block, inline_axis, smooth)` | Scrolling by script. The first one returns whether the content is at another place now |
 | `show_top_layer(id, kind)`, `hide_top_layer(id)`, `go_back()` | Modal dialogs and popovers. `go_back()` is the Back button |
 | `get_text_state(id)`, `set_text_value(id, value)`, `set_text_selection(id, start, end)` | Value and selection of a text control |
 | `edit_text(id, input_type, text)` | Cut or paste over the selection (`deleteByCut`, `insertFromPaste`), with the events and the limits of an edit by the user, and with undo. It does not touch the clipboard |

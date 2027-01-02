@@ -6,7 +6,6 @@ import { parseHtml, serializeChildren, serializeNode } from './html.js'
 import { createDataset, DOMTokenList, NodeList, words } from './lists.js'
 import { editHost, editKey } from './editing.js'
 import { mutations } from './mutations.js'
-import { moveIntersections } from './observers.js'
 import { DOMRect } from './rect.js'
 import { escapeCss, matchesAny, parseSelectors } from './selectors.js'
 import { CSSStyleDeclaration } from './style.js'
@@ -206,7 +205,6 @@ export function adopt(node: Node, document: Document): void {
     if (content !== entry) visit(content)
   }
   visit(node)
-  moveIntersections(from, to)
 }
 
 function toNode(document: Document, child: Child): Node {
@@ -884,7 +882,7 @@ export class Element extends ParentNode {
     if (!this._id) return
     const options = typeof target === 'number' ? { left: target, top } : target
     const { left, behavior } = options
-    this.ownerDocument._bridge.scroll([this], (host) => host.scrollTo(this._id, { left, top: options.top, behavior: behavior === 'smooth' ? 'smooth' : 'instant' }))
+    this.ownerDocument._bridge.scrollTo(this, { left, top: options.top, behavior: behavior === 'smooth' ? 'smooth' : 'instant' })
   }
   scrollBy(target: ScrollOptions | number, top?: number): void {
     const options = typeof target === 'number' ? { left: target, top } : target
