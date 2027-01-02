@@ -1185,7 +1185,7 @@ void test_garbage_collection_waits_for_idle_time() {
 		expect_ok(runtime.evaluate_script(source, "res://tests/kept.js"), "kept");
 	};
 	keep("globalThis.kept = []");
-	fill(2.3, [&]() { keep("for (let i = 0; i < 500; i++) { const a = {}; a.a = a; kept.push(a) }"); });
+	fill(3.2, [&]() { keep("for (let i = 0; i < 500; i++) { const a = {}; a.a = a; kept.push(a) }"); });
 	frames(20, false, true);
 	keep("kept = null");
 	const std::size_t old = info().heap_bytes;
