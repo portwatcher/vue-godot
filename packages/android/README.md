@@ -398,6 +398,33 @@ adb shell setprop log.tag.VueGodotAndroid DEBUG
 
 The add-on then logs its back and page events. The messages hold no links or values.
 
+## An Engine Without 3D
+
+The Compatibility renderer compiles its largest shader, the one of 3D scenes, in
+each start of the app, before the first frame. An app that shows only 2D does not
+need it. `disable_3d=yes` of Godot alone does not change that, so
+`engine/no-3d.patch` takes the compilation out too. In one app on an emulator,
+where the cache for compiled shaders does not work:
+
+| | Official Godot 4.8 | Without 3D |
+| --- | --- | --- |
+| First frame after the start | 3.2 s | 0.3 s |
+| Memory | 295 MB | 277 MB |
+| APK | 66.7 MB | 61.9 MB |
+
+```bash
+node scripts/build-engine.mjs --source <source of Godot 4.8> \
+  --template <android_source.zip of the official templates> --out android_source-no3d.zip
+```
+
+Give the result to the export preset as `gradle_build/android_source_template`.
+
+- It changes the release engine for `arm64-v8a` only. A debug export and the other
+  architectures keep the official one.
+- Classes such as `Node3D` do not exist in it. So `<Screen3D>` does not work, and a script
+  asks `ClassDB.class_exists('Node3D')` before it uses a property of 3D.
+- The build uses the NDK that `platform/android/detect.py` of Godot names.
+
 ## Native Events
 
 Android delivers events before the script runs and while Godot is paused. The add-on

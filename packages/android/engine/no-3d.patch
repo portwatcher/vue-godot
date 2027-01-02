@@ -1,0 +1,48 @@
+--- a/drivers/gles3/rasterizer_scene_gles3.cpp
++++ b/drivers/gles3/rasterizer_scene_gles3.cpp
+@@ -4764,7 +4764,9 @@
+ 		}
+ 		material_storage->shaders.scene_shader.initialize(global_defines);
+ 		scene_globals.shader_default_version = material_storage->shaders.scene_shader.version_create();
++#ifndef _3D_DISABLED
+ 		material_storage->shaders.scene_shader.version_bind_shader(scene_globals.shader_default_version, SceneShaderGLES3::MODE_COLOR);
++#endif // _3D_DISABLED
+ 	}
+ 
+ 	{
+--- a/drivers/gles3/effects/copy_effects.cpp
++++ b/drivers/gles3/effects/copy_effects.cpp
+@@ -47,7 +47,9 @@
+ 
+ 	copy.shader.initialize();
+ 	copy.shader_version = copy.shader.version_create();
++#ifndef _3D_DISABLED
+ 	copy.shader.version_bind_shader(copy.shader_version, CopyShaderGLES3::MODE_DEFAULT);
++#endif // _3D_DISABLED
+ 
+ 	{ // Screen Triangle.
+ 		glGenBuffers(1, &screen_triangle);
+--- a/drivers/gles3/effects/post_effects.cpp
++++ b/drivers/gles3/effects/post_effects.cpp
+@@ -47,7 +47,9 @@
+ 
+ 	post.shader.initialize();
+ 	post.shader_version = post.shader.version_create();
++#ifndef _3D_DISABLED
+ 	post.shader.version_bind_shader(post.shader_version, PostShaderGLES3::MODE_DEFAULT);
++#endif // _3D_DISABLED
+ 
+ 	{ // Screen Triangle.
+ 		glGenBuffers(1, &screen_triangle);
+--- a/drivers/gles3/effects/feed_effects.cpp
++++ b/drivers/gles3/effects/feed_effects.cpp
+@@ -48,7 +48,9 @@
+ 
+ 	feed.shader.initialize();
+ 	feed.shader_version = feed.shader.version_create();
++#ifndef _3D_DISABLED
+ 	feed.shader.version_bind_shader(feed.shader_version, FeedShaderGLES3::MODE_DEFAULT);
++#endif // _3D_DISABLED
+ 
+ 	{ // Screen Triangle.
+ 		glGenBuffers(1, &screen_triangle);

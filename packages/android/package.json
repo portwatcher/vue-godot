@@ -28,7 +28,8 @@
   "scripts": {
     "build": "npx tsc -p .",
     "test": "npm run build && node --test test/*.test.mjs",
-    "build:native": "node scripts/build-native.mjs"
+    "build:native": "node scripts/build-native.mjs",
+    "build:engine": "node scripts/build-engine.mjs"
   },
   "dependencies": {
     "@vue-godot/device": "^0.0.4"
