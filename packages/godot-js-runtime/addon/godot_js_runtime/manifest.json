@@ -3,7 +3,7 @@
   "runtimeName": "godot-js-runtime",
   "packageName": "godot-js-runtime",
   "version": "0.4.1",
-  "gitCommit": "c93fc123bdb6bdccfc0903c4e1210d724c2b039e",
+  "gitCommit": "f54ecd3cd962ba6eab84e89a4b9dbc0234992e74",
   "godotMinimum": "4.8",
   "dependencies": [
     {
@@ -20,14 +20,5 @@
     }
   ],
   "archives": [],
-  "artifacts": [
-    {
-      "name": "libgodot_js_runtime.linux.template_debug.x86_64.so",
-      "target": "linux.template_debug.x86_64",
-      "size": 7309688,
-      "sha256": "32815d36afa38c932d80712f96645b099793b9df3123e816b28c1f9f8bf1187a",
-      "archive": null,
-      "url": null
-    }
-  ]
+  "artifacts": []
 }
