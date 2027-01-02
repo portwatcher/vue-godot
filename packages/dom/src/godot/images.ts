@@ -69,6 +69,14 @@ async function onWorker(image: Image, method: string, ...values: unknown[]): Pro
   WorkerThreadPool.wait_for_task_completion(task)
 }
 
+/**
+ * Clear pixels are black in most files. Godot mixes them with the color beside them when it makes a picture smaller, which
+ * draws a dark line around an icon. So they get that color first.
+ */
+async function spreadColors(image: Image, run: typeof atOnce): Promise<void> {
+  if (image.get_format() === Image.Format.FORMAT_RGBA8) await run(image, 'fix_alpha_edges')
+}
+
 /** Files under a hash of the address. The name also has the end of the life and the size. */
 class DiskCache {
   private files: Map<string, { name: string; expires: number; size: number }> | null = null
@@ -240,8 +248,12 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
     source = format === 'svg' ? svgSize(bytes) : { width: image.get_width(), height: image.get_height() }
     if (format !== 'svg') {
       level = levelFor(source, fit(source), false)
-      for (let step = 0; step < level; step++) await run(image, 'shrink_x2')
+      for (let step = 0; step < level; step++) {
+        await spreadColors(image, run)
+        await run(image, 'shrink_x2')
+      }
     }
+    await spreadColors(image, run)
     const size = Number(image.get_data_size())
     if (!icon) await upload(size)
     return [level, { texture: ImageTexture.create_from_image(image), source, kind: format === 'svg' ? 'svg' : 'pixels', bytes: size, users: 0 }]

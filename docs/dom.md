@@ -318,6 +318,7 @@ gesture ends, for the preview of Android. A `cancel` with `preventDefault()` kee
 `<img>` asks for its picture once for all attributes that change together. The loader learns the size of the element on the screen, and
 gives a picture that is at most twice as large in each direction. `loading="lazy"` waits until the element is 800 pixels from the screen.
 `naturalWidth` and the layout always have the size of the original.
+Clear pixels beside a shape get the color of the shape first, because Godot would mix their black into the edge of an icon.
 
 The loader gives the renderer about 1 MiB of new textures in a frame, so pictures that are ready together do not stop a scroll.
 An element holds its picture only while it is in the document. One that comes back asks the cache again, without a second `load` event.

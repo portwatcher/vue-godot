@@ -5,6 +5,7 @@ use crate::bars::Bar;
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
 use crate::dashes::{self, Mark};
+use crate::facets;
 use crate::host::{mask, BoxPaint, ItemState};
 use crate::layout::{Item, Slice, DOTS};
 use crate::style::{line, Fit, LineLook, Lp, Shadow, Style, TextLine};
@@ -917,7 +918,7 @@ impl Engine {
         if let Some(polygon) = &style.polygon {
             let corners: Vec<[f32; 2]> = polygon.iter().map(|(x, y)| [at[0] + x.at(size[0]), at[1] + y.at(size[1])]).collect();
             if background.a > 0.0 {
-                self.host.draw_polygon(item, &corners, background);
+                self.draw_shape(item, &corners, background);
             }
             return;
         }
@@ -928,6 +929,10 @@ impl Engine {
             patterns = take_dashes(style, size, &mut border_color);
         }
         let has_border = border.iter().zip(&border_color).any(|(w, c)| *w > 0.0 && c.a > 0.0);
+        // Sides of one colour are a plain box.
+        let slanted = has_border && radius == [[0.0; 2]; 4] && border_color.iter().any(|c| *c != border_color[0]);
+        let facets = if slanted { facets::sides(size, border) } else { None };
+        let has_border = has_border && facets.is_none();
         let layers = style.layers.as_deref();
         // The background shows only through the letters, which is not possible here: leave it out.
         let fill = if layers.is_some_and(|l| l.text_only) { Rgba::TRANSPARENT } else { background };
@@ -941,6 +946,9 @@ impl Engine {
             }
         } else if fill.a > 0.0 || has_border {
             self.host.draw_box(item, &BoxPaint { fill, border, border_color, ..plain });
+        }
+        for (i, side) in facets.iter().flatten().enumerate().filter(|(i, _)| border[*i] > 0.0 && border_color[*i].a > 0.0) {
+            self.draw_shape(item, &side.map(|[x, y]| [at[0] + x, at[1] + y]), border_color[i]);
         }
         // The background reaches below the border, so the marks come after it.
         for pattern in patterns {
@@ -969,6 +977,14 @@ impl Engine {
                 },
             );
         }
+    }
+
+    fn draw_shape(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba) {
+        let Some(mesh) = facets::convex(corners, 1.0 / self.pixel_ratio) else {
+            return self.host.draw_polygon(item, corners, color);
+        };
+        let (points, tones): (Vec<_>, Vec<_>) = mesh.into_iter().map(|(p, alpha)| (p, Rgba { a: color.a * alpha, ..color })).unzip();
+        self.host.draw_mesh(item, &points, &tones);
     }
 
     fn draw_dashes(&mut self, item: u32, at: [f32; 2], Pattern { marks, width, color }: Pattern) {

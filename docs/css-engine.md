@@ -845,7 +845,7 @@ the first took 23 ms).
 ## Known gaps of the prototype
 
 - **Layout**: `float`. A box that floats is a block below the content before it.
-- **Paint**: background pictures by address, triangles made of the borders of an empty box, double and 3D borders, group opacity, inset
+- **Paint**: background pictures by address, slanted corners between borders of different colours (only an empty box has them), double and 3D borders, group opacity, inset
   blur, `backdrop-filter`, `filter` other than `blur()` of a picture, and `clip-path` other than `polygon()`.
   `backdrop-filter` draws nothing on purpose: Godot has to copy the screen for each such element in every frame. On an
   Android emulator one panel took about 0.5 ms and four took 2 to 4 ms of processor time (the graphics chip was not measured).
