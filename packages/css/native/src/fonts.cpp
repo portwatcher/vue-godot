@@ -6,6 +6,12 @@
 #include "apple_outlines.h"
 #endif
 
+#ifdef ANDROID_ENABLED
+#include "file_pages.h"
+
+#include <fcntl.h>
+#endif
+
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/os.hpp>
 
@@ -533,8 +539,53 @@ Fonts::Source Fonts::source_of(const String &path, const String &name, int weigh
 }
 
 /// To read a large font takes longer than all the rest of a first layout.
+#ifdef ANDROID_ENABLED
+/// A large system font without a copy in memory: the array has the pages of the file. The font for Chinese, Japanese and
+/// Korean has 32 MB, and the other apps use the same pages. Empty where that is not possible.
+///
+/// The memory for so large an array ends at the end of a page, so some more bytes move its start to the start of a page.
+/// It stays until the app ends, see `file_pages::put`.
+static PackedByteArray mapped(const String &path) {
+	static HashMap<String, PackedByteArray> &known = *memnew((HashMap<String, PackedByteArray>));
+	if (const PackedByteArray *data = known.getptr(path)) {
+		return *data;
+	}
+	constexpr int64_t LARGE = 1 << 20;
+	const int file = ::open(path.utf8().get_data(), O_RDONLY | O_CLOEXEC);
+	const int64_t size = file < 0 ? 0 : int64_t(lseek(file, 0, SEEK_END));
+	PackedByteArray data;
+	if (size >= LARGE) {
+		data.resize(size);
+		if (const int64_t shift = int64_t(file_pages::shift_of(data.ptr())); shift != 0) {
+			data = PackedByteArray();
+			data.resize(size + shift);
+			std::fill_n(data.ptrw() + size, shift, uint8_t(0));
+		}
+		if (file_pages::shift_of(data.ptr()) == 0) {
+			const bool done = file_pages::put(file, size_t(size), data.ptrw());
+			// Also after a failure, which can leave a hole in the memory.
+			memnew(PackedByteArray(data));
+			known[path] = done ? data : PackedByteArray();
+		}
+	}
+	if (file >= 0) {
+		close(file);
+	}
+	const PackedByteArray *out = known.getptr(path);
+	return out == nullptr ? PackedByteArray() : *out;
+}
+#endif
+
 void Fonts::read_ahead(const String &path, const String &name, int weight) {
 	const Source source = source_of(path, name, weight);
+#ifdef ANDROID_ENABLED
+	if (source.part.size == 0 && !files.has(source.key)) {
+		if (const PackedByteArray data = mapped(path); !data.is_empty()) {
+			files[source.key] = data;
+			return;
+		}
+	}
+#endif
 	const bool known = files.has(source.key) || std::any_of(readings.begin(), readings.end(), [&](const auto &reading) { return reading->key == source.key; });
 #ifdef IOS_ENABLED
 	if (!known && !source.written.empty()) {
@@ -592,7 +643,12 @@ const PackedByteArray &Fonts::contents(const String &path, const Source &source,
 		} else
 #endif
 		if (source.part.size == 0) {
-			data = FileAccess::get_file_as_bytes(path);
+#ifdef ANDROID_ENABLED
+			data = mapped(path);
+#endif
+			if (data.is_empty()) {
+				data = FileAccess::get_file_as_bytes(path);
+			}
 		} else if (FILE *file = std::fopen(path.utf8().get_data(), "rb")) {
 			data.resize(source.part.size);
 			if (!source.part.fill(parts_of(file), data.ptrw())) {
