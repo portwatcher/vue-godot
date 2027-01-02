@@ -1,4 +1,5 @@
 import { type Component, defineComponent, h, inject, type InjectionKey, nextTick, onBeforeUnmount, onMounted, type PropType, provide, type Ref, shallowRef, type SlotsType, type VNode, watch } from 'vue'
+import { afterInteractions, untilAtRest } from './interactions.js'
 import { findScroller, portHeight, portTop, scrollTarget, usePageScope } from './scroller.js'
 
 export type RowKey = string | number
@@ -6,10 +7,12 @@ export type RowKey = string | number
 /** How many parts of a row are there. A row that is heavy to make adds one part in each frame. */
 const ROW_STAGE: InjectionKey<Readonly<Ref<number>>> = Symbol('vue-godot-row-stage')
 const COMPLETE: Readonly<Ref<number>> = shallowRef(Infinity)
+/** The time in one frame for new rows, in milliseconds. */
+const SLICE = 6
 
 /**
  * The parts that a row of a `VirtualList` with `stages` shows now: 0 in its first frame, 1 in the next one and so on.
- * Rows that come with the list, and components outside of one, have all parts at once.
+ * Components outside of a list have all parts at once.
  */
 export function useRowStage(): Readonly<Ref<number>> {
   return inject(ROW_STAGE, COMPLETE)
@@ -58,7 +61,9 @@ export const VirtualList = defineComponent({
     const heights = new Map<RowKey, number>()
     const rows = new Map<Element, RowKey>()
     const stages = new Map<RowKey, Ref<number>>()
-    let listed = false
+    let gone = false
+    /** Whether the list of a page that does not show waits for the app to rest. */
+    let waits = false
     let measured = 0
     let scroller: HTMLElement | undefined
     let frame = 0
@@ -67,6 +72,7 @@ export const VirtualList = defineComponent({
     /** The place of each row, and of the end. */
     let places: number[] = [0]
 
+    const shows = (): boolean => page?.active.value !== false
     const mean = (): number => (heights.size ? measured / heights.size : props.estimate + props.gap)
     const place = (): void => {
       const usual = mean()
@@ -86,21 +92,21 @@ export const VirtualList = defineComponent({
     }
     const between = (value: number, low: number, high: number): number => Math.min(Math.max(value, low), high)
 
-    /** Takes the rows one step closer to the ones that the window needs. */
-    const step = (): void => {
-      frame = 0
+    /** Adds one part of the rows that the window needs, and says whether more are to come. The ones that show come first. */
+    const grow = (): 'seen' | 'near' | undefined => {
       const element = root.value
-      if (!element || !scroller || !keys.length || page?.active.value === false) return
-      const height = portHeight(scroller)
-      if (!height) return
-      const top = portTop(scroller) - element.getBoundingClientRect().top
-      const more = height * props.overscan
       const count = keys.length
+      const height = element && scroller && count ? portHeight(scroller) : 0
+      if (!element || !scroller || !height) return
+      let [start, end] = range.value
+      // A page that does not show has the place of the one that does: it gets the rows for its first picture.
+      const hidden = !shows()
+      const top = hidden ? places[start] : portTop(scroller) - element.getBoundingClientRect().top
+      const more = hidden ? 0 : height * props.overscan
       const first = between(rowAt(top), 0, count - 1)
       const last = between(rowAt(top + height) + 1, first + 1, count)
       const from = between(rowAt(top - more), 0, first)
       const to = between(rowAt(top + height + more) + 1, last, count)
-      let [start, end] = range.value
       if (end <= first || start >= last || start >= end) [start, end] = [first, first]
       let left = Math.max(props.perFrame, 1)
       let parts = false
@@ -119,20 +125,48 @@ export const VirtualList = defineComponent({
       }
       // Rows go away later than they come, so a finger that goes up and down makes nothing.
       const far = height * 0.75
-      while (end > to && end > start + 1 && places[end - 1] > top + height + more + far) end--
-      while (start < from && start < end - 1 && places[start + 1] < top - more - far) start++
+      if (!hidden) {
+        while (end > to && end > start + 1 && places[end - 1] > top + height + more + far) end--
+        while (start < from && start < end - 1 && places[start + 1] < top - more - far) start++
+      }
       if (start !== range.value[0] || end !== range.value[1]) {
         range.value = [start, end]
         parts ||= props.stages > 1
       }
-      if (parts || end < to || start > from) plan()
-      if (to === count && told !== count) {
+      if (to === count && told !== count && !hidden) {
         told = count
         emit('end')
       }
+      if (parts || end < last || start > first) return 'seen'
+      return end < to || start > from ? 'near' : undefined
+    }
+    /** Goes on in this frame while there is time. */
+    const step = async (): Promise<void> => {
+      const end = performance.now() + SLICE
+      let next = grow()
+      while (next === 'seen' && performance.now() < end) {
+        await nextTick()
+        if (performance.now() < end) next = grow()
+      }
+      frame = 0
+      if (next === 'near') await afterInteractions()
+      if (next) plan()
+    }
+    const begin = (): void => {
+      if (!frame && !gone) frame = requestAnimationFrame(() => void step())
     }
     const plan = (): void => {
-      if (!frame) frame = requestAnimationFrame(step)
+      if (shows()) begin()
+      else if (!waits) {
+        waits = true
+        void untilAtRest().then(() => {
+          waits = false
+          begin()
+        })
+      }
+    }
+    const onScroll = (): void => {
+      if (shows()) begin()
     }
     const update = (): void => {
       keys = props.items.map((item, index) => props.itemKey(item as never, index))
@@ -140,8 +174,8 @@ export const VirtualList = defineComponent({
       if (told > keys.length) told = -1
       const [start, end] = range.value
       if (end > keys.length) range.value = [Math.min(start, keys.length), keys.length]
-      // The first rows come with the list, so there is no empty picture.
-      else if (!end && keys.length) range.value = [0, Math.min(Math.max(props.perFrame, 2), keys.length)]
+      // The first row comes with the list, so there is no empty picture.
+      else if (!end && keys.length) range.value = [0, 1]
       plan()
     }
     update()
@@ -157,12 +191,12 @@ export const VirtualList = defineComponent({
     }, { flush: 'sync' })
 
     let sizes: ResizeObserver | undefined
-    const resized = (entries: ResizeObserverEntry[]): void => {
-      if (!scroller || !root.value || page?.active.value === false) return
+    const measure = (elements: readonly Element[]): void => {
+      if (!scroller || !root.value || !shows()) return
       const usual = mean()
       const top = portTop(scroller) - root.value.getBoundingClientRect().top
       let shift = 0
-      for (const { target } of entries) {
+      for (const target of elements) {
         const key = rows.get(target)
         const height = (target as HTMLElement).offsetHeight
         if (key === undefined || !height) continue
@@ -199,19 +233,19 @@ export const VirtualList = defineComponent({
       if (!element) return
       scroller = findScroller(element)
       const target = scrollTarget(scroller)
-      target.addEventListener('scroll', plan, { passive: true })
+      target.addEventListener('scroll', onScroll, { passive: true })
       window.addEventListener('resize', plan)
       stop = () => {
-        target.removeEventListener('scroll', plan)
+        target.removeEventListener('scroll', onScroll)
         window.removeEventListener('resize', plan)
       }
-      sizes = new ResizeObserver(resized)
+      sizes = new ResizeObserver((entries) => measure(entries.map(({ target }) => target)))
       for (const row of rows.keys()) sizes.observe(row)
-      listed = true
-      step()
+      plan()
     })
-    if (page) watch(page.active, (active) => active && void nextTick(plan))
+    if (page) watch(page.active, (active) => active && void nextTick(() => measure([...rows.keys()])))
     onBeforeUnmount(() => {
+      gone = true
       if (frame) cancelAnimationFrame(frame)
       stop?.()
       sizes?.disconnect()
@@ -233,7 +267,7 @@ export const VirtualList = defineComponent({
         ...props.items.slice(start, end).map((item, offset) => {
           const key = keys[start + offset]
           let stage = stages.get(key)
-          if (!stage) stages.set(key, (stage = shallowRef(listed ? 0 : Infinity)))
+          if (!stage) stages.set(key, (stage = shallowRef(0)))
           return h(ListRow, { key, stage, ref: follow(key), item, index: start + offset, gap: props.gap, onVnodeBeforeUnmount: forget }, slots)
         }),
         h('div', { key: '>', class: 'vg-list-space', style: { height: `${Math.max((places[keys.length] ?? 0) - (places[end] ?? 0), 0)}px` } }),

@@ -70,23 +70,18 @@
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
 }
-/* The pager is as high as the page that shows. The other ones only look in from the side. Those that show inherit, because a
-   page of the stack that is covered hides what is in it. */
+/* The pager is as high as the page that shows. The other ones are beside it, and what is above them cuts them off. They have
+   no `visibility` of their own: a change of it would style everything in them again, in the first frame of a swipe. */
 .vg-pager-page {
   flex: none;
   width: 100%;
   height: 0;
-  visibility: hidden;
   scroll-snap-align: start;
   scroll-snap-stop: always;
 }
 .vg-pager-active {
   height: auto;
-  min-height: 70vh;
-}
-.vg-pager-active,
-.vg-pager-moving > .vg-pager-page {
-  visibility: inherit;
+  min-height: var(--vg-pager-room, 70vh);
 }
 
 /* RefreshControl */

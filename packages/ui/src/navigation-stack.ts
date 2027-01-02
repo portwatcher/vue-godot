@@ -3,6 +3,8 @@ import {
   type ShallowRef, type SlotsType, Suspense, type VNode, watch,
 } from 'vue'
 import { followDrag } from './gesture.js'
+import { useHeldUpdates } from './held-updates.js'
+import { beginInteraction } from './interactions.js'
 import { animate, reducedMotion } from './motion.js'
 import { PAGE_SCOPE, setPageScroller } from './scroller.js'
 
@@ -16,9 +18,10 @@ export type StackAction = 'push' | 'pop' | 'replace'
 
 interface Layer {
   readonly key: string
+  readonly order: number
   readonly root: boolean
   readonly entry: ShallowRef<StackEntry>
-  /** Whether the content is there. Before that the layer shows `fallback`, so a push starts at once. */
+  /** Whether the content is there. A page far below the one that shows loses it. */
   readonly ready: ShallowRef<boolean>
   readonly page: ShallowRef<HTMLElement | null>
   readonly scroller: ShallowRef<HTMLElement | null>
@@ -29,6 +32,8 @@ const DURATION = 350
 const EASING = 'cubic-bezier(0.3, 0.75, 0.25, 1)'
 /** How far the page below moves to the side, as a part of its width. */
 const PARALLAX = -0.28
+/** A page whose async `setup` takes longer than this shows `fallback`. */
+const PATIENCE = 150
 
 const shifted = (part: number): string => `translateX(${(part * 100).toFixed(3)}%)`
 
@@ -48,7 +53,19 @@ const PageContent = defineComponent({
     expose({ tell })
     watch(() => props.active, tell, { flush: 'post' })
     onMounted(tell)
+    useHeldUpdates(() => props.active)
     return () => slots.default?.()
+  },
+})
+
+/** What shows while the async `setup` of a page runs. Most pages are there before the first picture, and then it never renders. */
+const Fallback = defineComponent({
+  name: 'PageFallback',
+  setup(_, { slots }) {
+    const late = shallowRef(false)
+    const timer = setTimeout(() => (late.value = true), PATIENCE)
+    onBeforeUnmount(() => clearTimeout(timer))
+    return () => h('div', { class: 'vg-stack-fallback' }, late.value ? slots.default?.() : undefined)
   },
 })
 
@@ -64,17 +81,20 @@ const StackLayer = defineComponent({
   setup(props, { slots }) {
     const active = computed(() => props.active)
     provide(PAGE_SCOPE, { active, scroller: props.scroller })
-    const fallback = (): VNode => h('div', { class: 'vg-stack-fallback' }, slots.fallback?.())
     return () =>
       props.ready
-        ? h(Suspense, { timeout: 0 }, { default: () => h(PageContent, { active: props.active }, { default: () => slots.default?.() }), fallback })
-        : fallback()
+        ? h(Suspense, { timeout: 0 }, {
+            default: () => h(PageContent, { active: props.active }, { default: () => slots.default?.() }),
+            fallback: () => h(Fallback, null, { default: () => slots.fallback?.() }),
+          })
+        : null
   },
 })
 
 /**
  * Pages on top of each other. The one that `entry` names shows, and the ones below it stay as they are, with their scroll
- * position. A new key slides in, an older one slides back out. Nothing of this waits for the content of the new page.
+ * position. A new key slides in with its content, an older one slides back out. A page that the user left stays in memory for
+ * a while, so the same key shows it again as it was.
  */
 export const NavigationStack = defineComponent({
   name: 'NavigationStack',
@@ -86,6 +106,8 @@ export const NavigationStack = defineComponent({
     edgeSwipe: { type: Boolean, default: false },
     /** Pages above the root that stay. Older ones are made again when the user comes back to them. */
     limit: { type: Number, default: 8 },
+    /** Pages that the user went back from and that stay in memory. */
+    keep: { type: Number, default: 4 },
     animated: { type: Boolean, default: true },
   },
   emits: {
@@ -98,6 +120,8 @@ export const NavigationStack = defineComponent({
   setup(props, { slots, emit, expose }) {
     const roots = shallowReactive<Layer[]>([])
     const pushed = shallowReactive<Layer[]>([])
+    /** Pages that the user went back from, the last one at the end. */
+    const kept = shallowReactive<Layer[]>([])
     const root = shallowRef<Layer>()
     const leaving = shallowRef<Layer>()
     /** The page that shows at the side of a moving one. */
@@ -105,23 +129,50 @@ export const NavigationStack = defineComponent({
     const moving = shallowRef(false)
     const active: ComputedRef<Layer | undefined> = computed(() => pushed[pushed.length - 1] ?? root.value)
     let run = 0
+    let made = 0
     /** The user has swiped the page out already. */
     let swiped = false
 
-    const create = (entry: StackEntry, ready: boolean): Layer => ({
+    let endMotion: (() => void) | undefined
+    const setMoving = (on: boolean): void => {
+      moving.value = on
+      if (on) endMotion ??= beginInteraction()
+      else {
+        endMotion?.()
+        endMotion = undefined
+      }
+    }
+
+    const create = (entry: StackEntry): Layer => ({
       key: entry.key,
+      order: made++,
       root: entry.root === true,
       entry: shallowRef(entry),
-      ready: shallowRef(ready),
+      ready: shallowRef(true),
       page: shallowRef(null),
       scroller: shallowRef(null),
     })
+    /** The page of a new entry: the one that the user left before, from its top, or a new one. */
+    const open = (entry: StackEntry): Layer => {
+      const index = kept.findIndex((layer) => layer.key === entry.key)
+      if (index < 0) return create(entry)
+      const [layer] = kept.splice(index, 1)
+      layer.entry.value = entry
+      if (layer.scroller.value) layer.scroller.value.scrollTop = 0
+      return layer
+    }
+    /** Takes the pages above `length` out of the stack. */
+    const leave = (length: number): void => {
+      const gone = pushed.splice(length).filter((layer) => layer.ready.value)
+      if (!props.keep || !gone.length) return
+      const all = [...kept, ...gone]
+      kept.splice(0, kept.length, ...all.slice(-props.keep))
+    }
     const settle = (): void => {
       leaving.value = undefined
       below.value = undefined
-      moving.value = false
-      for (const layer of [...roots, ...pushed]) {
-        layer.ready.value ||= layer === active.value
+      setMoving(false)
+      for (const layer of [...roots, ...pushed, ...kept]) {
         const style = layer.page.value?.style
         if (!style) continue
         style.transition = ''
@@ -134,7 +185,7 @@ export const NavigationStack = defineComponent({
     }
     const slide = async (top: Layer, other: Layer | undefined, from: number, to: number): Promise<void> => {
       const mine = ++run
-      moving.value = true
+      setMoving(true)
       below.value = other
       await nextTick()
       if (mine !== run) return
@@ -150,8 +201,6 @@ export const NavigationStack = defineComponent({
     /** Shows the page without a motion. */
     const jump = (): void => {
       run++
-      const layer = active.value
-      if (layer) layer.ready.value = true
       void nextTick(settle)
     }
 
@@ -166,49 +215,48 @@ export const NavigationStack = defineComponent({
         run++
         settle()
       }
+      const done = swiped
+      swiped = false
       if (entry.root) {
         let next = roots.find((layer) => layer.key === entry.key)
-        const known = next !== undefined
-        if (!next) roots.push((next = create(entry, still || pushed.length === 0)))
+        if (!next) roots.push((next = create(entry)))
         next.entry.value = entry
         const back = pushed.length > 0 && props.action !== 'replace' && (props.action === 'pop' || root.value === next || !root.value)
-        pushed.length = 0
+        leave(0)
         root.value = next
-        if (back && !still && !swiped && old) {
+        if (back && !still && !done && old) {
           leaving.value = old
-          if (!known) next.ready.value = false
           void slide(old, next, 0, 1)
         } else jump()
-        swiped = false
         return
       }
       const index = pushed.findIndex((layer) => layer.key === entry.key)
       if (index >= 0) {
         const layer = pushed[index]
         layer.entry.value = entry
-        pushed.length = index + 1
-        if (still || swiped || !old) jump()
+        layer.ready.value = true
+        leave(index + 1)
+        if (still || done || !old) jump()
         else {
           leaving.value = old
           void slide(old, layer, 0, 1)
         }
-        swiped = false
         return
       }
-      swiped = false
       if (props.action === 'replace') {
         pushed.pop()
-        pushed.push(create(entry, true))
+        pushed.push(open(entry))
         jump()
       } else if (props.action === 'pop' && old && !still) {
         // A page that was open before the app started: it comes from below.
-        pushed.length = 0
-        const layer = create(entry, false)
+        leave(0)
+        const layer = open(entry)
         pushed.push(layer)
+        if (done) return jump()
         leaving.value = old
         void slide(old, layer, 0, 1)
       } else {
-        const layer = create(entry, still || !old)
+        const layer = open(entry)
         pushed.push(layer)
         if (still || !old) jump()
         else void slide(layer, old, 1, 0)
@@ -227,7 +275,7 @@ export const NavigationStack = defineComponent({
           start: (drag) => {
             if (moving.value || !pushed.length || drag.x <= Math.abs(drag.y)) return false
             run++
-            moving.value = true
+            setMoving(true)
             below.value = pushed[pushed.length - 2] ?? root.value
             return true
           },
@@ -263,6 +311,7 @@ export const NavigationStack = defineComponent({
     onBeforeUnmount(() => {
       run++
       stop?.()
+      endMotion?.()
       setPageScroller(null)
     })
     expose({ depth: computed(() => pushed.length), moving })
@@ -292,8 +341,11 @@ export const NavigationStack = defineComponent({
       )
     }
     return () => {
-      const upper = leaving.value && !leaving.value.root ? [...pushed, leaving.value] : pushed
-      return [...roots.map(renderLayer), ...upper.map(renderLayer)]
+      const top = leaving.value
+      const upper = top && !top.root ? [...pushed, top] : pushed
+      const all = [...roots.entries(), ...upper.entries(), ...kept.filter((layer) => layer !== top).entries()]
+      // Always in the order in which they were made: a page that changes its place in the document loses its scroll position.
+      return all.sort(([, one], [, other]) => one.order - other.order).map(([index, layer]) => renderLayer(layer, index))
     }
   },
 })

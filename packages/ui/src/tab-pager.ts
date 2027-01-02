@@ -1,7 +1,12 @@
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, type PropType, provide, shallowReactive, shallowRef, type SlotsType, watch } from 'vue'
-import { findScroller, PAGE_SCOPE, portTop, usePageScope } from './scroller.js'
+import { useHeldUpdates } from './held-updates.js'
+import { afterInteractions, beginInteraction } from './interactions.js'
+import { findScroller, PAGE_SCOPE, portHeight, portTop, usePageScope } from './scroller.js'
 
 export type TabKey = string | number
+
+/** How long a page has to rest before the ones beside it get their content. */
+const REST = 350
 
 /** One page of the pager. It tells the components in it whether they show. */
 const PagerPage = defineComponent({
@@ -10,7 +15,9 @@ const PagerPage = defineComponent({
   setup(props, { slots }) {
     const outer = usePageScope()
     const scroller = outer?.scroller ?? shallowRef<HTMLElement | null>(null)
-    provide(PAGE_SCOPE, { active: computed(() => props.active && outer?.active.value !== false), scroller })
+    const active = computed(() => props.active && outer?.active.value !== false)
+    provide(PAGE_SCOPE, { active, scroller })
+    useHeldUpdates(() => active.value)
     return () => slots.default?.()
   },
 })
@@ -18,6 +25,7 @@ const PagerPage = defineComponent({
 /**
  * Pages side by side. A finger moves them, and the engine takes them to the next one without any script.
  * All pages scroll with the box around the pager, and each one keeps its own place in it.
+ * The pages beside the open one get their content while nothing moves, so a swipe finds them there.
  */
 export const TabPager = defineComponent({
   name: 'TabPager',
@@ -27,6 +35,8 @@ export const TabPager = defineComponent({
     /** The height of what stays above the pages when the box around scrolls, such as a bar of tabs. */
     stickyTop: { type: Number, default: 0 },
     swipe: { type: Boolean, default: true },
+    /** Makes the pages beside the open one before a swipe asks for them. */
+    ahead: { type: Boolean, default: true },
   },
   emits: {
     'update:modelValue': (_key: TabKey) => true,
@@ -37,15 +47,22 @@ export const TabPager = defineComponent({
   setup(props, { slots, emit }) {
     const pager = shallowRef<HTMLElement>()
     const pages = new Map<TabKey, HTMLElement>()
-    /** Only a page that was open once has content. The others show the placeholder. */
+    /** A page that never was open nor beside an open one shows the placeholder. */
     const opened = shallowReactive(new Set<TabKey>([props.modelValue]))
     /** How far each page had gone past the top of the pager. */
     const places = new Map<TabKey, number>()
-    /** A class and no state of Vue: the first frame of a swipe must not render the pages again. */
+    /** The pages that stand at their own place for the motion. No state of Vue: the first frame of a swipe must not render. */
+    const placed = new Set<TabKey>()
     let moving = false
+    let endMotion: (() => void) | undefined
     const setMoving = (on: boolean): void => {
       moving = on
-      pager.value?.classList.toggle('vg-pager-moving', on)
+      if (on) endMotion ??= beginInteraction()
+      else {
+        placed.clear()
+        endMotion?.()
+        endMotion = undefined
+      }
     }
     const index = (): number => Math.max(props.keys.indexOf(props.modelValue), 0)
     let scroller: HTMLElement | undefined
@@ -60,16 +77,25 @@ export const TabPager = defineComponent({
       return Math.abs(element.scrollLeft - place * width) > 1 ? undefined : place
     }
     const past = (): number => (scroller && pager.value ? portTop(scroller) + props.stickyTop - pager.value.getBoundingClientRect().top : 0)
-    /** Puts the other pages where the user left them, below what stays at the top. */
+    let gone = 0
     const begin = (): void => {
       if (moving) return
       setMoving(true)
-      const gone = past()
+      gone = past()
       places.set(props.modelValue, Math.max(gone, 0))
-      for (const [key, element] of pages) {
-        if (key === props.modelValue) continue
-        if (gone <= 0) places.delete(key)
-        element.style.transform = gone > 0 ? `translateY(${gone - (places.get(key) ?? 0)}px)` : ''
+      if (gone <= 0) for (const key of pages.keys()) if (key !== props.modelValue) places.delete(key)
+    }
+    /** Puts a page that comes into view where the user left it, below what stays at the top. */
+    const putInPlace = (key: TabKey | undefined): void => {
+      if (key === undefined || key === props.modelValue || placed.has(key)) return
+      placed.add(key)
+      const element = pages.get(key)
+      if (element) element.style.transform = gone > 0 ? `translateY(${gone - (places.get(key) ?? 0)}px)` : ''
+    }
+    const putBack = (): void => {
+      for (const key of placed) {
+        const element = pages.get(key)
+        if (element) element.style.transform = ''
       }
     }
     const finish = (): void => {
@@ -84,8 +110,9 @@ export const TabPager = defineComponent({
         return
       }
       const key = props.keys[place]
-      const gone = past()
-      for (const page of pages.values()) page.style.transform = ''
+      gone = past()
+      putBack()
+      emit('progress', place)
       if (key !== undefined && key !== props.modelValue) {
         opened.add(key)
         emit('update:modelValue', key)
@@ -103,6 +130,8 @@ export const TabPager = defineComponent({
       const place = element.scrollLeft / pageWidth(element)
       if (!moving && Math.abs(place - index()) < 0.002) return
       begin()
+      putInPlace(props.keys[Math.floor(place)])
+      putInPlace(props.keys[Math.ceil(place)])
       emit('progress', place)
       clearTimeout(timer)
       // For a browser without `scrollend`.
@@ -121,9 +150,9 @@ export const TabPager = defineComponent({
       const element = pager.value
       opened.add(key)
       if (!element || Math.round(element.scrollLeft / pageWidth(element)) === index()) return
-      const gone = past()
+      gone = past()
       places.set(old, Math.max(gone, 0))
-      for (const page of pages.values()) page.style.transform = ''
+      putBack()
       const place = gone > 0 ? places.get(key) ?? 0 : 0
       void nextTick(() => {
         show()
@@ -134,16 +163,49 @@ export const TabPager = defineComponent({
     })
     watch(() => props.keys.join('\n'), () => void nextTick(() => show()))
 
+    let rest: ReturnType<typeof setTimeout> | undefined
+    const page = usePageScope()
+    /** Makes one more page beside the open one, then waits again. */
+    const makeAhead = async (): Promise<void> => {
+      await afterInteractions()
+      if (page?.active.value === false || moving) return
+      const next = [1, -1].map((step) => props.keys[index() + step]).find((key) => key !== undefined && !opened.has(key))
+      if (next === undefined) return
+      opened.add(next)
+      planAhead()
+    }
+    const planAhead = (): void => {
+      clearTimeout(rest)
+      if (props.ahead) rest = setTimeout(() => void makeAhead(), REST)
+    }
+    watch([() => props.modelValue, () => props.keys.length, () => page?.active.value], planAhead, { flush: 'post' })
+
+    let room = 0
+    /** A short page reaches to the end of the window too, so a swipe works also below its content. */
+    const fill = (): void => {
+      const element = pager.value
+      if (!element || !scroller) return
+      const height = portHeight(scroller)
+      const end = scroller.firstElementChild ? parseFloat(getComputedStyle(scroller.firstElementChild).paddingBottom) || 0 : 0
+      const top = element.getBoundingClientRect().top - portTop(scroller) + scroller.scrollTop
+      const next = Math.floor(Math.max(height - top - end, height * 0.7))
+      if (next === room) return
+      room = next
+      element.style.setProperty('--vg-pager-room', `${room}px`)
+    }
     let sizes: ResizeObserver | undefined
     onMounted(() => {
       const element = pager.value
       if (!element) return
+      planAhead()
       scroller = findScroller(element)
       let width = pageWidth(element)
       show()
+      fill()
       element.addEventListener('scroll', onScroll)
       element.addEventListener('scrollend', finish)
       sizes = new ResizeObserver(() => {
+        fill()
         if (pageWidth(element) === width) return
         width = pageWidth(element)
         show()
@@ -152,6 +214,8 @@ export const TabPager = defineComponent({
     })
     onBeforeUnmount(() => {
       clearTimeout(timer)
+      clearTimeout(rest)
+      endMotion?.()
       sizes?.disconnect()
     })
 

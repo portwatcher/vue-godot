@@ -6,11 +6,12 @@ does not stop.
 
 A component here follows three rules:
 
-- A motion never waits for content. The page slides first, and its content comes after that.
+- A motion never waits for data. The page slides in at once with its content, and what a server
+  sends comes after the motion.
 - The engine moves things, not the script. Motions are CSS transitions, and swipes are scroll
   snap. A slow script does not stop them.
 - One frame makes a small part only. Lists make a few rows in a frame, and a heavy row comes in
-  parts.
+  parts. A page that does not show renders only while the app rests.
 
 They use standard DOM and CSS, so they also run in a browser.
 
@@ -51,9 +52,10 @@ route, and say what led there.
 | `entry`             | `{ key, root }`. One key is one page. A `root` page belongs to the tab bar: it stays, and a change to it has no motion   |
 | `action`            | `push`, `pop` or `replace`. Without it, a key that is in the stack pops, and any other key pushes                        |
 | `edgeSwipe`         | A drag from the left edge goes back. Android has its own gesture for this, so use it on iOS                              |
+| `keep`              | How many pushed pages stay after the user left them, so that the same key comes back from memory                         |
 | `limit`             | How many pushed pages keep their content, 8 by default. The stack makes older ones again when the user goes back to them |
 | `animated`          | `false` changes pages without a motion. The stack also does that when the user prefers reduced motion                    |
-| `#fallback`         | What a page shows while it slides in and while its async `setup` runs                                                    |
+| `#fallback`         | What a page shows when its async `setup` runs for longer than 150 ms                                                     |
 | `@back`             | The user swiped the page away. Go back in the router                                                                     |
 | `@settled`          | The page shows and nothing moves                                                                                         |
 
@@ -62,14 +64,30 @@ Each page has its own scroll box and keeps its place. `window.scrollY`, `window.
 run in the components of a page as in `<KeepAlive>`. `usePageScope()` gives a component `active`
 and `scroller` of its page.
 
-`TabPager` puts pages side by side. `keys` are the pages and `v-model` is the open one. A page gets
-its content when it opens for the first time; before that it shows `#placeholder`. All pages scroll
+`TabPager` puts pages side by side. `keys` are the pages and `v-model` is the open one. The pages
+beside it get their content while the app rests, and the other ones when they open; before that a
+page shows `#placeholder`. `:ahead="false"` makes each page only when it opens. The pager reaches at
+least to the end of the window, so a swipe also works on an empty page. All pages scroll
 with the box around the pager, and each one keeps its own place. `stickyTop` is the height of what
 stays above the pages, and `@progress` tells the place between two pages for a mark that moves with
 the finger.
 
 `RefreshControl` goes at the top of a page. A pull at the top calls `refresh`, and the spinner
 turns until its promise ends.
+
+## Work that waits
+
+Scripts and drawing share a thread, so what can wait must not come in the middle of a motion.
+
+| Function                   | What it does                                                                                                               |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `afterInteractions(limit)` | Resolves when nothing moves, at once if nothing does, and after `limit` ms at the latest. Use it on the answer of a server |
+| `beginInteraction()`       | Says that something moves. Call the function that it returns at the end. The components here already do this               |
+| `untilAtRest(quiet)`       | Resolves when nothing moves and no touch or scroll came for `quiet` ms. Use it for work that the user does not see         |
+
+The components of a covered page and of a closed tab keep their state, but their renders wait for
+`untilAtRest()` or until the page shows again. An answer for a page that nobody sees does not stop
+the one that the user scrolls.
 
 ## Lists
 

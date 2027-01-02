@@ -1,5 +1,6 @@
 export * from './controls.js'
 export { type Drag, type DragOptions, followDrag } from './gesture.js'
+export { afterInteractions, beginInteraction, untilAtRest } from './interactions.js'
 export { NavigationStack, type StackAction, type StackEntry } from './navigation-stack.js'
 export { RefreshControl } from './refresh-control.js'
 export { findScroller, PAGE_SCOPE, type PageScope, usePageScope } from './scroller.js'
