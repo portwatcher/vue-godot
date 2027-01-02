@@ -4,7 +4,7 @@ import {
 } from 'vue'
 import { followDrag } from './gesture.js'
 import { useHeldUpdates } from './held-updates.js'
-import { beginInteraction } from './interactions.js'
+import { beginInteraction, untilAtRest } from './interactions.js'
 import { animate, reducedMotion } from './motion.js'
 import { PAGE_SCOPE, setPageScroller } from './scroller.js'
 
@@ -27,6 +27,8 @@ interface Layer {
   readonly scroller: ShallowRef<HTMLElement | null>
   /** What it rendered last. */
   readonly drawn: VNode[]
+  /** How many elements it had when the user left it. */
+  size?: number
 }
 
 const DURATION = 350
@@ -110,6 +112,8 @@ export const NavigationStack = defineComponent({
     limit: { type: Number, default: 8 },
     /** Pages that the user went back from and that stay in memory. */
     keep: { type: Number, default: 4 },
+    /** Elements that those pages have together at most. The last one stays, whatever its size. */
+    keepSize: { type: Number, default: 1500 },
     animated: { type: Boolean, default: true },
   },
   emits: {
@@ -134,6 +138,7 @@ export const NavigationStack = defineComponent({
     let made = 0
     /** The user has swiped the page out already. */
     let swiped = false
+    let over = false
 
     let endMotion: (() => void) | undefined
     const setMoving = (on: boolean): void => {
@@ -161,15 +166,33 @@ export const NavigationStack = defineComponent({
       if (index < 0) return create(entry)
       const [layer] = kept.splice(index, 1)
       layer.entry.value = entry
+      layer.size = undefined
       if (layer.scroller.value) layer.scroller.value.scrollTop = 0
       return layer
     }
     /** Takes the pages above `length` out of the stack. */
     const leave = (length: number): void => {
       const gone = pushed.splice(length).filter((layer) => layer.ready.value)
-      if (!props.keep || !gone.length) return
-      const all = [...kept, ...gone]
-      kept.splice(0, kept.length, ...all.slice(-props.keep))
+      if (props.keep) kept.push(...gone)
+    }
+    const tooMany = (): boolean => {
+      if (kept.length > props.keep) return true
+      if (kept.length < 2) return false
+      for (const layer of kept) layer.size ??= layer.page.value?.getElementsByTagName('*').length
+      return kept.reduce((sum, { size = 0 }) => sum + size, 0) > props.keepSize
+    }
+    let trims = false
+    /** Lets old pages go. Each one is a long piece of work, so it waits until the app rests. */
+    const trim = async (): Promise<void> => {
+      if (trims) return
+      trims = true
+      await untilAtRest()
+      while (!over && tooMany()) {
+        kept.shift()
+        await nextTick()
+        await untilAtRest()
+      }
+      trims = false
     }
     const settle = (): void => {
       leaving.value = undefined
@@ -181,10 +204,11 @@ export const NavigationStack = defineComponent({
         style.transition = ''
         style.transform = ''
       }
-      const over = pushed.length - props.limit
-      if (over > 0) for (const layer of pushed.slice(0, over)) if (layer.ready.value) layer.ready.value = false
+      const old = pushed.length - props.limit
+      if (old > 0) for (const layer of pushed.slice(0, old)) if (layer.ready.value) layer.ready.value = false
       setPageScroller(active.value?.scroller.value ?? null)
       if (active.value) emit('settled', active.value.entry.value)
+      if (kept.length) void trim()
     }
     const slide = async (top: Layer, other: Layer | undefined, from: number, to: number): Promise<void> => {
       const mine = ++run
@@ -312,6 +336,7 @@ export const NavigationStack = defineComponent({
       }, { immediate: true })
     })
     onBeforeUnmount(() => {
+      over = true
       run++
       stop?.()
       endMotion?.()

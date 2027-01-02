@@ -8,6 +8,7 @@ import type {
   ElementHost,
   Environment,
   BackdropRequest,
+  EdgeEffect,
   EventAnswer,
   HostEvent,
   HostEventType,
@@ -32,6 +33,7 @@ export interface CssSurface extends Control {
   load_table(table: PackedByteArray, userAgent: boolean): boolean
   set_environment(viewport: Vector2, dark: boolean, reducedMotion: boolean, hover: boolean): void
   set_scrollbars(shows: boolean): void
+  set_edge_effect(effect: number): void
   set_screen(pixelRatio: number, safeArea: Vector4): void
   glide?(): void
   apply(numbers: PackedByteArray, texts: string): number
@@ -218,6 +220,9 @@ export class SurfaceHost implements ElementHost {
   }
   setScrollbars(kind: Scrollbars): void {
     this.ready().set_scrollbars(kind !== 'none')
+  }
+  setEdgeEffect(kind: EdgeEffect): void {
+    this.ready().set_edge_effect(['none', 'stretch', 'bounce'].indexOf(kind))
   }
 
   // ------------------------------------------------------------------ tree

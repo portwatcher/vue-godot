@@ -98,6 +98,8 @@ enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 1
 enum Object : uint32_t { OBJECT_BOX = 1, OBJECT_OPENING = 2, OBJECT_BITS = 7 };
 /// The numbers of `hold` there.
 enum Hold : uint32_t { HOLD_INSIDE = 2048, HOLD_BEFORE = 4096 };
+/// What content does past its end.
+enum Edge : uint32_t { EDGE_NONE = 0, EDGE_STRETCH = 1, EDGE_BOUNCE = 2 };
 
 /// Closing brackets with their ink in the left half: at the end of a line `text-spacing-trim` can take the other half away.
 /// Chrome leaves commas and stops as they are.
@@ -433,7 +435,9 @@ CssSurface::CssSurface() :
 	rs->canvas_item_set_clip(window, true);
 	const VgcssHost host = make_host();
 	engine = vgcss_new(&host);
-	vgcss_set_android_keyboard(engine, OS::get_singleton()->has_feature("android"));
+	const OS *os = OS::get_singleton();
+	vgcss_set_android_keyboard(engine, os->has_feature("android"));
+	vgcss_set_edge_effect(engine, os->has_feature("android") ? EDGE_STRETCH : os->has_feature("ios") ? EDGE_BOUNCE : EDGE_NONE);
 	set_focus_mode(FOCUS_ALL);
 }
 
@@ -1276,11 +1280,11 @@ void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 		item.cut = RID();
 	}
 	if (item.content.is_valid()) {
-		// The clip rectangle moves with the content, so add the scroll position again.
-		const Vector2 scroll(state.scroll[0], state.scroll[1]);
+		// The clip rectangle moves with the content, so take its scroll position and its scale away again.
+		const Vector2 scroll(state.scroll[0], state.scroll[1]), scale(state.scale[0], state.scale[1]);
 		const float *c = state.clip_rect;
-		rs->canvas_item_set_transform(item.content, Transform2D(0.0f, -scroll));
-		rs->canvas_item_set_custom_rect(item.content, true, Rect2(Vector2(c[0], c[1]) + scroll, Vector2(c[2], c[3])));
+		rs->canvas_item_set_transform(item.content, Transform2D(scale.x, 0.0f, 0.0f, scale.y, -scroll.x, -scroll.y));
+		rs->canvas_item_set_custom_rect(item.content, true, Rect2((Vector2(c[0], c[1]) + scroll) / scale, Vector2(c[2], c[3]) / scale));
 	}
 }
 
@@ -2476,6 +2480,10 @@ void CssSurface::set_scrollbars(bool shows) {
 	queue_render();
 }
 
+void CssSurface::set_edge_effect(int64_t effect) {
+	vgcss_set_edge_effect(engine, uint32_t(effect));
+}
+
 void CssSurface::set_screen(double ratio, const Vector4 &safe_area) {
 	const float area[4] = { float(safe_area.x), float(safe_area.y), float(safe_area.z), float(safe_area.w) };
 	const float next = ratio > 0.0 ? float(ratio) : 1.0f;
@@ -2605,6 +2613,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("clear_tables"), &CssSurface::clear_tables);
 	ClassDB::bind_method(D_METHOD("set_environment", "viewport", "dark", "reduced_motion", "hover"), &CssSurface::set_environment);
 	ClassDB::bind_method(D_METHOD("set_scrollbars", "shows"), &CssSurface::set_scrollbars);
+	ClassDB::bind_method(D_METHOD("set_edge_effect", "effect"), &CssSurface::set_edge_effect);
 	ClassDB::bind_method(D_METHOD("set_screen", "pixel_ratio", "safe_area"), &CssSurface::set_screen);
 	ClassDB::bind_method(D_METHOD("glide"), &CssSurface::glide);
 	ClassDB::bind_method(D_METHOD("apply", "numbers", "texts"), &CssSurface::apply);

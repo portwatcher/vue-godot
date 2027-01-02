@@ -53,6 +53,7 @@ route, and say what led there.
 | `action`            | `push`, `pop` or `replace`. Without it, a key that is in the stack pops, and any other key pushes                        |
 | `edgeSwipe`         | A drag from the left edge goes back. Android has its own gesture for this, so use it on iOS                              |
 | `keep`              | How many pushed pages stay after the user left them, so that the same key comes back from memory                         |
+| `keepSize`          | How many elements those pages have together at most, 1500 by default. The last page always stays                         |
 | `limit`             | How many pushed pages keep their content, 8 by default. The stack makes older ones again when the user goes back to them |
 | `animated`          | `false` changes pages without a motion. The stack also does that when the user prefers reduced motion                    |
 | `#fallback`         | What a page shows when its async `setup` runs for longer than 150 ms                                                     |

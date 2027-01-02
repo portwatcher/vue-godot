@@ -441,6 +441,12 @@ test('matchMedia and resize follow the environment', () => {
   document.setEnvironment(ENVIRONMENT)
 })
 
+test('getElementsByTagName takes a name and no selector', () => {
+  const box = document.createElement('div')
+  box.innerHTML = '<p><b></b><b></b></p><svg><linearGradient></linearGradient></svg>'
+  assert.deepEqual(['b', 'B', '*', 'linearGradient', 'p b', 'b, p'].map((name) => box.getElementsByTagName(name).length), [2, 2, 5, 1, 0, 0])
+})
+
 test('getElementsByClassName takes any class name', () => {
   body.innerHTML = '<p class="w-1/2 md:flex"></p>'
   assert.equal(body.getElementsByClassName('w-1/2 md:flex').length, 1)

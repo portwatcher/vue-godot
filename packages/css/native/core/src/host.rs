@@ -108,8 +108,10 @@ pub struct ItemState {
     pub clip_rect: [f32; 4],
     /// Another item, recorded between `mask(item, mask::ITEM)` and `mask(item, mask::END)`, says with its alpha what of this one shows.
     pub masked: u32,
-    /// The content moves by the negative of this.
+    /// The content moves by the negative of this, after `scale`.
     pub scroll: [f32; 2],
+    /// The size of the content on each axis, 1 but for a stretched end, see `edges`.
+    pub scale: [f32; 2],
     /// 1 for an item that is in the box of `parent` and not in its content: above all of it, not moved and not cut with it.
     pub above: u32,
 }

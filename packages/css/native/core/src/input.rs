@@ -885,8 +885,11 @@ impl Engine {
         if self.leading_finger(node) != Some(self.input.pointers[index].input.id) {
             return;
         }
+        let delta = self.give_back_pull(node, std::array::from_fn(|i| if axes[i] { delta[i] } else { 0.0 }));
         let at = self.scroll_of(node);
-        self.scroll_to(node, std::array::from_fn(|i| if axes[i] { at[i] + delta[i] } else { at[i] }));
+        self.scroll_to(node, std::array::from_fn(|i| at[i] + delta[i]));
+        let now = self.scroll_of(node);
+        self.pull_edge(node, std::array::from_fn(|i| at[i] + delta[i] - now[i]));
     }
 
     pub fn pointer_up(&mut self, input: PointerInput) {
@@ -913,11 +916,12 @@ impl Engine {
             let last = !self.input.pointers.iter().any(|p| p.input.id != input.id && matches!(p.gesture, Gesture::Scroll { node: other, .. } if other == node));
             if last && !rested && self.nodes[node as usize].layout.is_some() {
                 let (velocity, with_drag) = (p.velocity(), p.still == 0);
-                let velocity = std::array::from_fn(|i| if axes[i] { velocity[i] } else { 0.0 });
+                let velocity = self.let_go_of_edge(node, std::array::from_fn(|i| if axes[i] { velocity[i] } else { 0.0 }));
                 if !self.rest_at_place(node, velocity, now, with_drag) {
                     self.fling(node, velocity, now, with_drag);
                 }
             } else if last {
+                self.let_go_of_edge(node, [0.0; 2]);
                 self.rest_at_place(node, [0.0; 2], now, false);
             }
             self.input.pointers.remove(index);
@@ -995,7 +999,10 @@ impl Engine {
             _ => {}
         }
         match gesture {
-            Gesture::Scroll { node, .. } => self.snap_around(node),
+            Gesture::Scroll { node, .. } => {
+                self.let_go_of_edge(node, [0.0; 2]);
+                self.snap_around(node);
+            }
             Gesture::Spent => self.snap_around(self.node_of(down)),
             _ => {}
         }

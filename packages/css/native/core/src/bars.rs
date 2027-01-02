@@ -345,6 +345,7 @@ impl Engine {
             clip_rect: [from[0], from[1], (to[0] - from[0]).max(0.0), (to[1] - from[1]).max(0.0)],
             masked: 0,
             scroll: [0.0; 2],
+            scale: [1.0; 2],
             above: 1,
         };
         // A paint can have given the number of the parent to another item.

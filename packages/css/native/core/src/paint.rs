@@ -281,6 +281,7 @@ impl Engine {
         let is_input = self.control_overflow(node).is_some();
         // The chosen option must not cover the arrow, which is a background in the padding.
         let is_select = !is_input && self.is_select(node);
+        let (scale, scroll) = self.edge_view(node, scroll.map(|v| self.snap(v)));
         ItemState {
             parent,
             index,
@@ -298,7 +299,8 @@ impl Engine {
                 [left, top, (size[0] - left - right).max(0.0), (size[1] - top - bottom).max(0.0)]
             },
             masked: u32::from(slot.style.mask.as_deref().is_some_and(Layers::masks) && !self.is_silhouette(node)),
-            scroll: scroll.map(|v| self.snap(v)),
+            scroll,
+            scale,
             above: 0,
         }
     }
@@ -475,7 +477,7 @@ impl Engine {
             if front == 0 {
                 front = self.host.new_item();
             }
-            let state = ItemState { parent: item, index: behind as i32, matrix: IDENTITY, opacity: 1.0, clip: 0, clip_rect: [0.0; 4], masked: 0, scroll: [0.0; 2], above: 0 };
+            let state = ItemState { parent: item, index: behind as i32, matrix: IDENTITY, opacity: 1.0, clip: 0, clip_rect: [0.0; 4], masked: 0, scroll: [0.0; 2], scale: [1.0; 2], above: 0 };
             self.host.update_item(front, &state);
         } else if front != 0 {
             self.host.free_item(std::mem::take(&mut front));
@@ -644,30 +646,35 @@ impl Engine {
     /// `round`, a box on the way.
     pub fn sleeve_state(&self, holder: NodeId, way: &[NodeId], parent: u32, index: i32, round: Option<NodeId>) -> (ItemState, [f32; 4]) {
         let base = self.place_of(holder);
-        let mut scroll = [0.0f32; 2];
+        let (mut scroll, mut scale) = ([0.0f32; 2], [1.0f32; 2]);
         let (mut from, mut to) = ([f32::NEG_INFINITY; 2], [f32::INFINITY; 2]);
         let mut hole = [0.0; 4];
         for &step in way {
             let state = self.item_state(step, 0, 0, self.place_of(self.paint_parent(step)), base);
             if state.clip != 0 {
                 let [x, y, w, h] = state.clip_rect;
-                let at = [state.matrix[4] + x - scroll[0], state.matrix[5] + y - scroll[1]];
-                for (i, size) in [w, h].into_iter().enumerate() {
+                let at: [f32; 2] = std::array::from_fn(|i| (state.matrix[4 + i] + [x, y][i]) * scale[i] - scroll[i]);
+                let size = [w * scale[0], h * scale[1]];
+                for i in 0..2 {
                     from[i] = from[i].max(at[i]);
-                    to[i] = to[i].min(at[i] + size);
+                    to[i] = to[i].min(at[i] + size[i]);
                 }
                 if round == Some(step) {
-                    hole = [at[0], at[1], w, h];
+                    hole = [at[0], at[1], size[0], size[1]];
                 }
             }
-            scroll = [scroll[0] + state.scroll[0], scroll[1] + state.scroll[1]];
+            // The content of the step has its scale from the corner of the step.
+            for i in 0..2 {
+                scroll[i] += scale[i] * (state.scroll[i] + state.matrix[4 + i] * (state.scale[i] - 1.0));
+                scale[i] *= state.scale[i];
+            }
         }
         if round == Some(holder) {
             hole = self.item_state(holder, 0, 0, base, base).clip_rect;
         }
         let clip_rect = [from[0], from[1], (to[0] - from[0]).max(0.0), (to[1] - from[1]).max(0.0)];
         let clip = 1 + u32::from(round.is_some());
-        (ItemState { parent, index, matrix: IDENTITY, opacity: 1.0, clip, clip_rect, masked: 0, scroll, above: 0 }, hole)
+        (ItemState { parent, index, matrix: IDENTITY, opacity: 1.0, clip, clip_rect, masked: 0, scroll, scale, above: 0 }, hole)
     }
 
     /// The round corners that a box with a sleeve passes. The corners of `holder` count too: they did not look at boxes in

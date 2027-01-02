@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { box, drag, endTransition, h, mount, nextTick, settle, wait } from './setup.mjs'
 
-const { defineComponent, onActivated, onDeactivated, onMounted, onUnmounted, shallowReactive } = await import('vue')
+const { defineComponent, onActivated, onDeactivated, onMounted, onUnmounted, shallowReactive, shallowRef } = await import('vue')
 const { afterInteractions, NavigationStack, usePageScope } = await import('../dist/index.js')
 
 async function stack(first, options = {}) {
@@ -93,8 +93,30 @@ test('only some of the pages that the user left stay in memory', async () => {
     await view.go(root, 'pop')
     await settle()
   }
+  assert.ok(!view.log.includes('gone /b'), 'an old page goes when the app rests')
+  await wait(600)
   assert.deepEqual(view.all('.vg-stack-page').map((page) => page.textContent), ['/a true', '/d false'])
   assert.ok(view.log.includes('gone /b'))
+})
+
+test('large pages that the user left stay only as long as there is room', async () => {
+  const sizes = { '/b': 20, '/c': 20, '/d': 90 }
+  const entry = shallowRef(root)
+  const view = await mount(() => h(NavigationStack, { entry: entry.value, keepSize: 50, animated: false }, {
+    default: ({ entry: { key } }) => h('div', { class: 'content', title: key }, Array.from({ length: sizes[key] ?? 1 }, () => h('p'))),
+  }))
+  const visit = async (key) => {
+    for (const next of [{ key }, root]) {
+      entry.value = next
+      await settle()
+    }
+    await wait(900)
+    return view.all('.content').map((page) => page.title)
+  }
+  assert.deepEqual(await visit('/b'), ['/a', '/b'])
+  assert.deepEqual(await visit('/c'), ['/a', '/b', '/c'])
+  assert.deepEqual(await visit('/d'), ['/a', '/d'], 'the last one stays, whatever its size')
+  assert.deepEqual(view.errors, [])
 })
 
 test('a push and a pop render only the pages that show', async () => {
