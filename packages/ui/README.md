@@ -11,7 +11,7 @@ A component here follows three rules:
 - The engine moves things, not the script. Motions are CSS transitions, and swipes are scroll
   snap. A slow script does not stop them.
 - One frame makes a small part only. Lists make a few rows in a frame, and a heavy row comes in
-  parts. A page that does not show renders only while the app rests.
+  parts. A page that does not show renders only while the app rests, and a push or a pop leaves it alone.
 
 They use standard DOM and CSS, so they also run in a browser.
 
