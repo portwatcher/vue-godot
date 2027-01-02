@@ -28,6 +28,15 @@ export class TextSource {
   }
 }
 
+/**
+ * Bytes that nobody else has, so the body takes them without a copy.
+ *
+ * @internal
+ */
+export class ByteSource {
+  constructor(readonly bytes: Uint8Array) {}
+}
+
 export type GodotBodyInit =
   | string
   | ArrayBuffer
@@ -37,6 +46,7 @@ export type GodotBodyInit =
   | GodotURLSearchParams
   | ReadableStream<Uint8Array>
   | TextSource
+  | ByteSource
 
 /** A body that can be read more than once, because it is not a stream. */
 type BodySource = Uint8Array | GodotBlob | GodotFormData | TextSource
@@ -54,6 +64,9 @@ function extractBody(body: GodotBodyInit | null | undefined): ExtractedBody {
   if (body === null || body === undefined) return EMPTY_BODY
   if (body instanceof TextSource) {
     return { source: body, stream: null, type: null }
+  }
+  if (body instanceof ByteSource) {
+    return { source: body.bytes, stream: null, type: null }
   }
   if (body instanceof GodotBlob) {
     return { source: body, stream: null, type: body.type || null }

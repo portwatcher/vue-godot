@@ -1,13 +1,15 @@
 // First, because `ofetch` reads the globals when it loads.
 import '@vue-godot/browser/register'
 import * as api from '@vue-godot/browser'
-import { OS } from 'godot'
+import { ClassDB, OS } from 'godot'
 import { ofetch } from 'ofetch'
 import { check, equal, rejection } from './shared-cases.mjs'
 import { createSuite } from './suite-runner'
 
 const HTTP = OS.get_environment('VG_TEST_HTTP')
 const OTHER = OS.get_environment('VG_TEST_OTHER')
+const HTTPS = OS.get_environment('VG_TEST_HTTPS')
+const UNTRUSTED = OS.get_environment('VG_TEST_UNTRUSTED')
 const CLOSED = OS.get_environment('VG_TEST_CLOSED')
 
 interface Echo {
@@ -38,6 +40,14 @@ async function waitForNoPending(): Promise<void> {
     await delay(25)
   }
   throw new Error('the server still sees an open connection')
+}
+
+/** Whether the runtime has the class behind http-worker.ts. */
+const hasWorker = ClassDB.class_exists('GodotJavaScriptHttp')
+
+async function connection(origin = HTTP): Promise<number> {
+  const response = await api.fetch(`${origin}/connection`)
+  return ((await response.json()) as { connection: number }).connection
 }
 
 function crc32(bytes: Uint8Array): number {
@@ -374,6 +384,74 @@ export default createSuite(() => [
       equal(manual.status, 302)
       const refused = api.fetch(to('/json', 302), { redirect: 'error' })
       equal((await rejection(refused)).message, 'Failed to fetch')
+    },
+  ],
+  [
+    'https: a trusted server, and one that is not',
+    async () => {
+      const response = await api.fetch(`${HTTPS}/json`)
+      equal(await response.json(), { ok: true, text: 'héllo 漢字 😀' })
+      const error = await rejection(api.fetch(`${UNTRUSTED}/json`))
+      equal(error.message, 'Failed to fetch')
+      const { cause } = error as Error & { cause: Error }
+      check(/TLS handshake failed/.test(cause.message), cause.message)
+    },
+  ],
+  [
+    'many requests share a few connections',
+    async () => {
+      if (!hasWorker) return 'not in this runtime'
+      for (const origin of [HTTP, HTTPS]) {
+        const first = await connection(origin)
+        equal(await connection(origin), first)
+        const all = await Promise.all(
+          Array.from({ length: 40 }, () => connection(origin)),
+        )
+        const count = new Set(all).size
+        check(count <= 6, `${count} connections`)
+        check(all.includes(first))
+      }
+      // The server closes this one just when the next request comes.
+      const used = await connection()
+      await (await api.fetch(`${HTTP}/last-answer`)).text()
+      const posted = await echo({ body: 'again' })
+      equal(posted.body, 'again')
+      check((await connection()) !== used)
+    },
+  ],
+  [
+    'gzip, but not for a range',
+    async () => {
+      if (!hasWorker) return 'not in this runtime'
+      for (const count of [1, 1_000_000]) {
+        const response = await api.fetch(`${HTTP}/packed?count=${count}`)
+        const { accepts, text } = (await response.json()) as Record<
+          string,
+          string
+        >
+        equal([accepts, text.length], ['gzip', count * 2])
+      }
+      const headers = { range: 'bytes=0-' }
+      const range = await api.fetch(`${HTTP}/packed?count=1`, { headers })
+      equal(((await range.json()) as { accepts: string }).accepts, '')
+    },
+  ],
+  [
+    'a body that nobody can read any more',
+    async () => {
+      if (!hasWorker) return 'not in this runtime'
+      await waitForNoPending()
+      await (async () => {
+        const response = await api.fetch(`${HTTP}/endless`)
+        equal(response.status, 200)
+      })()
+      equal(await pendingRequests(), 1)
+      const runtime = ClassDB.instantiate('GodotJavaScriptRuntimeInfo')
+      for (let i = 0; i < 3; i++) {
+        runtime.call('collect_garbage')
+        await delay(20)
+      }
+      await waitForNoPending()
     },
   ],
   [

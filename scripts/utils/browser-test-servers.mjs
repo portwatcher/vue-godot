@@ -99,6 +99,35 @@ function createRequestListener(state) {
       if (count < 3) request.socket.destroy()
       else json(response, { attempts: count })
     },
+    // The number of the connection, which stays the same for as long as it is open.
+    '/connection': (request, response) => {
+      const { socket } = request
+      if (!state.sockets.has(socket)) state.sockets.set(socket, ++state.socketCount)
+      json(response, { connection: state.sockets.get(socket) })
+    },
+    // Answers, and loses the connection when the next request comes over it.
+    '/last-answer': (request, response) => {
+      state.closing.add(request.socket)
+      json(response, {})
+    },
+    '/packed': (request, response, params) => {
+      const accepts = request.headers['accept-encoding'] ?? ''
+      const text = JSON.stringify({ accepts, text: '漢字'.repeat(Number(params.get('count'))) })
+      const isPacked = accepts.includes('gzip')
+      response.writeHead(200, isPacked ? { 'content-encoding': 'gzip' } : {})
+      response.end(isPacked ? zlib.gzipSync(text) : text)
+    },
+    // Sends until the connection closes.
+    '/endless': (request, response) => {
+      state.pending++
+      request.socket.on('close', () => state.pending--)
+      const part = Buffer.alloc(100_000)
+      const send = () => {
+        while (!response.destroyed && response.write(part));
+      }
+      response.on('drain', send)
+      send()
+    },
     '/too-large': (request, response) => {
       response.writeHead(413)
       response.end('too large')
@@ -106,6 +135,10 @@ function createRequestListener(state) {
     },
   }
   return (request, response) => {
+    if (state.closing.has(request.socket)) {
+      request.socket.destroy()
+      return
+    }
     const url = new URL(request.url, 'http://test')
     const route = routes[url.pathname]
     if (route) {
@@ -288,7 +321,8 @@ async function startTlsServer(certificate, listener) {
   // `localhost` can also mean ::1, so serve both loopback addresses.
   const ipv6 = net.createServer((socket) => server.emit('connection', socket))
   await new Promise((resolve, reject) => {
-    ipv6.on('error', reject)
+    // A machine without IPv6 has one address only.
+    ipv6.on('error', (error) => (error.code === 'EAFNOSUPPORT' ? resolve() : reject(error)))
     ipv6.listen(port, '::1', resolve)
   })
   return {
@@ -332,7 +366,7 @@ async function startSlowProxy(port, milliseconds) {
 }
 
 export async function startBrowserTestServers() {
-  const state = { pending: 0, flaky: new Map() }
+  const state = { pending: 0, flaky: new Map(), sockets: new WeakMap(), socketCount: 0, closing: new WeakSet() }
   const main = await startHttpServer(state)
   // A second origin, for redirects that must drop credentials.
   const other = await startHttpServer(state)

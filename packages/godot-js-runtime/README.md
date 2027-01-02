@@ -338,6 +338,42 @@ runtime.remove_busy_listener(new Callable(nativeObject, 'method_name'))
   a script method) gets its call after the script, and returns `null` at once.
 - It goes with its object, and it stays when the scripts are loaded again.
 
+## HTTP on a thread
+
+`HTTPClient` of Godot works only while a script polls it, so each request takes
+time of many frames, most of all while it connects. `GodotJavaScriptHttp` does
+the same on a thread of its own, and tells the script when there is something to
+read. `fetch()` of `@vue-godot/browser` uses it. The class does not exist on the
+Web, where Godot has no sockets.
+
+```ts
+const http = ClassDB.instantiate('GodotJavaScriptHttp')
+http.connect('changed', new Callable((id, stage, error) => {}))
+const id = http.send('example.com', 443, true, HTTPClient.Method.METHOD_GET, '/', ['host: example.com'], new PackedByteArray())
+```
+
+| Member | What it does |
+| --- | --- |
+| `send(host, port, tls, method, path, headers, body)` | Starts a request and returns its number. TLS trusts what `TLSOptions.client()` trusts. |
+| `changed(id, stage, error)` | Comes on the main thread. Stage 1: the head is there, and the body can have more bytes. 2: everything is there. 3: it failed, and the object has forgotten it. |
+| `get_head(id)` | `[status, headers]`, or an empty array when it is too early. |
+| `read(id)` | The bytes of the body since the last call. The thread stops to read when 1 MB waits for the script. |
+| `drop(id)` | Forgets a request, and stops it when it still runs. Call it at the end of each request that did not fail. |
+| `get_connection_count()`, `get_request_count()` | The connections opened so far, and the requests that are not forgotten. |
+
+- Each signal comes in a deferred call of its own, so the promises that it starts
+  run before the next one. After 5 ms in a frame the rest waits for the next frame.
+- A connection stays open for 30 seconds after its last request. At most 6 are
+  open to one origin. When the server closes one just as a request comes,
+  the request goes over a new one.
+- The thread asks for gzip and unpacks it, unless the request has a `Range` or an
+  `Accept-Encoding` header.
+- Without requests the thread sleeps.
+
+The runtime also decodes UTF-8 for the packages:
+`globalThis[Symbol.for('godot-js-runtime.decodeUtf8')]` returns the text of a
+`Uint8Array`, or `null` when it is not valid.
+
 ## Garbage collection
 
 JavaScript frees most values at once, when the last reference to them goes

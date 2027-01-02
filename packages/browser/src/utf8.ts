@@ -51,6 +51,11 @@ export function encodeUtf8(input: string): Uint8Array {
 // eslint-disable-next-line no-control-regex
 const NON_ASCII = /[^\0-\x7f]/
 
+/** Of godot-js-runtime: the text of valid UTF-8, or `null`. Older ones do not have it. */
+const decodeNatively = (globalThis as Record<symbol, unknown>)[
+  Symbol.for('godot-js-runtime.decodeUtf8')
+] as ((bytes: Uint8Array) => string | null) | undefined
+
 /** Move `end` back so that it does not split a multi-byte sequence. */
 function sequenceBoundary(bytes: Uint8Array, end: number): number {
   let lead = end - 1
@@ -87,6 +92,9 @@ export class Utf8Decoder {
 
   /** Decode `bytes`. With `flush`, an unfinished sequence is an error. */
   decode(bytes: Uint8Array, flush: boolean): string {
+    const whole = this._needed === 0 ? decodeNatively?.(bytes) : null
+    if (typeof whole === 'string') return whole
+
     let output = ''
     let units: number[] = []
     const length = bytes.length

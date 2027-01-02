@@ -1323,6 +1323,40 @@ void test_commonjs_bytecode_and_fallback() {
 
 } // namespace
 
+void test_text_decoder() {
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeHost runtime(resources, console, leak_checked_options());
+	evaluated(runtime,
+			"globalThis.decode = globalThis[Symbol.for('godot-js-runtime.decodeUtf8')];"
+			"globalThis.read = (...bytes) => String(decode(new Uint8Array(bytes)))");
+	expect(evaluated(runtime, "read()") == "", "an empty array is no empty text");
+	expect(evaluated(runtime, "decode(new Uint8Array([0x78, 0x61, 0, 0x62, 0x79]).subarray(1, 4)) === 'a\\0b'") == "true",
+			"the decoder does not keep to its part of the buffer");
+	expect(evaluated(runtime,
+				   "read(0xef, 0xbb, 0xbf, 0xe6, 0xbc, 0xa2, 0xc3, 0xa9, 0xf0, 0x9f, 0x98, 0x80)"
+				   " === '\\ufeff\\u6f22\\u00e9\\ud83d\\ude00'") == "true",
+			"the decoder changes valid text");
+	for (const char *bytes : {
+				 "0x80",
+				 "0xc0, 0xaf",
+				 "0xc3",
+				 "0xe0, 0x80, 0x80",
+				 "0xed, 0xa0, 0x80",
+				 "0xe6, 0xbc",
+				 "0xe6, 0xbc, 0x41",
+				 "0xf0, 0x80, 0x80, 0x80",
+				 "0xf4, 0x90, 0x80, 0x80",
+				 "0xf5, 0x80, 0x80, 0x80",
+				 "0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0xff",
+		 }) {
+		expect(evaluated(runtime, std::string("read(") + bytes + ")") == "null",
+				std::string("the decoder takes ") + bytes);
+	}
+	expect(evaluated(runtime, "try { decode('text') } catch (error) { error.name }") == "TypeError",
+			"the decoder takes something else than bytes");
+}
+
 int main() {
 	const std::vector<std::pair<std::string, std::function<void()>>> tests = {
 		{ "evaluation, exceptions, console, features", test_evaluation_exceptions_console_and_features },
@@ -1335,6 +1369,7 @@ int main() {
 		{ "unhandled rejections after the jobs", test_unhandled_rejections_are_reported_after_the_jobs },
 		{ "collection of new objects keeps what lives", test_collection_of_new_objects_keeps_what_lives },
 		{ "garbage collection waits for idle time", test_garbage_collection_waits_for_idle_time },
+		{ "the text decoder", test_text_decoder },
 		{ "module resolution", test_module_resolution },
 		{ "ESM, JSON, cycles, cache, bad paths", test_esm_json_cycles_cache_and_bad_paths },
 		{ "CommonJS, JSON, cycles, cache, Vite chunks", test_commonjs_json_cycles_cache_and_vite_chunks },

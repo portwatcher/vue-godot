@@ -17,6 +17,7 @@
 #include "godot_js_runtime/runtime/script_metadata_key.hpp"
 #include "godot_js_runtime/runtime/scoped_js_value.hpp"
 #include "godot_js_runtime/runtime/source_map.hpp"
+#include "godot_js_runtime/runtime/utf8.hpp"
 #include "godot_js_runtime/version.hpp"
 #include "godot_js_runtime/runtime/quickjs_engine.h"
 
@@ -247,6 +248,12 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		if (!install_console()) {
 			const JavaScriptException exception = capture_exception(context);
 			startup_error = "Could not install JavaScript console: " + format_exception(exception);
+			shutdown();
+			return;
+		}
+		if (!install_text_decoder()) {
+			const JavaScriptException exception = capture_exception(context);
+			startup_error = "Could not install the text decoder: " + format_exception(exception);
 			shutdown();
 			return;
 		}
@@ -937,6 +944,45 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 					   global.get(),
 					   "console",
 					   console.release()) >= 0;
+	}
+
+	static JSValue js_decode_utf8(
+			JSContext *context,
+			JSValueConst,
+			int argument_count,
+			JSValueConst *arguments) {
+		std::size_t size = 0;
+		const std::uint8_t *bytes = JS_GetUint8Array(
+				context,
+				&size,
+				argument_count > 0 ? arguments[0] : JS_UNDEFINED);
+		if (bytes == nullptr) {
+			// An empty array can have no memory.
+			return JS_HasException(context) ? JS_EXCEPTION : JS_NewString(context, "");
+		}
+		return is_valid_utf8(bytes, size)
+				? JS_NewStringLen(context, reinterpret_cast<const char *>(bytes), size)
+				: JS_NULL;
+	}
+
+	// `globalThis[Symbol.for('godot-js-runtime.decodeUtf8')]`: the text of a
+	// Uint8Array, or null when it is not valid. A decoder in JavaScript, which
+	// takes care of everything else, is several times slower.
+	bool install_text_decoder() {
+		ScopedValue global(context, JS_GetGlobalObject(context));
+		ScopedValue symbol(context, JS_NewSymbol(context, "godot-js-runtime.decodeUtf8", true));
+		if (JS_IsException(global.get()) || JS_IsException(symbol.get())) {
+			return false;
+		}
+		const JSAtom name = JS_ValueToAtom(context, symbol.get());
+		const int defined = JS_DefinePropertyValue(
+				context,
+				global.get(),
+				name,
+				JS_NewCFunction(context, js_decode_utf8, "decodeUtf8", 1),
+				JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+		JS_FreeAtom(context, name);
+		return defined >= 0;
 	}
 
 	std::string value_to_string(JSContext *value_context, JSValueConst value) {
