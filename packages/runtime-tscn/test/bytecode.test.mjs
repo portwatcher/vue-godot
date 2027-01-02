@@ -40,7 +40,7 @@ function withProject(run) {
   }
 }
 
-async function buildApp(root, options) {
+async function buildApp(root, options, format = 'cjs') {
   fs.mkdirSync(path.join(root, 'src'), { recursive: true })
   fs.writeFileSync(
     path.join(root, 'src/main.js'),
@@ -56,7 +56,7 @@ async function buildApp(root, options) {
     build: {
       lib: {
         entry: path.join(root, 'src/main.js'),
-        formats: ['cjs'],
+        formats: [format],
         fileName: () => 'app.js',
       },
       rollupOptions: {
@@ -107,6 +107,24 @@ test(
       read('app.js').split('\n')[1],
       read('chunks/lazy.js').split('\n')[1],
     )
+  }),
+)
+
+test(
+  'ES modules get bytecode too, and stay ES modules without their source',
+  { skip },
+  withProject(async (root, godot) => {
+    await buildApp(root, { godot, source: 'omit' }, 'es')
+    for (const name of ['app.js', 'chunks/lazy.js']) {
+      const file = path.join(root, 'dist', name)
+      const text = fs.readFileSync(file, 'utf-8')
+      assert.equal(
+        fs.readFileSync(`${file}.qbc`, 'utf-8'),
+        `res://dist/${name}${text}`,
+      )
+      assert.ok(!hasCommonJsBundleBanner(text))
+      assert.throws(() => new Function(text)(), /Build the app again/)
+    }
   }),
 )
 

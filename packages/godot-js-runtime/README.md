@@ -225,10 +225,13 @@ the scalar packed arrays, arrays of wrappers for the vector and color arrays.
 
 ## Precompiled bytecode
 
-When `res://dist/app.js` is a CommonJS bundle and `res://dist/app.js.qbc`
-exists, the runtime starts the bundle from that bytecode and does not parse
-the source. The build step is in `@vue-godot/runtime-tscn/bytecode`; it calls
-`GodotJavaScriptRuntimeInfo.compile_bytecode(source, path)`.
+When `res://dist/app.js.qbc` exists next to `res://dist/app.js`, the runtime
+loads the script from that bytecode and does not parse the source. This is so
+for CommonJS bundles and for ES modules, also for those that `import()` loads
+later. The build step is in `@vue-godot/runtime-tscn/bytecode`; it calls
+`GodotJavaScriptRuntimeInfo.compile_bytecode(source, path)`. As at run time, a
+`.js` file is CommonJS when it starts with the banner
+`/*! godot-js-runtime:format=commonjs */`, and an ES module without it.
 
 The comparison of the source with the bytecode reads the whole source. For a
 bundle of some megabytes that is most of the start time. A third argument of
@@ -247,9 +250,9 @@ do not trust: their scripts already run in your app, and bytecode in them can
 also corrupt memory.
 
 Stack traces and source maps work as before. `Function.prototype.toString()`
-returns no source text for functions from bytecode. ES modules have no
-bytecode. `GodotJavaScriptRuntimeInfo.get_bytecode_module_count()` says how
-many modules used it.
+returns no source text for functions from bytecode.
+`GodotJavaScriptRuntimeInfo.get_bytecode_module_count()` says how many modules
+used it.
 
 ## Promise jobs
 

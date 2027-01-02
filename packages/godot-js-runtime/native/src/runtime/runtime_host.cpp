@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "godot_js_runtime/runtime/module_format.hpp"
 #include "godot_js_runtime/runtime/module_resolver.hpp"
 #include "godot_js_runtime/runtime/runtime_module_provider.hpp"
 #include "godot_js_runtime/runtime/script_metadata_key.hpp"
@@ -1204,24 +1205,19 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 			return module;
 		}
 
+		ScopedValue compiled(module_context, es_module_code(module_context, path, source));
+		return JS_IsException(compiled.get())
+				? nullptr
+				: static_cast<JSModuleDef *>(JS_VALUE_GET_PTR(compiled.get()));
+	}
+
+	JSValue es_module_code(
+			JSContext *module_context,
+			const std::string &path,
+			const std::string &source) {
 		register_source_map(path, source);
-		ScopedValue compiled(
-				module_context,
-				JS_Eval(
-						module_context,
-						source.c_str(),
-						source.size(),
-						path.c_str(),
-						JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY));
-		if (JS_IsException(compiled.get())) {
-			return nullptr;
-		}
-		if (!JS_IsModule(compiled.get())) {
-			JS_ThrowInternalError(module_context, "Compiled module has an unexpected value type");
-			return nullptr;
-		}
-		JSModuleDef *module = static_cast<JSModuleDef *>(JS_VALUE_GET_PTR(compiled.get()));
-		return module;
+		const JSValue code = read_bytecode(module_context, path, source, ModuleKind::ES_MODULE);
+		return JS_IsUndefined(code) ? compile_module(module_context, path, source) : code;
 	}
 
 	static JSValue commonjs_require_callback(
@@ -1316,12 +1312,48 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 						JS_EVAL_FLAG_BACKTRACE_BARRIER);
 	}
 
-	// The same from the bytecode next to the source; undefined when there is
-	// none for exactly this source, path and engine.
-	JSValue read_commonjs_bytecode(
-			JSContext *read_context,
+	static JSValue compile_module(
+			JSContext *compile_context,
 			const std::string &path,
 			const std::string &source) {
+		return JS_Eval(
+				compile_context,
+				source.c_str(),
+				source.size(),
+				path.c_str(),
+				JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+	}
+
+	// The engine loads the imports of a module even if it only compiles it. An
+	// empty module stands in for each of them, because the bytecode holds only
+	// their names.
+	JSValue compile_lone_module(
+			JSContext *compile_context,
+			const std::string &path,
+			const std::string &source) {
+		JS_SetModuleLoaderFunc(
+				runtime,
+				nullptr,
+				[](JSContext *import_context, const char *name, void *) {
+					return JS_NewCModule(
+							import_context,
+							name,
+							[](JSContext *, JSModuleDef *) { return 0; });
+				},
+				this);
+		const JSValue code = compile_module(compile_context, path, source);
+		JS_SetModuleLoaderFunc(runtime, module_normalizer, module_loader, this);
+		return code;
+	}
+
+	// The bytecode next to the source, which is a module or the function of
+	// compile_commonjs(); undefined when there is none for exactly this source,
+	// path and engine. The engine loads the imports of a module as it reads it.
+	JSValue read_bytecode(
+			JSContext *read_context,
+			const std::string &path,
+			const std::string &source,
+			ModuleKind kind) {
 		std::string contents;
 		if (!resource_provider.read_bytecode(path + std::string(BYTECODE_SUFFIX), contents)) {
 			return JS_UNDEFINED;
@@ -1329,16 +1361,21 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		std::string_view payload;
 		std::string reason;
 		if (open_bytecode_package(contents, path, source, payload, reason)) {
-			const JSValue code = JS_ReadObject(
+			ScopedValue code(
 					read_context,
-					reinterpret_cast<const std::uint8_t *>(payload.data()),
-					payload.size(),
-					JS_READ_OBJ_BYTECODE);
-			if (!JS_IsException(code)) {
+					JS_ReadObject(
+							read_context,
+							reinterpret_cast<const std::uint8_t *>(payload.data()),
+							payload.size(),
+							JS_READ_OBJ_BYTECODE));
+			if (JS_IsException(code.get())) {
+				reason = format_exception(capture_exception(read_context));
+			} else if (JS_IsModule(code.get()) != (kind == ModuleKind::ES_MODULE)) {
+				reason = "it is for another module format";
+			} else {
 				++bytecode_modules;
-				return code;
+				return code.release();
 			}
-			reason = format_exception(capture_exception(read_context));
 		}
 		emit(
 				ConsoleLevel::WARNING,
@@ -1360,7 +1397,12 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		}
 		ExecutionGuard execution_guard(*this);
 		SourceGuard source_guard(*this, path);
-		ScopedValue code(context, compile_commonjs(context, path, source));
+		const bool commonjs = detect_javascript_module_format(path, source) ==
+				JavaScriptModuleFormat::COMMONJS;
+		ScopedValue code(
+				context,
+				commonjs ? compile_commonjs(context, path, source)
+						 : compile_lone_module(context, path, source));
 		if (JS_IsException(code.get())) {
 			return exception_result(context);
 		}
@@ -1427,7 +1469,7 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		}
 
 		register_source_map(path, source);
-		JSValue code = read_commonjs_bytecode(require_context, path, source);
+		JSValue code = read_bytecode(require_context, path, source, ModuleKind::COMMONJS);
 		if (JS_IsUndefined(code)) {
 			code = compile_commonjs(require_context, path, source);
 		}
@@ -1554,7 +1596,13 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		return result;
 	}
 
-	EvaluationResult evaluate_module(const std::string &entry_path) {
+	// Without `default_export` the result is the completion value.
+	EvaluationResult evaluate_module(
+			const std::string &entry_path,
+			JSValue *default_export = nullptr) {
+		if (default_export != nullptr) {
+			*default_export = JS_UNDEFINED;
+		}
 		if (context == nullptr) {
 			return host_error("JavaScript runtime has been shut down");
 		}
@@ -1578,22 +1626,11 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		}
 		observe_resource_module(entry.path, source);
 
-		register_source_map(entry.path, source);
 		ExecutionGuard execution_guard(*this);
 		SourceGuard source_guard(*this, entry.path);
-		ScopedValue compiled(
-				context,
-				JS_Eval(
-						context,
-						source.c_str(),
-						source.size(),
-						entry.path.c_str(),
-						JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY));
-		if (JS_IsException(compiled.get())) {
+		ScopedValue compiled(context, es_module_code(context, entry.path, source));
+		if (JS_IsException(compiled.get()) || JS_ResolveModule(context, compiled.get()) < 0) {
 			return exception_result(context);
-		}
-		if (!JS_IsModule(compiled.get())) {
-			return host_error("Compiled entry is not an ES module", "ModuleTypeError", entry.path);
 		}
 
 		JSModuleDef *module = static_cast<JSModuleDef *>(JS_VALUE_GET_PTR(compiled.get()));
@@ -1611,71 +1648,11 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 					JS_NewBool(context, true));
 		}
 		ScopedValue value(context, JS_EvalFunction(context, compiled.release()));
-		return JS_IsException(value.get()) ? exception_result(context) : success(value.get());
-	}
-
-	EvaluationResult evaluate_module_default(
-			const std::string &entry_path,
-			JSValue &default_export) {
-		default_export = JS_UNDEFINED;
-		if (context == nullptr) {
-			return host_error("JavaScript runtime has been shut down");
-		}
-		const ModuleResolution entry = resolve_entry(entry_path, ModuleKind::ES_MODULE);
-		if (!entry.ok || entry.virtual_module) {
-			return host_error(
-					entry.ok ? "A virtual module cannot be used as the runtime entry" : entry.error,
-					"ModuleResolutionError",
-					entry_path);
-		}
-		if (has_suffix(entry.path, ".json")) {
-			return host_error(
-					"A JSON module cannot be used as the runtime entry",
-					"ModuleTypeError",
-					entry.path);
-		}
-		std::string source;
-		std::string read_error;
-		if (!resource_provider.read_text(entry.path, source, read_error)) {
-			return host_error(read_error, "ModuleReadError", entry.path);
-		}
-		observe_resource_module(entry.path, source);
-
-		register_source_map(entry.path, source);
-		ExecutionGuard execution_guard(*this);
-		SourceGuard source_guard(*this, entry.path);
-		ScopedValue compiled(
-				context,
-				JS_Eval(
-						context,
-						source.c_str(),
-						source.size(),
-						entry.path.c_str(),
-						JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY));
-		if (JS_IsException(compiled.get())) {
+		if (JS_IsException(value.get())) {
 			return exception_result(context);
 		}
-		if (!JS_IsModule(compiled.get())) {
-			return host_error("Compiled entry is not an ES module", "ModuleTypeError", entry.path);
-		}
-
-		JSModuleDef *module = static_cast<JSModuleDef *>(JS_VALUE_GET_PTR(compiled.get()));
-		ScopedValue import_meta(context, JS_GetImportMeta(context, module));
-		if (!JS_IsException(import_meta.get())) {
-			JS_SetPropertyStr(
-					context,
-					import_meta.get(),
-					"url",
-					JS_NewString(context, entry.path.c_str()));
-			JS_SetPropertyStr(
-					context,
-					import_meta.get(),
-					"main",
-					JS_NewBool(context, true));
-		}
-		ScopedValue evaluation(context, JS_EvalFunction(context, compiled.release()));
-		if (JS_IsException(evaluation.get())) {
-			return exception_result(context);
+		if (default_export == nullptr) {
+			return success(value.get());
 		}
 		ScopedValue module_namespace(context, JS_GetModuleNamespace(context, module));
 		if (JS_IsException(module_namespace.get())) {
@@ -1687,7 +1664,7 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		if (JS_IsException(exported.get())) {
 			return exception_result(context);
 		}
-		default_export = exported.release();
+		*default_export = exported.release();
 		EvaluationResult result;
 		result.ok = true;
 		result.value = "default";
@@ -2136,7 +2113,7 @@ EvaluationResult RuntimeHost::evaluate_module_default(
 				  JavaScriptException{ "RuntimeError", "Runtime host was moved", {}, {}, 0, 0, false },
 				  0,
 			  }
-			: impl->evaluate_module_default(entry_path, default_export);
+			: impl->evaluate_module(entry_path, &default_export);
 }
 
 EvaluationResult RuntimeHost::evaluate_commonjs_default(
