@@ -457,6 +457,8 @@ pub struct Style {
     pub polygon: Option<Rc<[(Lp, Lp)]>>,
     /// Axes where a scroll does not go on to the parent.
     pub contain_scroll: [bool; 2],
+    /// `overscroll-behavior: none`: nothing shows at the end of the content.
+    pub plain_edge: [bool; 2],
     /// Axes that a finger may scroll, each toward the start and toward the end.
     pub pan: [[bool; 2]; 2],
     /// Axes on which a swipe ends at a place that a child asks for.
@@ -674,6 +676,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         container: Containment::Normal,
         container_name: None,
         contain_scroll: [false; 2],
+        plain_edge: [false; 2],
         pan: [[true; 2]; 2],
         snap_type: [false; 2],
         snap_align: [Snap::None; 2],
@@ -2033,12 +2036,12 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             mark(s, 8);
         }
         Prop::OverscrollBehavior | Prop::OverscrollBehaviorX | Prop::OverscrollBehaviorY => {
-            let (x, y) = pair(toks, |t| Some(matches!(word(Some(t)), "contain" | "none")))?;
+            let (x, y) = pair(toks, |t| Some((matches!(word(Some(t)), "contain" | "none"), word(Some(t)) == "none")))?;
             if prop != Prop::OverscrollBehaviorY {
-                s.contain_scroll[0] = x;
+                (s.contain_scroll[0], s.plain_edge[0]) = x;
             }
             if prop != Prop::OverscrollBehaviorX {
-                s.contain_scroll[1] = y;
+                (s.contain_scroll[1], s.plain_edge[1]) = y;
             }
         }
         Prop::TouchAction => {

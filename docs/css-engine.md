@@ -423,6 +423,19 @@ Special attributes:
 - To be fast in a list: a fixed size for each picture (`width` and `height` in pixels, with `flex-shrink: 0` in a flex box) means no
   layout when it loads.
 
+### Past the end of the content (works)
+
+- A finger or a throw that goes past the end of a box shows it as the system does: on Android the content stretches from that end, with
+  the numbers of `EdgeEffect`, and on iOS it moves away from the end and springs back. On the other systems it stops, as in a browser.
+  `host.setEdgeEffect('stretch' | 'bounce' | 'none')` chooses another one.
+- It works on both axes, so also on a row of pages that snap, and only on the box that holds the finger. A box that has nothing to scroll
+  shows nothing.
+- Only the picture changes: scroll positions, rectangles and events stay as they are, and nothing is laid out or drawn again. A finger
+  that turns around takes the stretch back before it scrolls.
+- `overscroll-behavior: none` turns it off for a box, as in browsers; `contain` does not. Neither does it show for somebody who wants
+  less motion.
+- A wheel, a touch pad and a script stop at the end.
+
 ### Motion during a script (works)
 
 Scripts and Godot share the main thread, but a script that takes long does not stop what needs no script. A browser moves that in a thread
@@ -735,6 +748,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-30: the page is told to screen readers. `CLICK_BIT` in `setState`, which only the DOM layer sends. No call has changed.
 - 2026-12-31: `contenteditable` works. `getCaretAt`, `getPlaceAt` and `stepText` on the host. A host of your own needs the three methods
   too, and the library has to be built again. An element with `contenteditable` now takes the focus and the keys, where it did nothing before.
+- 2027-01-02: content stretches past its end on Android and springs back on iOS, and `setEdgeEffect('stretch' | 'bounce' | 'none')` on the
+  host. A host of your own needs the method too, and the library has to be built again. `overscroll-behavior: none` keeps a box as it was.
 
 ### Errors
 

@@ -55,6 +55,7 @@ struct VgcssItemState {
 	float clip_rect[4];
 	uint32_t masked;
 	float scroll[2];
+	float scale[2];
 	/// The item is in the box of its parent and not in the content: above it, not moved and not cut with it.
 	uint32_t above;
 };
@@ -141,6 +142,7 @@ int32_t vgcss_load(VgcssEngine *, const uint8_t *, size_t, bool user_agent);
 void vgcss_clear_tables(VgcssEngine *);
 void vgcss_set_env(VgcssEngine *, float width, float height, bool dark, bool reduced_motion, bool hover);
 void vgcss_set_scrollbars(VgcssEngine *, bool shows);
+void vgcss_set_edge_effect(VgcssEngine *, uint32_t effect);
 void vgcss_set_screen(VgcssEngine *, float pixel_ratio, const float *safe_area);
 int32_t vgcss_apply(VgcssEngine *, const uint8_t *numbers, size_t length, const uint8_t *texts, size_t texts_length);
 void vgcss_restyle(VgcssEngine *);

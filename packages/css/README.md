@@ -157,7 +157,7 @@ The engine gets the batch at the next read, or in a microtask. The user-agent ta
 | `@vue-godot/css` | `ChangeBatch` | Collects tree changes. `take()` returns their `numbers` and `texts`. One for each document |
 | | `STATE_BITS` | Bits for `ChangeBatch.setState`, such as `hover` and `disabled` |
 | | `ElementHost` and related types | The element interface for renderers. The design document says which parts work |
-| `@vue-godot/css/host` | `SurfaceHost` | `ElementHost` over `CssSurface`, with `control` (the Godot node), `goBack()` (Android), `getCaretRect()` and `setScrollbars('overlay' \| 'none')` (for a mouse). Runs only in Godot |
+| `@vue-godot/css/host` | `SurfaceHost` | `ElementHost` over `CssSurface`, with `control` (the Godot node), `goBack()` (Android), `getCaretRect()`, `setScrollbars('overlay' \| 'none')` (for a mouse) and `setEdgeEffect('stretch' \| 'bounce' \| 'none')`. Runs only in Godot |
 | `@vue-godot/css/vite` | `vueGodotCss()` | [The plugin](#with-vite) for Vite 6 or later. Runs only in Node.js |
 | `@vue-godot/css/client` | types only | `virtual:vue-godot-css` and `*.css?table` for TypeScript |
 | `@vue-godot/css/compiler` | `compileCss(source, options?)` | Compiles final CSS. Returns `table` (bytes), `stats` and `warnings`. Runs only in Node.js |
@@ -175,6 +175,7 @@ The Godot class of the add-on, a `Control`.
 | `clear_tables()` | Forgets every table, and the elements get their styles from the ones that you load next. Scroll positions, typed text and the focus stay. For the [hot update](../../docs/hot-update.md) of a page. Since 0.0.17 |
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
 | `set_scrollbars(shows)` | Scroll bars for a mouse. On by default; `SurfaceHost.setScrollbars('none')` turns them off |
+| `set_edge_effect(effect)` | What content does when a finger or a throw goes past its end: 0 nothing, 1 stretches, 2 springs back. 1 on Android, 2 on iOS and 0 elsewhere by default |
 | `set_screen(pixel_ratio, safe_area)` | Physical pixels for each CSS pixel, and `env(safe-area-inset-*)`: top, right, bottom, left |
 | `apply(numbers, texts)` | Applies a change batch: the two parts of `ChangeBatch.take()`. Returns the number of operations, or -1 |
 | `restyle()`, `update_layout()`, `paint()` | The steps of a frame. `update_layout()` includes `restyle()` |

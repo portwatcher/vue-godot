@@ -2,6 +2,7 @@
 
 use crate::access::{AccessAction, AccessNode};
 use crate::dom::{Kind, NONE};
+use crate::edges::EdgeEffect;
 use crate::input::{Align, Modifiers, PointerInput, PointerKind, TopKind};
 use crate::keys::Key;
 use crate::caret::Step;
@@ -404,6 +405,18 @@ pub unsafe extern "C" fn vgcss_set_env(engine: *mut Engine, width: f32, height: 
 #[no_mangle]
 pub unsafe extern "C" fn vgcss_set_scrollbars(engine: *mut Engine, shows: bool) {
     (*engine).show_bars(shows);
+}
+
+/// What content does past its end: 0 nothing, 1 stretches as on Android, 2 springs back as on iOS.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_set_edge_effect(engine: *mut Engine, effect: u32) {
+    (*engine).set_edge_effect(match effect {
+        1 => EdgeEffect::Stretch,
+        2 => EdgeEffect::Bounce,
+        _ => EdgeEffect::None,
+    });
 }
 
 /// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.

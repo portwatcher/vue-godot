@@ -320,6 +320,8 @@ public:
 	void clear_tables();
 	void set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover);
 	void set_scrollbars(bool shows);
+	/// What content does past its end: 0 nothing, 1 stretches, 2 springs back. The platform decides at first.
+	void set_edge_effect(int64_t effect);
 	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
 	void set_screen(double ratio, const Vector4 &safe_area);
 	/// For the middle of a script that takes long: moves what needs no script, and shows it. Returns at once when the picture is new

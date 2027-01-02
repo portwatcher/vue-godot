@@ -15,7 +15,7 @@ impl Engine {
         self.scroll.glided = true;
         self.input.now = now;
         // An animation can last forever, so it is no reason for more pictures.
-        if !self.scroll.motions.is_empty() || self.slides() {
+        if !self.scroll.motions.is_empty() || !self.scroll.edges.is_empty() || self.slides() {
             let shown = self.scroll.pace.next(now);
             self.advance_scrolls(shown);
             self.advance_light_motions(now);

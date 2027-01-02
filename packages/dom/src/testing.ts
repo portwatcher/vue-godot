@@ -202,6 +202,7 @@ export class FakeHost implements ElementHost {
   addFont(): void {}
   warmFonts(): void {}
   setScrollbars(): void {}
+  setEdgeEffect(): void {}
   setEnvironment(environment: Environment): void {
     this.environment = environment
   }

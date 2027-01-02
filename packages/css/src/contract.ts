@@ -43,6 +43,8 @@ export interface Environment {
 
 /** `overlay`: over the content, while it scrolls and below the mouse. `none`: the user scrolls without them. */
 export type Scrollbars = 'overlay' | 'none'
+/** What content does when a finger or a throw goes past its end: it stretches as on Android, or springs back as on iOS. */
+export type EdgeEffect = 'stretch' | 'bounce' | 'none'
 
 export interface ScrollTarget {
   left?: number
@@ -275,6 +277,8 @@ export interface ElementHost {
   setEnvironment(environment: Environment): void
   /** `overlay` by default. Devices without a mouse (`Environment.hover`) have none. */
   setScrollbars(kind: Scrollbars): void
+  /** `stretch` by default on Android, `bounce` on iOS, and `none` elsewhere. `overscroll-behavior: none` turns it off for a box. */
+  setEdgeEffect(kind: EdgeEffect): void
 
   // ------------------------------------------------------------------ tree
   /** All writes to the tree go in here. */

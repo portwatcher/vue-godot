@@ -11,6 +11,7 @@ pub mod counters;
 pub mod dashes;
 pub mod container;
 pub mod dom;
+pub mod edges;
 pub mod engine;
 pub mod facets;
 pub mod ffi;

@@ -2,6 +2,7 @@
 
 use crate::bars::{Bar, Grip};
 use crate::dom::{Kind, NodeId, NONE};
+use crate::edges::{Edge, EdgeEffect};
 use crate::engine::{is_gone, Engine, PAGE_VISIBLE};
 use crate::motion::Easing;
 use crate::paint::{borders, matrix, multiply};
@@ -89,6 +90,9 @@ pub struct Scrolling {
     pub grip: Option<Grip>,
     /// The host wants no scroll bars.
     pub no_bars: bool,
+    /// What a finger or a throw past the end of the content does, and the boxes where it shows.
+    pub edge_effect: EdgeEffect,
+    pub edges: Vec<Edge>,
     /// Positions that the script read since the last frame, and whether anything went on since then without it, see `glide`.
     pub read: Vec<(NodeId, [f32; 2])>,
     pub glided: bool,
@@ -586,6 +590,7 @@ impl Engine {
     /// Nodes went away: nothing here may hold their numbers.
     pub fn forget_scroll(&mut self) {
         self.forget_bars();
+        self.forget_edges();
         let nodes = &self.nodes;
         self.scroll.motions.retain(|m| !is_gone(nodes, m.node));
         for list in [&mut self.scroll.pinned, &mut self.scroll.sleeved, &mut self.scroll.ending] {
@@ -643,13 +648,22 @@ impl Engine {
             }
             let passed = (now - *motion.start.get_or_insert(now)).max(0.0);
             let between = |from: [f32; 2], to: [f32; 2], part: f32| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * part);
+            let range = self.scroll_range(motion.node);
             let (to, done) = match &mut motion.kind {
                 MotionKind::Fling { distance, duration, done } => {
                     let t = (passed / *duration).min(1.0);
                     let part = fling_curve(t) as f32;
                     let step = part - std::mem::replace(done, part);
                     let at = self.scroll_of(motion.node);
-                    (std::array::from_fn(|i| at[i] + distance[i] * step), t >= 1.0)
+                    let to: [f32; 2] = std::array::from_fn(|i| at[i] + distance[i] * step);
+                    for axis in 0..2 {
+                        if to[axis] < -0.5 || to[axis] > range[axis] + 0.5 {
+                            let slope = (fling_curve((t + 0.01).min(1.0)) - fling_curve(t)) / 0.01;
+                            self.hit_edge(motion.node, axis, (f64::from(distance[axis]) * slope / *duration * 1000.0) as f32);
+                            distance[axis] = 0.0;
+                        }
+                    }
+                    (to, t >= 1.0)
                 }
                 MotionKind::Smooth { to } => {
                     let t = (passed / SMOOTH_MS).min(1.0);
@@ -671,13 +685,13 @@ impl Engine {
                 *at = self.scroll_of(motion.node);
             }
             // A fling ends at the edge of the content.
-            let range = self.scroll_range(motion.node);
             let outside = (0..2).all(|i| to[i] <= 0.0 || to[i] >= range[i]) && passed > 0.0;
             let stuck = matches!(motion.kind, MotionKind::Fling { .. }) && outside;
             if !done && !stuck {
                 self.scroll.motions.push(motion);
             }
         }
+        self.advance_edges(now);
     }
 
     pub fn add_rows(&mut self, scroller: NodeId, at: [f32; 2], boxes: Vec<(NodeId, u32, [f32; 4])>) {
