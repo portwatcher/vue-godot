@@ -176,6 +176,8 @@ godot::Dictionary GodotJavaScriptRuntimeInfo::get_garbage_collection_info() cons
 	godot::Dictionary result;
 	result["heap_bytes"] = static_cast<std::int64_t>(info.heap_bytes);
 	result["threshold_bytes"] = static_cast<std::int64_t>(info.threshold_bytes);
+	result["young_collections"] = static_cast<std::int64_t>(info.young_collections);
+	result["longest_young_usec"] = static_cast<std::int64_t>(info.longest_young_microseconds);
 	result["idle_collections"] = static_cast<std::int64_t>(info.idle_collections);
 	result["longest_idle_usec"] = static_cast<std::int64_t>(info.longest_idle_microseconds);
 	result["forced_collections"] = static_cast<std::int64_t>(info.forced_collections);

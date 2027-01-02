@@ -105,9 +105,12 @@ export function resolveUrl(url: string): ParsedUrl | null {
   }
 }
 
+/** An address that the parser would give back as it is: no port that is the usual one, no `.` or `..` part, and nothing to encode. */
+const PLAIN_URL = /^https?:\/\/[a-z\d][a-z\d.-]*[a-z](?::(?!80\/|443\/)[1-9]\d{1,3})?\/(?!\.)(?!.*\/\.)[\w\-./~]*(?:\?[\w\-./~=&%,+:]*)?$/
+
 /** The full address of a picture or a sound. A `data:` address stays as it is: parsing a big picture byte by byte is slow. */
 export function absoluteUrl(url: string): string {
-  return /^data:/i.test(url) ? url : (resolveUrl(url)?.href ?? url)
+  return PLAIN_URL.test(url) || /^data:/i.test(url) ? url : (resolveUrl(url)?.href ?? url)
 }
 
 export function reportError(error: unknown): void {

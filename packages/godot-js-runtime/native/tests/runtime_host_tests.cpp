@@ -978,6 +978,89 @@ void test_unhandled_rejections_are_reported_after_the_jobs() {
 	expect(reported() == prefix + "last", "a rejection before the shutdown was not reported");
 }
 
+void test_collection_of_new_objects_keeps_what_lives() {
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.execution_timeout_milliseconds = 0;
+	RuntimeHost runtime(resources, console, options);
+	JavaScriptCallBoundary *boundary = runtime.call_boundary();
+	const auto run = [&](const std::string &source) {
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
+		const EvaluationResult result = runtime.evaluate_script(source, "res://tests/young.js");
+		expect_ok(result, "young");
+		return result.value;
+	};
+	auto now = std::chrono::steady_clock::time_point{} + std::chrono::hours(1);
+	const auto rest = [&]() {
+		for (int index = 0; index < 20; ++index) {
+			now += std::chrono::milliseconds(16);
+			runtime.collect_idle_garbage(false, now);
+		}
+	};
+	run(R"JS(
+		let seed = 7
+		const random = (n) => (seed = (seed * 48271) % 2147483647) % n
+		class Node {
+			constructor(id) { this.id = id; this.self = this; this.links = []; this.read = () => this.id }
+			get twin() { return this.links[0] ?? this }
+		}
+		const live = [], weak = new WeakMap(), gone = [], map = new Map(), waits = []
+		let made = 0
+		function* walk(node) { for (;;) yield node.read() }
+		const later = async (node) => { await new Promise((go) => waits.push(go)); return node.read() }
+		const results = []
+		globalThis.step = () => {
+			const fresh = Array.from({ length: 3000 }, () => new Node(made++))
+			for (const node of fresh) {
+				node.links.push(fresh[random(fresh.length)])
+				if (live.length) node.links.push(live[random(live.length)].node)
+			}
+			for (let k = 0; k < 60; k++) {
+				const node = fresh[k * 50 + random(50)]
+				const generator = walk(node)
+				generator.next()
+				live.push({ node, id: node.id, generator, bound: node.read.bind(null) })
+				weak.set(node, { owner: node, value: node.id })
+				map.set(node, [node])
+				later(node).then((id) => results.push(id === node.id))
+				if (live.length > 300) map.delete(live.splice(random(live.length), 1)[0].node)
+			}
+			for (let k = 0; k < 20; k++) live[random(live.length)].node.links.push(fresh[random(fresh.length)])
+			gone.push(new WeakRef(new Node(-1)))
+			for (const go of waits.splice(0, 30)) go()
+		}
+		globalThis.check = () => {
+			const seen = new Set()
+			const visit = (node) => {
+				const todo = [node]
+				while (todo.length) {
+					const next = todo.pop()
+					if (seen.has(next)) continue
+					seen.add(next)
+					if (next.self !== next || next.read() !== next.id || !(next.twin instanceof Node)) return false
+					todo.push(...next.links)
+				}
+				return true
+			}
+			return String(live.every(({ node, id, generator, bound }) => node.id === id && generator.next().value === id && bound() === id &&
+				weak.get(node).value === id && weak.get(node).owner === node && map.get(node)[0] === node && visit(node)) &&
+				results.every(Boolean) && gone.every((ref) => ref.deref() === undefined))
+		}
+	)JS");
+	for (int index = 0; index < 40; ++index) {
+		run("step()");
+		rest();
+		expect(runtime.garbage_collection_info().young_collections >= static_cast<std::uint64_t>(index + 1), "no collection of new objects");
+		expect(run("check()") == "true", "a collection of new objects broke a live one");
+		if (index % 13 == 12) {
+			runtime.collect_garbage();
+			expect(run("check()") == "true", "a collection of everything broke a live object");
+		}
+	}
+	expect(runtime.garbage_collection_info().forced_collections == 0, "a collection interrupted JavaScript");
+}
+
 void test_garbage_collection_waits_for_idle_time() {
 	constexpr std::size_t MB = 1024 * 1024;
 	MemoryResources resources;
@@ -1008,31 +1091,53 @@ void test_garbage_collection_waits_for_idle_time() {
 			runtime.collect_idle_garbage(screen_changes, now);
 		}
 	};
+	const auto info = [&]() { return runtime.garbage_collection_info(); };
 	frames(1, true, true);
-	const std::size_t start = runtime.garbage_collection_info().heap_bytes;
+	const std::size_t start = info().heap_bytes;
 
-	make_garbage(30000);
-	expect(runtime.garbage_collection_info().heap_bytes > start + 2 * MB, "the garbage is too small");
+	make_garbage(20000);
+	expect(info().heap_bytes > start + 2 * MB, "the garbage is too small");
 	frames(60, true, true);
-	expect(runtime.garbage_collection_info().idle_collections == 0, "collected while the screen moves");
+	expect(info().young_collections == 0, "collected little garbage while the screen moves");
 	frames(10, false, true);
-	expect(runtime.garbage_collection_info().idle_collections == 0, "collected too early");
+	expect(info().young_collections == 0, "collected too early");
 	frames(20, false, true);
-	expect(runtime.garbage_collection_info().idle_collections == 1, "no collection on a still screen");
-	expect(runtime.garbage_collection_info().heap_bytes < start + MB, "the garbage is still there");
+	expect(info().young_collections == 1, "no collection on a still screen");
+	expect(info().heap_bytes < start + MB, "the garbage is still there");
 	frames(60, false, true);
-	expect(runtime.garbage_collection_info().idle_collections == 1, "collected without garbage");
+	expect(info().young_collections == 1, "collected without garbage");
 
-	// A screen that never stops: only much garbage counts, without JavaScript.
-	make_garbage(30000);
-	frames(60, true, false);
-	expect(runtime.garbage_collection_info().idle_collections == 1, "collected little garbage on a moving screen");
-	make_garbage(30000);
-	frames(60, true, true);
-	expect(runtime.garbage_collection_info().idle_collections == 1, "collected while JavaScript runs");
-	frames(60, true, false);
-	expect(runtime.garbage_collection_info().idle_collections == 2, "no collection while JavaScript is quiet");
-	expect(runtime.garbage_collection_info().forced_collections == 0, "a collection interrupted JavaScript");
+	// Much new memory does not wait for a still screen.
+	make_garbage(20000);
+	frames(5, true, true);
+	expect(info().young_collections == 1, "collected in a frame with JavaScript");
+	frames(2, true, false);
+	expect(info().young_collections == 2, "no collection in a frame without JavaScript");
+	make_garbage(45000);
+	expect(info().heap_bytes > start + 4 * MB, "the garbage is too small");
+	frames(1, true, true);
+	expect(info().young_collections == 3, "no collection of much new memory");
+	expect(info().heap_bytes < start + MB, "the garbage is still there");
+	expect(info().idle_collections == 0, "collected the whole heap for new garbage");
+
+	// What became garbage only after a collection waits for a long pause.
+	const auto keep = [&](const std::string &source) {
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
+		expect_ok(runtime.evaluate_script(source, "res://tests/kept.js"), "kept");
+	};
+	keep("globalThis.kept = Array.from({ length: 25000 }, () => { const a = {}; return a.a = a })");
+	frames(20, false, true);
+	keep("kept = null");
+	const std::size_t old = info().heap_bytes;
+	expect(old > start + 2 * MB, "the old garbage is too small");
+	frames(130, true, true);
+	expect(info().idle_collections == 0, "collected the whole heap while the screen moves");
+	frames(110, false, true);
+	expect(info().idle_collections == 0, "collected the whole heap too early");
+	frames(20, false, true);
+	expect(info().idle_collections == 1, "no collection of the whole heap in a long pause");
+	expect(info().heap_bytes < start + MB, "the old garbage is still there");
+	expect(info().forced_collections == 0, "a collection interrupted JavaScript");
 
 	// JavaScript sees a collection that interrupted it in the same frame.
 	make_garbage(150000);
@@ -1045,9 +1150,8 @@ void test_garbage_collection_waits_for_idle_time() {
 	for (int index = 0; index < 20; ++index) {
 		make_garbage(30000);
 		frames(1, true, true);
-		const auto info = runtime.garbage_collection_info();
-		expect(info.heap_bytes <= info.threshold_bytes, "the heap is over its threshold");
-		expect(info.threshold_bytes <= start + 20 * MB, "the threshold grows");
+		expect(info().heap_bytes <= info().threshold_bytes, "the heap is over its threshold");
+		expect(info().threshold_bytes <= start + 20 * MB, "the threshold grows");
 	}
 	expect(runtime.garbage_collection_info().forced_collections > 0, "no collection at the threshold");
 
@@ -1156,6 +1260,7 @@ int main() {
 		{ "Promise jobs run after the outermost call", test_promise_jobs_run_when_the_outermost_call_ends },
 		{ "Promise job limit after a call", test_promise_job_limit_after_a_call },
 		{ "unhandled rejections after the jobs", test_unhandled_rejections_are_reported_after_the_jobs },
+		{ "collection of new objects keeps what lives", test_collection_of_new_objects_keeps_what_lives },
 		{ "garbage collection waits for idle time", test_garbage_collection_waits_for_idle_time },
 		{ "module resolution", test_module_resolution },
 		{ "ESM, JSON, cycles, cache, bad paths", test_esm_json_cycles_cache_and_bad_paths },

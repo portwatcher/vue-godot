@@ -340,3 +340,15 @@ test('a background loads its picture and lets it go', async () => {
   assert.deepEqual([host.backdrops.size, released], [0, ['small', 'large']])
   document.platform.loadImage = loadImage
 })
+
+test('the address of a picture is the one that the parser gives', () => {
+  const image = document.createElement('img')
+  for (const url of [
+    'https://cdn.example.com/a/b-1_2.jpg', 'https://cdn.example.com/a.jpg?w=80&h=2', 'http://example.com:8080/a.jpg', 'http://example.com:80/a.jpg', 'https://example.com:443/a',
+    'https://cdn.example.com/a/../b.jpg', 'https://cdn.example.com/../b.jpg', 'https://cdn.example.com/a/./b.jpg', 'https://cdn.example.com/.a', 'https://cdn.example.com/a b.jpg',
+    'https://CDN.example.com/a.jpg', 'https://cdn.example.com', 'https://1.2.3/a.jpg', 'https://cdn.example.com/a/%2e%2e/b.jpg', 'https://cdn.example.com/ü.jpg', 'https://cdn.example.com/a.jpg?q="1"',
+  ]) {
+    image.setAttribute('src', url)
+    assert.equal(image.src, new URL(url).href)
+  }
+})

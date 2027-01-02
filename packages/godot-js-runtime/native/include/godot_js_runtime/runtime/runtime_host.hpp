@@ -34,7 +34,10 @@ struct GarbageCollectionInfo {
 	std::size_t heap_bytes = 0;
 	// The heap size at which a collection interrupts JavaScript.
 	std::size_t threshold_bytes = 0;
-	// Collections in idle time, and the longest of them.
+	// Collections of the new objects between two frames, and the longest.
+	std::uint64_t young_collections = 0;
+	std::uint64_t longest_young_microseconds = 0;
+	// Collections of the whole heap in idle time, and the longest.
 	std::uint64_t idle_collections = 0;
 	std::uint64_t longest_idle_microseconds = 0;
 	// Collections that interrupted JavaScript. Several inside one call count
