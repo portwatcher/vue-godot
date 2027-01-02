@@ -64,6 +64,7 @@ for source_dir in [
     "src/bridge",
     "src/generated",
     "src/modules",
+    "src/network",
     "src/runtime",
     "src/scripting",
 ]:

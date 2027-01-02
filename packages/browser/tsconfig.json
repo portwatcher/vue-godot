@@ -1,7 +1,8 @@
 {
   "compilerOptions": {
-    "target": "es2016",
-    "lib": ["es2016", "dom", "dom.iterable", "es2024.string"],
+    "target": "es2022",
+    "useDefineForClassFields": false,
+    "lib": ["es2016", "dom", "dom.iterable", "es2021.weakref", "es2024.string"],
     "module": "ESNext",
     "rootDir": "src",
     "moduleResolution": "bundler",

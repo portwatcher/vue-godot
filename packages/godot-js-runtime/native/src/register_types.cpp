@@ -8,6 +8,7 @@
 #include <godot_cpp/godot.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include "godot_js_runtime/network/http_worker.hpp"
 #include "godot_js_runtime/runtime/runtime_info.hpp"
 #include "godot_js_runtime/runtime/runtime_project_settings.hpp"
 #include "godot_js_runtime/scripting/javascript_language.hpp"
@@ -48,6 +49,9 @@ void initialize_runtime(godot::ModuleInitializationLevel level) {
 	}
 
 	GDREGISTER_CLASS(GodotJavaScriptRuntimeInfo);
+#ifndef WEB_ENABLED
+	GDREGISTER_CLASS(GodotJavaScriptHttp);
+#endif
 
 	GDREGISTER_INTERNAL_CLASS(JavaScriptLanguage);
 	GDREGISTER_INTERNAL_CLASS(JavaScriptScript);

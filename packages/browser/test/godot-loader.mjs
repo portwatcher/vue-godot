@@ -286,8 +286,9 @@ export function load(url, context, nextLoad) {
         export class GDScript {}
         export const ResourceLoader = { get_cached_ref: () => null }
         export class Node {}
-        export const ClassDB = { class_exists: (name) => name !== 'GDScript' }
+        export const ClassDB = { class_exists: (name) => name !== 'GDScript' && name !== 'GodotJavaScriptHttp' }
         export class Callable {}
+        export class PackedByteArray {}
 
         export class FileAccess {
           static ModeFlags = {

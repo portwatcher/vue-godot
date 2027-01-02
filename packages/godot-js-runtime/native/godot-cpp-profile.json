@@ -4,6 +4,7 @@
     "DisplayServer",
     "Engine",
     "GDScript",
+    "HTTPClient",
     "MainLoop",
     "Material",
     "Mesh",
@@ -16,8 +17,12 @@
     "ResourceSaver",
     "ScriptExtension",
     "ScriptLanguageExtension",
+    "StreamPeerGZIP",
     "StyleBox",
+    "TLSOptions",
     "Texture2D",
-    "Window"
+    "Thread",
+    "Window",
+    "X509Certificate"
   ]
 }

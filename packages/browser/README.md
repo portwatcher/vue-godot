@@ -72,7 +72,7 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 
 | API                                                     | Implementation                                      | Notes                                                                                                                                                                                                                                                     |
 | ------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fetch()`                                               | Godot `HTTPClient`                                  | Streams the response body, `Request` input, redirects (up to 20), TLS, `AbortSignal` in every phase, string/bytes/Blob/File/FormData/URLSearchParams/`ReadableStream` bodies, `blob:` and `data:` URLs; failures reject with `TypeError: Failed to fetch` |
+| `fetch()`                                               | A thread of the runtime, or Godot `HTTPClient`      | Streams the response body, `Request` input, redirects (up to 20), TLS, `AbortSignal` in every phase, string/bytes/Blob/File/FormData/URLSearchParams/`ReadableStream` bodies, `blob:` and `data:` URLs; failures reject with `TypeError: Failed to fetch` |
 | `Request`                                               | `GodotRequest`                                      | Fetch-compatible request; `.body`, `.text()`, `.json()`, `.arrayBuffer()`, `.bytes()`, `.blob()`, `.clone()`; a relative URL resolves against `location`                                                                                                  |
 | `Headers`                                               | `GodotHeaders`                                      | Validated, sorted iteration, `getSetCookie()`; `toGodotArray()` / `fromGodotArray()` interop                                                                                                                                                              |
 | `Response`                                              | `GodotResponse`                                     | `.body` as a `ReadableStream`, `.json()`, `.text()`, `.arrayBuffer()`, `.bytes()`, `.blob()`, `.clone()`; static `json()`, `redirect()`, `error()`                                                                                                        |
@@ -258,10 +258,15 @@ console.log(url.href) // "https://example.com/items?page=2&tag=godot"
 
 ## How `fetch()` works
 
-Each request opens its own Godot `HTTPClient` and polls it between frames, so
-network I/O does not block the game loop. The returned promise resolves when the
-response headers arrive. `response.body` then reads from the connection only
-when somebody reads from the stream:
+A thread of godot-js-runtime does the work
+([`GodotJavaScriptHttp`](../godot-js-runtime/README.md#http-on-a-thread)): it
+looks up the name, connects, encrypts, and unpacks the body. The script only
+gets the results, one answer after the other, for at most 5 ms in a frame. So
+many requests at the same time do not stop a movement on the screen.
+
+The returned promise resolves when the response headers arrive. `response.body`
+then gives the bytes as they come, and the thread reads on only while somebody
+takes them from the stream:
 
 ```ts
 const response = await fetch('https://example.com/events')
@@ -273,12 +278,18 @@ for await (const text of response.body!.pipeThrough(new TextDecoderStream())) {
 - **Errors.** A network failure rejects with `TypeError: Failed to fetch`, like
   Chrome, because retry logic in web libraries matches that text. The specific
   reason (DNS, refused connection, TLS, truncated body) is in `error.cause`.
+- **Connections** stay open for 30 seconds, and the next request to the same
+  origin uses them again. At most 6 are open to an origin; more requests wait,
+  as in browsers with HTTP/1.1.
+- **Compression.** The client asks for gzip and unpacks it, but not for a request
+  with a `Range` or an `Accept-Encoding` header of its own. As in browsers,
+  `Content-Encoding` and `Content-Length` still describe the packed body.
 - **Abort.** An `AbortSignal` rejects the promise at once and closes the
   connection while it connects, sends, waits, or reads the body.
-- **Uploads.** Bodies above 16 KB go to the connection in parts with a time
-  budget for each frame. A `ReadableStream` body uses chunked transfer encoding.
-  An early answer, such as 413, stops the upload.
-- **Unread bodies.** A response keeps its connection until its body is read. Call
+- **Uploads.** A `ReadableStream` body uses chunked transfer encoding. An early
+  answer, such as 413, stops the upload.
+- **Unread bodies.** A response with a body above 1 MB keeps its connection until
+  the body is read, or until the garbage collector finds that nobody can. Call
   `response.body?.cancel()` when you do not need the body.
 - **Redirects.** A redirect to another origin drops `Authorization` and
   `Cookie`. A `ReadableStream` body cannot follow a 307 or 308 redirect. A
@@ -286,8 +297,13 @@ for await (const text of response.body!.pipeThrough(new TextDecoderStream())) {
 - **`keepalive`** is accepted and has no extra effect: a request here does not
   depend on a page.
 
-Not provided: cookies, HTTP cache, CORS, `Response.formData()`, content decoding
-(the client does not ask for a compressed response), and connection reuse.
+Three kinds of requests use Godot's `HTTPClient` on the main thread instead: those
+with a `ReadableStream` body, all of them on the Web, and all of them with a
+runtime that does not have the class yet. `fetch()` works the same, but each request opens
+a connection of its own, nothing is packed, and the work takes time of the
+frames.
+
+Not provided: cookies, HTTP cache, CORS, `Response.formData()`, and HTTP/2.
 
 ## URL
 
