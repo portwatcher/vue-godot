@@ -162,6 +162,7 @@ export function load(url, context, nextLoad) {
         }
       }
 
+      export class PackedByteArray {}
       export class Callable {
         constructor(value) {
           if (value instanceof Callable) {
@@ -303,6 +304,7 @@ export function load(url, context, nextLoad) {
       }
 
       export const ClassDB = {
+        class_exists: () => false,
         can_instantiate() {
           return true
         },
