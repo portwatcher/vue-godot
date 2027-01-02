@@ -7,6 +7,8 @@ export type TabKey = string | number
 
 /** How long a page has to rest before the ones beside it get their content. */
 const REST = 350
+/** How many pages on each side of the open one show their placeholder. A swipe goes one page far. */
+const NEAR = 2
 
 /** One page of the pager. It tells the components in it whether they show. */
 const PagerPage = defineComponent({
@@ -49,6 +51,8 @@ export const TabPager = defineComponent({
     const pages = new Map<TabKey, HTMLElement>()
     /** A page that never was open nor beside an open one shows the placeholder. */
     const opened = shallowReactive(new Set<TabKey>([props.modelValue]))
+    /** Nobody sees a page beside the open one in the frame in which the pager comes. */
+    const settled = shallowRef(false)
     /** How far each page had gone past the top of the pager. */
     const places = new Map<TabKey, number>()
     /** The pages that stand at their own place for the motion. No state of Vue: the first frame of a swipe must not render. */
@@ -194,10 +198,14 @@ export const TabPager = defineComponent({
       element.style.setProperty('--vg-pager-room', `${room}px`)
     }
     let sizes: ResizeObserver | undefined
-    onMounted(() => {
-      const element = pager.value
-      if (!element) return
+    let alive = true
+    onMounted(async () => {
       planAhead()
+      // What follows looks at the layout, which would make a page that slides in late. Only another page than the first one cannot wait.
+      if (index() === 0) await afterInteractions()
+      const element = pager.value
+      if (!alive || !element) return
+      settled.value = true
       scroller = findScroller(element)
       let width = pageWidth(element)
       show()
@@ -213,15 +221,18 @@ export const TabPager = defineComponent({
       sizes.observe(element)
     })
     onBeforeUnmount(() => {
+      alive = false
       clearTimeout(timer)
       clearTimeout(rest)
       endMotion?.()
       sizes?.disconnect()
     })
 
-    return () =>
-      h('div', { ref: pager, class: 'vg-pager', style: props.swipe ? undefined : { overflowX: 'hidden' } }, props.keys.map((tab) => {
+    return () => {
+      const open = index()
+      return h('div', { ref: pager, class: 'vg-pager', style: props.swipe ? undefined : { overflowX: 'hidden' } }, props.keys.map((tab, place) => {
         const active = tab === props.modelValue
+        const near = settled.value && Math.abs(place - open) <= NEAR
         return h(
           'div',
           {
@@ -230,8 +241,9 @@ export const TabPager = defineComponent({
             class: ['vg-pager-page', active && 'vg-pager-active'],
             'aria-hidden': active ? undefined : 'true',
           },
-          opened.has(tab) ? [h(PagerPage, { active }, { default: () => slots.default?.({ tab, active }) })] : slots.placeholder?.({ tab }),
+          opened.has(tab) ? [h(PagerPage, { active }, { default: () => slots.default?.({ tab, active }) })] : near ? slots.placeholder?.({ tab }) : undefined,
         )
       }))
+    }
   },
 })

@@ -138,6 +138,17 @@ test('a tab gets its content when it opens, and a swipe opens it', async () => {
   assert.deepEqual(view.errors, [])
 })
 
+test('placeholders come after the pager is there, and only near the open page', async () => {
+  const done = beginInteraction()
+  const view = await mount(() => h(TabPager, { keys: ['a', 'b', 'c', 'd', 'e'], modelValue: 'a', ahead: false }, { default: ({ tab }) => tab, placeholder: () => '-' }))
+  const texts = () => view.all('.vg-pager-page').map((page) => page.textContent)
+  assert.deepEqual(texts(), ['a', '', '', '', ''], 'a page that slides in makes only what shows')
+  done()
+  await settle()
+  assert.deepEqual(texts(), ['a', '-', '-', '', ''])
+  assert.deepEqual(view.errors, [])
+})
+
 test('the pages beside the open one come while nothing moves', async () => {
   const view = await mount(() => h(TabPager, { keys: ['a', 'b', 'c', 'd'], modelValue: 'b' }, { default: ({ tab }) => tab, placeholder: () => '-' }))
   const texts = () => view.all('.vg-pager-page').map((page) => page.textContent).join('')
