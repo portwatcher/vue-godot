@@ -328,7 +328,9 @@ An element holds its picture only while it is in the document. One that comes ba
 A picture that failed, or has no `src`, shows its `alt` text. Chrome also draws an icon of 16 pixels, the engine does not.
 
 `createImageLoader()` of `@vue-godot/dom/godot` downloads with `fetch`, decodes and shrinks on a worker thread, keeps decoded
-pictures in memory (64 MiB that nobody shows) and files on the disk as long as `Cache-Control: max-age` allows. A PNG of 1536 x 2048
+pictures in memory (64 MiB that nobody shows) and files on the disk as long as `Cache-Control: max-age` allows, or `defaultMaxAge`
+seconds without a `max-age`. An address with a signature is a new one in each answer of a server, so nothing of it would come from
+the caches: `identify: (url) => url.split('?')[0]` gives the picture one name for all its addresses. A PNG of 1536 x 2048
 takes 85 ms on a MacBook from `src` to `load`, and the longest frame meanwhile is 2.5 ms. A picture that shows in several sizes
 is decoded for each: drawn much smaller than it is, it has jagged edges. When only the network has the file, a small place uses the large
 picture and no second download starts. An imported picture of Godot always has its full size. `@vue-godot/html` has its own
