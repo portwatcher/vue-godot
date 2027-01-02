@@ -1671,7 +1671,7 @@ fn the_root_and_loose_elements_stay_out_of_the_top_layer() {
 #[test]
 fn the_look_of_a_press_leaves_with_the_pointer_when_the_pressed_child_went() {
     for (kind, leaves) in [(PointerKind::Mouse, true), (PointerKind::Touch, true), (PointerKind::Mouse, false)] {
-        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "button", "press", "display: block; height: 30px"), (3, 2, "div", "", "height: 20px"), (4, 1, "div", "", "height: 100px")]);
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "button", "press", "display: block; min-width: 20px; height: 30px"), (3, 2, "div", "", "height: 20px"), (4, 1, "div", "", "height: 100px")]);
         page.listen_to_all();
         let idle = page.rect(2);
         let at = [idle[0] + 5.0, idle[1] + idle[3] / 2.0];

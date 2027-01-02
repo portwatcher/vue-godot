@@ -571,7 +571,7 @@ document: `@vue-godot/dom` [does the edits](./dom.md#editable-elements), and the
 |---|---|
 | `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`; without that call the size of the texture counts. The caller also sends `load` and `error` |
 | `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS. The list of an input method opens under the caret, and text that is being composed shows only in the window with the keyboard |
-| `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list. An option that is too long ends at the content box, with an ellipsis for `text-overflow: ellipsis`. `appearance: base-select` has no effect: Chrome lets a long text run over the arrow there. |
+| `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label, and a second one with all the labels, one in each line, for the width. The caller opens the list. The arrow of Chrome shows until the control has `appearance: none`. An option that is too long ends at the content box, with an ellipsis for `text-overflow: ellipsis`. `appearance: base-select` has no effect: Chrome lets a long text run over the arrow there. |
 | `progress`, and `input` of the types `range`, `color` and `file` | Drawn from their parts, see below |
 | `svg` | Drawn by the engine from its own subtree, see below |
 | Every other Godot control, such as a 3D view | `setControl`: the engine keeps it on the content box, with the clip and visibility of the element |
@@ -606,6 +606,14 @@ Rules for text controls:
   start. The engine therefore sends the text and the caret twice when a field of another kind gets the focus.
 - On Android Godot parts the keyboard from the field after Enter. If the field keeps the focus, the engine joins them again.
 - When the screen keyboard opens, the caller gives the engine the smaller viewport. The engine does not move the page itself.
+
+Rules for check boxes, radio buttons and the arrow of a `select`:
+
+- They have the look of Chrome until the page says `appearance: none`. Then only the style of the page and `::before` and `::after`
+  draw something. `:checked`, `:disabled` and `:indeterminate` change the look. There is no look for `:hover`.
+- `accent-color` also colours the thumb of a `range` and the value of a `progress`. On a light colour the tick is dark.
+- A check box without a size is 13 px wide and high, and stretches in a flex box or a grid.
+- The arrow takes 4 px before the text and 16 px after it, and the text has the line height of the font.
 
 Rules for the controls with parts:
 

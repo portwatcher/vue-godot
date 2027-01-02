@@ -6,6 +6,7 @@ use crate::edit::run_of;
 use crate::engine::Engine;
 use crate::host::{mask, wrap, BoxPaint, ItemState, Run};
 use crate::input::{Act, Gesture};
+use crate::looks::ACCENT;
 use crate::paint::{radii, IDENTITY};
 use crate::style::{self, LineLook, Lp, Outer, Shadow, Style};
 use crate::value::Rgba;
@@ -300,7 +301,10 @@ impl Engine {
         let [x, y, w, h] = self.content_rect(node, size);
         match kind {
             Parts::Range => {
-                let (mut track, thumb) = (self.part(node, TRACK), self.part(node, THUMB));
+                let (mut track, mut thumb) = (self.part(node, TRACK), self.part(node, THUMB));
+                if let Some(accent) = style.text.accent.filter(|_| !style.plain) {
+                    Rc::make_mut(&mut thumb).background = accent;
+                }
                 if !style.plain && track.shadows.is_empty() {
                     // The edge that browsers draw, until the page says `appearance: none`.
                     let color = Rgba { r: 0.698, g: 0.698, b: 0.698, a: 1.0 };
@@ -325,7 +329,7 @@ impl Engine {
                     let grey = |v: f32| Rgba { r: v, g: v, b: v, a: 1.0 };
                     let px = |px: f32| Lp { px, pct: 0.0 };
                     (bar.radius, value.radius) = ([[px(4.0); 2]; 4], [[px(4.0); 2]; 4]);
-                    (bar.background, value.background) = (grey(0.937), Rgba { r: 0.0, g: 0.459, b: 1.0, a: 1.0 });
+                    (bar.background, value.background) = (grey(0.937), style.text.accent.unwrap_or(ACCENT));
                     bar.border_width = [1.0; 4];
                     bar.border_look = [LineLook::Solid; 4];
                     bar.border_color = [grey(0.698); 4];

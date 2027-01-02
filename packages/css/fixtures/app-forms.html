@@ -1,0 +1,66 @@
+<main class="flex flex-col gap-4 p-4 text-sm">
+  <div class="flex items-center gap-2">
+    <input type="checkbox"><input type="checkbox" checked><input type="checkbox" disabled><input type="checkbox" checked disabled>
+    <input type="radio" name="a"><input type="radio" name="b" checked><input type="radio" disabled><input type="radio" checked disabled>
+    <input type="checkbox" checked style="accent-color: #e07090"><input type="radio" checked style="accent-color: #e07090">
+    <input type="checkbox" checked style="accent-color: #ffe080"><input type="checkbox" checked class="size-6"><input type="radio" checked class="h-6 w-8">
+    <input type="checkbox" class="appearance-none border"><input type="checkbox" checked class="self-stretch"><span class="grid w-6"><input type="radio" checked></span>
+  </div>
+  <div class="flex items-start gap-2">
+    <select class="border"><option>One</option></select>
+    <select class="h-10 w-24 rounded border px-2 text-xl text-info"><option>Two</option></select>
+    <select class="w-24 border" style="direction: rtl"><option>Three</option></select>
+    <select class="appearance-none border"><option>Four</option></select>
+  </div>
+  <div class="w-80">
+    <button class="flex items-center bg-info px-3 py-1" id="b1">A flex button</button>
+    <button class="block bg-info px-3 py-1 mt-1">A block button</button>
+    <button class="grid bg-info px-3 py-1 mt-1">A grid button</button>
+    <button class="flex bg-info w-full px-3 py-1 mt-1">A wide button</button>
+    <input class="block w-40 border mt-1" value="input">
+    <input type="checkbox" class="block mt-1">
+    <select class="block border mt-1"><option>Option</option></select>
+    <textarea class="block w-40 border mt-1">text</textarea>
+  </div>
+  <div class="relative h-20 w-40 bg-info">
+    <img class="absolute top-1/2 left-1/2 w-[28%] max-w-12" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAH0lEQVR42mMwSDhAFcQwatCoQaMGjRo0atCoQQNvEABKXvQfKW655wAAAABJRU5ErkJggg==">
+  </div>
+  <div class="w-80">
+    <div class="mb-3 h-8 bg-info"></div>
+    <div class="w-full"><div style="height:0;position:relative"><div style="transform:translateY(0)"></div></div></div>
+    <a class="mt-5 block h-8 bg-info">after</a>
+  </div>
+  <div class="flex w-80 border">
+    <div class="w-40 bg-info">label</div>
+    <div class="flex-1"><input class="w-full border p-3" value="a"></div>
+  </div>
+  <div class="flex w-80 border">
+    <div class="w-40 bg-info">label</div>
+    <div class="flex-1"><select class="w-full border p-3"><option>A long option in a list of options</option></select></div>
+  </div>
+  <div class="flex w-80 border">
+    <div class="w-40 bg-info">label</div>
+    <div class="flex-1"><button class="w-full border p-3">A_long_text_in_one_button</button></div>
+  </div>
+  <div class="flex w-80 border">
+    <div class="w-40 bg-info">label</div>
+    <div class="flex-1"><textarea class="w-full border p-3">A</textarea></div>
+  </div>
+  <div class="flex w-80 border">
+    <div class="w-40 bg-info">label</div>
+    <div class="flex-1"><img class="w-full" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAASwAAAAoCAIAAADL+VCAAAAAcElEQVR42u3TMQ0AAAgEsZeEJKQiDQ1MLE2q4JJL9QCPIgGYEEwImBBMCJgQTAiYEEwImBBMCJgQTAiYEEwImBBMCJgQTAiYEEwImBBMCJgQTAiYEEwImBBMCJgQTAiYEEwImBBMCJgQTAiYEEwI3C1UOImU3sNVRQAAAABJRU5ErkJggg=="></div>
+  </div>
+  <div class="flex w-80 border">
+    <div class="w-40 bg-info">label</div>
+    <div class="flex-1"><input class="w-52 max-w-full border p-3" value="a"></div>
+  </div>
+  <div class="flex w-80 border">
+    <div class="w-40 bg-info">label</div>
+    <div class="flex-1"><img class="max-w-full" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAASwAAAAoCAIAAADL+VCAAAAAcElEQVR42u3TMQ0AAAgEsZeEJKQiDQ1MLE2q4JJL9QCPIgGYEEwImBBMCJgQTAiYEEwImBBMCJgQTAiYEEwImBBMCJgQTAiYEEwImBBMCJgQTAiYEEwImBBMCJgQTAiYEEwImBBMCJgQTAiYEEwI3C1UOImU3sNVRQAAAABJRU5ErkJggg=="></div>
+  </div>
+  <div class="flex w-80 border">
+    <div class="min-w-[88px] shrink-0 bg-info"><a><img class="mx-auto block size-20" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAH0lEQVR42mMwSDhAFcQwatCoQaMGjRo0atCoQQNvEABKXvQfKW655wAAAABJRU5ErkJggg=="></a></div>
+    <div class="min-w-[88px] shrink-0 border"><img class="mx-auto block size-20" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAH0lEQVR42mMwSDhAFcQwatCoQaMGjRo0atCoQQNvEABKXvQfKW655wAAAABJRU5ErkJggg=="></div>
+    <div class="min-w-[88px] shrink-0 bg-info"><a><span class="mx-auto block size-20 bg-white"></span></a></div>
+  </div>
+</main>

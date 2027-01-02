@@ -13,6 +13,12 @@ use crate::style::{Align, Style};
 use crate::units::{from_utf16, join_words, utf16};
 use crate::value::Rgba;
 use std::rc::Rc;
+use taffy::style::Direction;
+
+/// Without line breaks and spaces that do not show.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 const BLINK_MS: f64 = 530.0;
 const UNDO_LIMIT: usize = 200;
@@ -192,18 +198,25 @@ impl Engine {
 
     fn option_label(&self, option: NodeId) -> String {
         self.attribute(option, "label").unwrap_or_else(|| {
-            let children = &self.nodes[option as usize].children;
-            let text: String = children.iter().filter_map(|n| self.nodes[*n as usize].text.as_deref()).collect();
-            text.split_whitespace().collect::<Vec<_>>().join(" ")
+            // The second text of a `<select>` is not shown.
+            let most = if self.is_select(option) { 1 } else { usize::MAX };
+            one_line(&self.texts_in(option).take(most).collect::<String>())
         })
     }
 
+    fn texts_in(&self, node: NodeId) -> impl Iterator<Item = &str> {
+        self.nodes[node as usize].children.iter().filter_map(|n| self.nodes[*n as usize].text.as_deref())
+    }
+
     pub fn widest_option(&mut self, select: NodeId, style: &Rc<Style>) -> f32 {
-        let mut shown = self.options(select);
-        if shown.is_empty() {
-            shown.push(select);
-        }
-        let labels: Vec<String> = shown.into_iter().map(|n| style.text.case.apply(self.option_label(n), true)).filter(|l| !l.is_empty()).collect();
+        let options = self.options(select);
+        let mut labels: Vec<String> = if options.is_empty() {
+            self.texts_in(select).flat_map(|text| text.split('\n')).map(one_line).collect()
+        } else {
+            options.into_iter().map(|n| self.option_label(n)).collect()
+        };
+        labels.retain(|label| !label.is_empty());
+        let labels: Vec<String> = labels.into_iter().map(|label| style.text.case.apply(label, true)).collect();
         let font = self.font_of(style);
         labels.iter().fold(0.0, |widest, label| {
             let (paragraph, width) = self.host.shape(&[run_of(label, font, style)]);
@@ -786,7 +799,7 @@ impl Engine {
     fn offset_at(&mut self, node: NodeId, at: [f32; 2]) -> usize {
         self.layout_controls();
         let [x, y] = crate::paint::unmapped(&self.to_viewport(node), at).unwrap_or_default();
-        let content = self.content_box(node);
+        let content = self.value_box(node);
         let scroll = self.scroll_of(node);
         let x = x - content[0] + scroll[0];
         let y = y - self.text_top(node) + scroll[1];
@@ -842,7 +855,7 @@ impl Engine {
                 continue;
             }
             let style = self.nodes[node as usize].style.clone();
-            let c = self.content_box(node);
+            let c = self.value_box(node);
             let room = [c[2], c[3]];
             let same = |k: &(Rc<Style>, [f32; 2])| Rc::ptr_eq(&k.0, &style) && k.1 == room;
             if self.control(node).is_some_and(|c| c.fresh && c.shown_for.as_ref().is_some_and(same)) {
@@ -876,7 +889,7 @@ impl Engine {
         let style_now = if placeholder { &look } else { style };
         // The value stays as it is typed.
         let text = style_now.text.case.apply(text, !placeholder);
-        let (above, below, ascent, descent) = self.text_extent(style_now);
+        let (above, below, ascent, descent) = self.value_extent(node, style_now);
         let font = self.font_of(style_now);
         let t = &style_now.text;
         let flags = wrap::COMMIT | wrap::KEEP_SPACES | wrap::ANYWHERE;
@@ -917,6 +930,7 @@ impl Engine {
             line.x = match t.align {
                 Align::Center => free / 2.0,
                 Align::End | Align::Right => free,
+                Align::Start if style.layout.direction == Direction::Rtl => free,
                 _ => 0.0,
             };
         }
@@ -943,13 +957,13 @@ impl Engine {
     /// Size of the text beyond the content box, for the scroll range.
     pub fn control_overflow(&self, node: NodeId) -> Option<[f32; 2]> {
         let size = self.control(node).filter(|_| self.is_text_control(node))?.text_size;
-        let c = self.content_box(node);
+        let c = self.value_box(node);
         Some(if self.is_multiline(node) { [0.0, (size[1] - c[3]).max(0.0)] } else { [(size[0] - c[2]).max(0.0), 0.0] })
     }
 
     /// Top of the first line in the border box. One-line inputs centre their text.
     fn text_top(&self, node: NodeId) -> f32 {
-        let c = self.content_box(node);
+        let c = self.value_box(node);
         let height = self.control(node).map_or(0.0, |c| c.line_height);
         if self.is_multiline(node) { c[1] } else { c[1] + ((c[3] - height) / 2.0).round() }
     }
@@ -966,7 +980,7 @@ impl Engine {
     }
 
     fn map_rect(&self, node: NodeId, r: [f32; 4]) -> [f32; 4] {
-        let (m, c, scroll) = (self.to_viewport(node), self.content_box(node), self.scroll_of(node));
+        let (m, c, scroll) = (self.to_viewport(node), self.value_box(node), self.scroll_of(node));
         let (x, y) = (r[0] + c[0] - scroll[0], r[1] + self.text_top(node) - scroll[1]);
         crate::paint::bounds(&m, [x, y, x + r[2], y + r[3]])
     }
@@ -975,7 +989,7 @@ impl Engine {
     fn reveal_caret(&mut self, node: NodeId, jumps: bool) {
         self.update();
         let Some(rect) = self.caret_rect(node) else { return };
-        let c = self.content_box(node);
+        let c = self.value_box(node);
         // Several lines show in the padding too, one line only between the paddings.
         let (before, room) = if self.is_multiline(node) {
             let ([top, _, _, left], port) = (crate::paint::borders(&self.nodes[node as usize].style), self.port(node));
@@ -997,7 +1011,7 @@ impl Engine {
             return;
         }
         self.layout_controls();
-        let (left, top) = (self.content_box(node)[0], self.text_top(node));
+        let (left, top) = (self.value_box(node)[0], self.text_top(node));
         let focused = self.input.focused == node;
         let caret = if focused { self.caret_rect(node) } else { None };
         let tint = {

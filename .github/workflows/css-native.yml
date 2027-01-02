@@ -236,7 +236,7 @@ jobs:
       # Each of the four checks runs, also when one before it failed.
       - name: Draw pages and compare boxes and pictures with Chrome (release library)
         shell: bash
-        run: npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders scrolled origins moved-page --picture --min 95
+        run: npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders scrolled origins moved-page app-forms --picture --min 95
 
       - name: The same boxes with the add-on as an app installs it (debug library)
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
@@ -306,7 +306,7 @@ jobs:
         run: npm run build --workspace=packages/css
 
       - name: Draw pages and compare boxes and pictures with Chrome (release library)
-        run: xvfb-run -a npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders scrolled origins moved-page --picture --min 95
+        run: xvfb-run -a npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders scrolled origins moved-page app-forms --picture --min 95
 
       - name: The same boxes with the add-on as an app installs it (debug library)
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
