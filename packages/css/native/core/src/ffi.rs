@@ -7,6 +7,7 @@ use crate::keys::Key;
 use crate::caret::Step;
 use crate::engine::{Engine, Env, Stats};
 use crate::host::{BoxPaint, Host, ItemState, Run, Seg, TextInput};
+use crate::sight::Margins;
 use crate::value::Rgba;
 use std::ffi::c_void;
 
@@ -243,6 +244,9 @@ mod op {
     pub const CREATE_ELEMENT: u32 = 13;
     /// An attribute whose value is not in the string table.
     pub const SET_LONG_ATTRIBUTE: u32 = 14;
+    /// For these two the number after the code is the key of the target, not a node.
+    pub const WATCH: u32 = 16;
+    pub const UNWATCH: u32 = 17;
 }
 
 struct Batch<'a> {
@@ -256,6 +260,12 @@ impl<'a> Batch<'a> {
         let (number, rest) = self.numbers.split_first_chunk::<4>()?;
         self.numbers = rest;
         Some(u32::from_le_bytes(*number))
+    }
+    fn f32(&mut self) -> Option<f32> {
+        self.u32().map(f32::from_bits)
+    }
+    fn floats(&mut self) -> Option<[f32; 4]> {
+        Some([self.f32()?, self.f32()?, self.f32()?, self.f32()?])
     }
     /// The next text. Its length counts UTF-16 units, as `String.length` in JavaScript.
     fn str(&mut self) -> Option<&'a str> {
@@ -323,13 +333,21 @@ pub fn apply(engine: &mut Engine, numbers: &[u8], texts: &str) -> Option<u32> {
                 engine.set_state(id, bits, on != 0);
             }
             op::NATURAL_SIZE => {
-                let (width, height) = (f32::from_bits(batch.u32()?), f32::from_bits(batch.u32()?));
+                let (width, height) = (batch.f32()?, batch.f32()?);
                 engine.set_natural_size(id, width, height);
             }
             op::FALLBACK_TEXT => {
                 let text = batch.str()?;
                 engine.set_fallback_text(id, Some(text));
             }
+            op::WATCH => {
+                let (node, root, level) = (batch.u32()?, batch.u32()?, batch.u32()?);
+                let margins = Margins { pixels: batch.floats()?, parts: batch.floats()? };
+                let count = batch.u32()?;
+                let thresholds = (0..count).map(|_| batch.f32()).collect::<Option<Vec<f32>>>()?;
+                engine.watch(id, node, root, level, margins, thresholds);
+            }
+            op::UNWATCH => engine.unwatch(id),
             _ => return None,
         }
         count += 1;
@@ -738,22 +756,24 @@ pub unsafe extern "C" fn vgcss_caret(engine: *mut Engine, out: *mut f32) -> bool
     }
 }
 
-/// Scrolls a box. NaN keeps an axis; `behavior` is 0 as in CSS, 1 instant, 2 smooth.
+/// Scrolls a box. NaN keeps an axis; `behavior` is 0 as in CSS, 1 instant, 2 smooth. Returns whether it is at another place now.
 /// # Safety
 /// `engine` must be live, and pointers must hold what their length says.
 #[no_mangle]
-pub unsafe extern "C" fn vgcss_scroll_to(engine: *mut Engine, id: u32, x: f32, y: f32, behavior: u32) {
+pub unsafe extern "C" fn vgcss_scroll_to(engine: *mut Engine, id: u32, x: f32, y: f32, behavior: u32) -> bool {
     let engine = &mut *engine;
     let node = engine.node_of(id);
     if node == NONE {
-        return;
+        return false;
     }
     engine.update();
+    let before = engine.scroll_of(node);
     let old = engine.scroll_goal(node);
     let smooth = behavior == 2 || behavior == 0 && engine.nodes[node as usize].style.smooth_scroll;
     let gone = if smooth { [0.0; 2] } else { engine.glided_since_read(node) };
     let to = [if x.is_nan() { old[0] } else { x + gone[0] }, if y.is_nan() { old[1] } else { y + gone[1] }];
     engine.scroll_toward(node, to, smooth, engine.input.now);
+    engine.scroll_of(node) != before
 }
 
 /// `block` and `inline` are 0 start, 1 center, 2 end, 3 nearest.

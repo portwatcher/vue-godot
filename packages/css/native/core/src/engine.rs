@@ -16,6 +16,7 @@ use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEn
 use crate::scroll::Scrolling;
 use crate::caret::Caret;
 use crate::select::Selection;
+use crate::sight::Sights;
 use crate::value::{self, Rgba, Tok, Toks, Unit};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -155,6 +156,7 @@ pub struct Engine {
     pub canvas: (NodeId, Rgba),
     pub(crate) late: LateBoxes,
     pub scroll: Scrolling,
+    pub sights: Sights,
     pub input: Input,
     pub(crate) selection: Selection,
     pub(crate) caret: Caret,
@@ -211,6 +213,8 @@ pub struct Stats {
     pub measured: u32,
     pub painted: u32,
     pub nodes: u32,
+    /// Targets of an `IntersectionObserver` that were compared with their root.
+    pub looked: u32,
 }
 
 pub const PAGE_VISIBLE: taffy::geometry::Point<taffy::style::Overflow> =
@@ -350,6 +354,7 @@ impl Engine {
             canvas: (NONE, Rgba::TRANSPARENT),
             late: LateBoxes::default(),
             scroll: Scrolling::default(),
+            sights: Sights::default(),
             input: Input::default(),
             selection: Selection::default(),
             caret: Caret::default(),
@@ -773,6 +778,7 @@ impl Engine {
             self.controls.retain(|n| !is_gone(nodes, *n));
         }
         self.containers.retain(|n| !is_gone(nodes, *n));
+        self.forget_sights();
         self.forget_scroll();
         self.forget_gestures();
         self.forget_spots();
@@ -1265,7 +1271,11 @@ impl Engine {
         }
         match change {
             Change::None => {}
-            Change::Paint => self.paint_dirty = true,
+            Change::Paint => {
+                self.paint_dirty = true;
+                // It can be a transform.
+                self.sights.stir();
+            }
             Change::Layout => self.dirty_layout(node),
             Change::Boxes => {
                 self.dirty_boxes(node);

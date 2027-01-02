@@ -2320,10 +2320,11 @@ Rect2 CssSurface::get_caret_rect() const {
 	return vgcss_caret(engine, r) ? Rect2(r[0], r[1], r[2], r[3]) : Rect2(0, 0, -1, -1);
 }
 
-void CssSurface::scroll_element_to(int64_t id, Vector2 to, int64_t behavior) {
+bool CssSurface::scroll_element_to(int64_t id, Vector2 to, int64_t behavior) {
 	touch_clock();
-	vgcss_scroll_to(engine, uint32_t(id), to.x, to.y, uint32_t(behavior));
+	const bool moved = vgcss_scroll_to(engine, uint32_t(id), to.x, to.y, uint32_t(behavior));
 	queue_render();
+	return moved;
 }
 
 void CssSurface::scroll_element_into_view(int64_t id, int64_t block, int64_t inline_axis, bool smooth) {
@@ -2534,19 +2535,6 @@ Rect2 CssSurface::get_element_rect(int64_t id) const {
 	return vgcss_rect(engine, uint32_t(id), r) ? Rect2(r[0], r[1], r[2], r[3]) : Rect2(0, 0, -1, -1);
 }
 
-PackedFloat32Array CssSurface::get_element_rects(const PackedInt32Array &ids) const {
-	PackedFloat32Array out;
-	out.resize(ids.size() * 4);
-	float *rect = out.ptrw();
-	for (const int32_t id : ids) {
-		if (!vgcss_rect(engine, uint32_t(id), rect)) {
-			std::fill_n(rect, 4, -1.0f);
-		}
-		rect += 4;
-	}
-	return out;
-}
-
 PackedFloat32Array CssSurface::get_line_rects(int64_t id) const {
 	return numbers_of([&](float(*out)[4], size_t capacity) { return vgcss_line_rects(engine, uint32_t(id), out, capacity); });
 }
@@ -2586,6 +2574,7 @@ Dictionary CssSurface::take_stats() {
 	out["measured"] = stats.measured;
 	out["painted"] = stats.painted;
 	out["nodes"] = stats.nodes;
+	out["looked"] = stats.looked;
 	// Texts that are shaped, and the memory of those that no element shows.
 	out["texts"] = int64_t(texts.size());
 	out["idle_text_bytes"] = int64_t(texts.idle_bytes());
@@ -2618,7 +2607,6 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("update_layout"), &CssSurface::update_layout);
 	ClassDB::bind_method(D_METHOD("paint"), &CssSurface::paint);
 	ClassDB::bind_method(D_METHOD("get_element_rect", "id"), &CssSurface::get_element_rect);
-	ClassDB::bind_method(D_METHOD("get_element_rects", "ids"), &CssSurface::get_element_rects);
 	ClassDB::bind_method(D_METHOD("get_line_rects", "id"), &CssSurface::get_line_rects);
 	ClassDB::bind_method(D_METHOD("get_used_fonts"), &CssSurface::get_used_fonts);
 	ClassDB::bind_method(D_METHOD("take_stats"), &CssSurface::take_stats);

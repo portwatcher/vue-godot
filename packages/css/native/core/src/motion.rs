@@ -1116,7 +1116,9 @@ impl Engine {
             let seen = self.unseen.len() == count;
             self.input.ran |= seen;
             // Nobody can watch a box that the engine made.
-            self.scroll.adrift |= seen || self.nodes[node as usize].public != 0;
+            if seen || self.nodes[node as usize].public != 0 {
+                self.sights.stir();
+            }
         }
         // What stopped out of sight, or came into it, shows where it is now.
         for node in unseen {

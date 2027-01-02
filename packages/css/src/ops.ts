@@ -15,6 +15,8 @@ const OP = {
   createElement: 13,
   setLongAttribute: 14,
   fallbackText: 15,
+  watch: 16,
+  unwatch: 17,
 } as const
 
 /** A string that is longer than this, and not a class list, is probably used once. */
@@ -38,6 +40,13 @@ const floatBits = new Uint32Array(float.buffer)
 const bitsOf = (value: number): number => {
   float[0] = value
   return floatBits[0]!
+}
+
+/** An edge of the root of an observer goes this far out. */
+export interface RootMargin {
+  value: number
+  /** Of the size of the root, else in pixels. */
+  percent: boolean
 }
 
 /**
@@ -211,6 +220,24 @@ export class ChangeBatch {
     const shown = text ?? ''
     this.numbers.push(OP.fallbackText, id, shown.length)
     this.texts.push(shown)
+    if (this.isEmpty) this.first()
+  }
+
+  /**
+   * Asks for an `intersection` event when the element comes into view or leaves it. `key` names this pair of target and observer, and
+   * replaces an older one with the same name. Without a `root` (0) it is the viewport. `level` is the last one that the caller knows, and
+   * -1 stands for none: then the first event comes in the next frame in any case. When the element is removed, the caller hears that it
+   * is out, and the engine forgets the key.
+   */
+  watch(key: number, id: NodeId, root: NodeId, level: number, margins: readonly RootMargin[], thresholds: readonly number[]): void {
+    this.numbers.push(OP.watch, key, id, root, level)
+    for (const { value, percent } of margins) this.numbers.push(bitsOf(percent ? 0 : value))
+    for (const { value, percent } of margins) this.numbers.push(bitsOf(percent ? value / 100 : 0))
+    this.numbers.push(thresholds.length, ...thresholds.map(bitsOf))
+    if (this.isEmpty) this.first()
+  }
+  unwatch(key: number): void {
+    this.numbers.push(OP.unwatch, key)
     if (this.isEmpty) this.first()
   }
 

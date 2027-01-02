@@ -20,7 +20,7 @@ function writeEach(node, parent, before = 0) {
     this.batch.insert(id, parent, before)
   }
   if (node._hasState) node._writeState(this)
-  if (node._observed) this.watchSize(node)
+  if (node._observed) this.watch(node)
   if (!node._leaf) for (const child of node.childNodes) writeEach.call(this, child, id)
 }
 

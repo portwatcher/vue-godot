@@ -1696,6 +1696,7 @@ impl Engine {
         self.count();
         self.layout_dirty = false;
         self.paint_dirty = true;
+        self.sights.stir();
         self.stack = stack_address();
         self.ensure_box(self.root, NONE);
         self.build_boxes(self.root);

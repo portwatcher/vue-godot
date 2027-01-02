@@ -81,10 +81,8 @@ pub struct Scrolling {
     /// Boxes with a sleeve, which follows the scroll positions of the boxes that it stands for.
     pub sleeved: Vec<NodeId>,
     pub motions: Vec<Motion>,
-    /// Boxes that moved since the last frame, and their positions before.
-    pub moved: Vec<(NodeId, [f32; 2])>,
-    /// Something else than a scroll or a change of the document moved since the last `scroll`: a transition or an animation.
-    pub adrift: bool,
+    /// Boxes that moved since the last frame.
+    pub moved: Vec<NodeId>,
     /// Boxes that moved and wait for `scrollend`.
     pub ending: Vec<NodeId>,
     pub bars: Vec<Bar>,
@@ -435,15 +433,18 @@ impl Engine {
         self.hide_rows(Some(node));
         self.draw_shown_now();
         self.wake_bars(node, before);
-        if !self.scroll.moved.iter().any(|(n, _)| *n == node) {
-            self.scroll.moved.push((node, before));
+        if !self.scroll.moved.contains(&node) {
+            self.scroll.moved.push(node);
+        }
+        if !self.sights.is_empty() {
+            self.sights.go(self.scroll_distance(node, before));
         }
         true
     }
 
     /// The longest way in pixels of the viewport that content can have gone in a scroll from `before` to here, on both axes
     /// together. A transform can enlarge it.
-    pub fn scroll_distance(&self, node: NodeId, before: [f32; 2]) -> f32 {
+    fn scroll_distance(&self, node: NodeId, before: [f32; 2]) -> f32 {
         let at = self.scroll_of(node);
         let m = self.to_viewport(node);
         let longest = (m[0].abs() + m[1].abs()).max(m[2].abs() + m[3].abs()).max(1.0);
@@ -590,7 +591,7 @@ impl Engine {
         for list in [&mut self.scroll.pinned, &mut self.scroll.sleeved, &mut self.scroll.ending] {
             list.retain(|n| !is_gone(nodes, *n));
         }
-        self.scroll.moved.retain(|(n, _)| !is_gone(nodes, *n));
+        self.scroll.moved.retain(|n| !is_gone(nodes, *n));
     }
 
     pub fn stop_motion(&mut self, node: NodeId) -> bool {

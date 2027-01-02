@@ -108,7 +108,7 @@ struct VgcssHost {
 };
 
 struct VgcssStats {
-	uint32_t styled, shared, boxes_built, measured, painted, nodes;
+	uint32_t styled, shared, boxes_built, measured, painted, nodes, looked;
 };
 
 /// As `AccessNode` in `access.rs`.
@@ -176,7 +176,7 @@ uint32_t vgcss_focused(VgcssEngine *);
 uint32_t vgcss_hit_test(VgcssEngine *, float x, float y);
 bool vgcss_covers(VgcssEngine *, float x, float y);
 bool vgcss_caret(VgcssEngine *, float *out);
-void vgcss_scroll_to(VgcssEngine *, uint32_t id, float x, float y, uint32_t behavior);
+bool vgcss_scroll_to(VgcssEngine *, uint32_t id, float x, float y, uint32_t behavior);
 void vgcss_scroll_into_view(VgcssEngine *, uint32_t id, uint32_t block, uint32_t inline_axis, bool smooth);
 uint32_t vgcss_metrics(VgcssEngine *, uint32_t id, float *out);
 void vgcss_show_top_layer(VgcssEngine *, uint32_t id, uint32_t kind);

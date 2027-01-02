@@ -308,41 +308,6 @@ fn shift_turns_the_wheel_sideways_and_a_touch_pad_moves_at_once() {
 }
 
 #[test]
-fn a_scroll_tells_how_far_the_content_went() {
-    let mut page = Page::new(&[
-        (1, 0, "div", "", ""),
-        (2, 1, "div", "", "height: 100px; width: 100px; overflow: auto; transform: scale(2)"),
-        (3, 2, "div", "", "height: 400px"),
-        (4, 1, "div", "", "height: 20px; transition: opacity 200ms linear"),
-    ]);
-    page.listen_to_all();
-    page.flush();
-    page.frame(0.0);
-    let distance = |page: &mut Page, y: f32, now: f64| {
-        let node = page.engine.node_of(2);
-        page.engine.scroll_to(node, [0.0, y]);
-        page.engine.frame(now);
-        let mut out = None;
-        while let Some(json) = page.engine.next_event() {
-            if json.contains("\"scroll\"") {
-                out = json.split_once("\"distance\":").map(|(_, rest)| rest.trim_end_matches('}').parse::<f32>().unwrap());
-            }
-            page.engine.answer(false);
-        }
-        out
-    };
-    assert_eq!(distance(&mut page, 30.0, 16.0), Some(60.0));
-    assert_eq!(distance(&mut page, 10.0, 32.0), Some(40.0));
-    // A transition can have moved something, also when it is over by now.
-    page.engine.set_attribute(4, "style", Some("height: 20px; transition: opacity 200ms linear; opacity: 0"));
-    for frame in 3..30 {
-        page.frame(f64::from(frame) * 16.0);
-    }
-    assert_eq!(distance(&mut page, 20.0, 500.0), None);
-    assert_eq!(distance(&mut page, 25.0, 516.0), Some(10.0));
-}
-
-#[test]
 fn scroll_events_come_once_a_frame_and_boxes_move_without_layout() {
     let mut page = scroll_page();
     let node = page.engine.node_of(2);

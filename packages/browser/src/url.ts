@@ -333,7 +333,39 @@ function parseFileHost(record: UrlRecord, input: string): boolean {
   return true
 }
 
+/**
+ * An address that the parser would leave as it is: no credentials, nothing to
+ * encode, and a host that is no number. Nearly all addresses of an app look
+ * like this, and one run of a regular expression is native code, while the
+ * steps of the parser are interpreted.
+ */
+const PLAIN_URL =
+  /^(https?):\/\/((?:[a-z0-9_-]+\.)*[a-z][a-z0-9_-]*)(?::([1-9][0-9]{0,3}))?(?:\/([\w\-.~!$&'()*+,;=:@%/|]*))?(?:\?([\w\-.~!$&()*+,;=:@%/?|[\]]*))?(?:#([\w\-.~!$&'()*+,;=:@%/?]*))?$/
+const HAS_DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i
+
+function parsePlainUrl(source: string): UrlRecord | null {
+  const match = PLAIN_URL.exec(source)
+  if (!match) return null
+  const [, scheme, host, port = '', path = '', query, fragment] = match
+  // The labels of an IDN have rules of their own.
+  if (host.includes('xn--') || HAS_DOT_SEGMENT.test(path)) return null
+  return {
+    scheme,
+    username: '',
+    password: '',
+    host,
+    port: port === SPECIAL_PORTS[`${scheme}:`] ? '' : port,
+    path: path.split('/'),
+    query: query ?? null,
+    fragment: fragment ?? null,
+  }
+}
+
 function parseUrl(source: string, base: UrlRecord | null): UrlRecord | null {
+  return parsePlainUrl(source) ?? parseAnyUrl(source, base)
+}
+
+function parseAnyUrl(source: string, base: UrlRecord | null): UrlRecord | null {
   let input = trimCodes(source, isControlOrSpace).replace(TAB_OR_NEWLINE, '')
 
   const schemeMatch = /^([a-z][a-z0-9+\-.]*):/i.exec(input)
@@ -444,9 +476,9 @@ function serializeUrl(record: UrlRecord): string {
  * a change to it updates the URL and the other way round.
  */
 export class GodotURL {
-  readonly searchParams: GodotURLSearchParams
-
   private _record: UrlRecord
+  /** Only when somebody asks. Most addresses are only joined or compared. */
+  private _searchParams: GodotURLSearchParams | null = null
 
   constructor(url: string | GodotURL, base?: string | GodotURL) {
     const record = parseWithBase(url, base)
@@ -454,10 +486,16 @@ export class GodotURL {
       throw new TypeError(`Failed to construct 'URL': Invalid URL: ${url}`)
     }
     this._record = record
-    this.searchParams = new GodotURLSearchParams(searchOf(record))
-    this.searchParams._setChangeCallback((query) => {
-      this._record.query = query === '' ? null : query
-    })
+  }
+
+  get searchParams(): GodotURLSearchParams {
+    if (!this._searchParams) {
+      this._searchParams = new GodotURLSearchParams(searchOf(this._record))
+      this._searchParams._setChangeCallback((query) => {
+        this._record.query = query === '' ? null : query
+      })
+    }
+    return this._searchParams
   }
 
   /** Parse a URL, or return `null` when it is invalid. */
@@ -665,7 +703,7 @@ export class GodotURL {
   }
 
   private _syncSearchParams(): void {
-    this.searchParams._replaceFromString(searchOf(this._record))
+    this._searchParams?._replaceFromString(searchOf(this._record))
   }
 }
 

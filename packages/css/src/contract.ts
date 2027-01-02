@@ -135,11 +135,6 @@ export interface NodeHostEvent {
 export interface ScrollHostEvent {
   type: 'scroll'
   target: NodeId
-  /**
-   * The longest way in pixels that anything on the screen went since the last `scroll`. Missing when something else moved
-   * too, such as a transition.
-   */
-  distance?: number
 }
 
 export interface TransitionHostEvent {
@@ -168,6 +163,26 @@ export interface ResizeHostEvent {
   contentBox: Rect
 }
 
+/** Came into view or left it, see `ChangeBatch.watch`. */
+export type SeenTarget = readonly [
+  key: number,
+  /** 0 is outside. Inside it is 1 more than the thresholds that are reached. */
+  level: number,
+  /** The part of the target that is inside of the root. */
+  ratio: number,
+  x: number, y: number, width: number, height: number,
+  /** The root with its margins. All zero without a box. */
+  rootX: number, rootY: number, rootWidth: number, rootHeight: number,
+]
+
+/** At most one in a frame, for all observers of the document together. */
+export interface IntersectionHostEvent {
+  type: 'intersection'
+  /** The root of the document. */
+  target: NodeId
+  found: readonly SeenTarget[]
+}
+
 export type HostEvent =
   | PointerHostEvent
   | WheelHostEvent
@@ -179,6 +194,7 @@ export type HostEvent =
   | ScrollHostEvent
   | TransitionHostEvent
   | ResizeHostEvent
+  | IntersectionHostEvent
   | DismissHostEvent
 
 export type HostEventType = HostEvent['type']
@@ -269,8 +285,6 @@ export interface ElementHost {
   // --------------------------------------------------------------- measure
   /** `getBoundingClientRect()`; `null` when the node has no box. */
   getRect(id: NodeId): Rect | null
-  /** `getRect` of many elements in one call: x, y, width, height of each. A width below 0 stands for no box. */
-  getRects(ids: readonly NodeId[]): Float32Array
   /** `getClientRects()`: one entry for each line of inline content. */
   getLineRects(id: NodeId): Rect[]
   getMetrics(id: NodeId): BoxMetrics
@@ -280,7 +294,8 @@ export interface ElementHost {
   hitTest(x: number, y: number): NodeId
 
   // ---------------------------------------------------------------- scroll
-  scrollTo(id: NodeId, target: ScrollTarget): void
+  /** Returns whether the content is at another place now. A smooth scroll begins later. */
+  scrollTo(id: NodeId, target: ScrollTarget): boolean
   scrollIntoView(id: NodeId, options?: ScrollIntoViewOptions): void
 
   // ---------------------------------------------------------------- events

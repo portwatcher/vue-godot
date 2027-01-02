@@ -71,6 +71,18 @@ test('a natural size keeps its fraction', () => {
   assert.equal(new Float32Array(batch.take().numbers.buffer)[2], 1.5)
 })
 
+test('a watched element sends its margins as pixels and as parts of the root', () => {
+  const batch = new ChangeBatch()
+  const px = (value) => ({ value, percent: false })
+  batch.watch(7, 1, 2, -1, [px(0), px(1.5), { value: 50, percent: true }, px(-2)], [0, 0.25])
+  batch.unwatch(7)
+  const { numbers } = batch.take()
+  const [words, floats] = [new Uint32Array(numbers.buffer), new Float32Array(numbers.buffer)]
+  assert.deepEqual([...words.subarray(0, 5)], [16, 7, 1, 2, 2 ** 32 - 1])
+  assert.deepEqual([...floats.subarray(5, 13)], [0, 1.5, 0, -2, 0, 0, 0.5, 0])
+  assert.deepEqual([words[13], ...floats.subarray(14, 16), ...words.subarray(16)], [2, 0, 0.25, 17, 7])
+})
+
 test('a batch sends a string once and starts its table again when it is full', () => {
   const batch = new ChangeBatch()
   batch.setAttribute(1, 'class', 'flex')

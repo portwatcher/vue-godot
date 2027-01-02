@@ -5,7 +5,6 @@ import { resolveUrl } from './env.js'
 import { defineHandlers, Event, EventTarget, MediaQueryListEvent } from './events.js'
 import type { HTMLImageElement } from './image.js'
 import { matchesMedia } from './media.js'
-import { checkIntersections } from './observers.js'
 import type { Selection } from './selection.js'
 import { ComputedStyle } from './style.js'
 import type { Element, ScrollOptions } from './tree.js'
@@ -171,7 +170,6 @@ export class WindowTarget extends EventTarget {
     this.environment = environment
     host?.setEnvironment(environment)
     for (const query of this.queries) query._update()
-    checkIntersections(this.document._bridge)
     if (environment.hover) this.document._bridge.watchMouse()
     for (const image of [...this.document._images]) image._environmentChanged()
     if (old.width !== environment.width || old.height !== environment.height) this.dispatchEvent(new Event('resize'))

@@ -106,94 +106,99 @@ test('img: lazy pictures load near the screen', async () => {
   const [near, far, hidden] = (image('<img loading="lazy" src="near.png"><img loading="lazy" src="far.png"><img loading="lazy" src="hidden.png">'), body.children)
   box(near, 0, 1500, 10, 10)
   box(far, 0, 5000, 10, 10)
-  await wait(30)
+  await wait()
+  host.look()
+  await wait()
   assert.deepEqual(requests.map(({ url }) => url), ['near.png'])
   assert.equal(hidden.naturalWidth, 0)
   box(far, 0, 900, 10, 10)
-  host.send({ type: 'scroll', target: document.documentElement._id })
-  await wait(30)
+  host.look()
+  await wait()
   assert.deepEqual(requests.map(({ url }) => url), ['near.png', 'far.png'])
 })
 
-test('IntersectionObserver: thresholds, root, and no work while nothing changes', async () => {
+test('IntersectionObserver: thresholds, root and margins', async () => {
   body.innerHTML = '<div><p></p></div>'
   host.flush()
   const [root, target] = [body.firstChild, body.querySelector('p')]
   box(root, 0, 100, 100, 100)
   box(target, 0, 250, 100, 100)
   const seen = []
-  const observer = new globalThis.IntersectionObserver((entries) => seen.push(...entries.map((e) => [e.isIntersecting, e.intersectionRatio])), { root, threshold: [0, 0.5] })
+  const observer = new globalThis.IntersectionObserver((entries) => seen.push(...entries), { root, rootMargin: '0px 0px 10%', threshold: [0, 0.5] })
   observer.observe(target)
   await wait()
-  let reads = 0
-  const { getRect } = host
-  host.getRect = (id) => (reads++, getRect.call(host, id))
-  await wait(40)
-  assert.equal(reads, 0)
-  const move = async (y) => {
+  for (const y of [250, 185, 180, 125, 300]) {
     box(target, 0, y, 100, 100)
-    target.setAttribute('data-y', y)
-    await wait()
+    host.look()
   }
-  await move(175)
-  await move(170)
-  await move(125)
-  await move(300)
-  assert.deepEqual(seen, [[false, 0], [true, 0.25], [true, 0.75], [false, 0]])
+  assert.deepEqual(seen.map((e) => [e.isIntersecting, e.intersectionRatio]), [[false, 0], [true, 0.25], [true, 0.85], [false, 0]])
+  const [, { boundingClientRect, intersectionRect, rootBounds }] = seen
+  assert.deepEqual([boundingClientRect, intersectionRect, rootBounds].map((r) => [r.x, r.y, r.width, r.height]), [[0, 185, 100, 100], [0, 185, 100, 25], [0, 100, 100, 110]])
   observer.disconnect()
-  reads = 0
-  await move(150)
-  assert.equal(reads, 0)
-  host.getRect = getRect
+  host.flush()
+  assert.equal(host.batch.watched.size, 0)
+  box(target, 0, 150, 100, 100)
+  host.look()
+  assert.equal(seen.length, 4)
 })
 
-test('IntersectionObserver: a scroll measures only what can have come or gone', async () => {
-  body.innerHTML = '<div></div>'.repeat(200)
-  host.flush()
-  const targets = [...body.children]
-  const place = (scrolled) => targets.forEach((target, index) => box(target, 0, index * 100 - scrolled, 100, 100))
-  place(0)
-  const shown = new Map()
-  const observer = new globalThis.IntersectionObserver((entries) => entries.forEach((e) => shown.set(e.target, e.isIntersecting)))
-  for (const target of targets) observer.observe(target)
-  await wait()
-  let reads = 0
-  const { getRect } = host
-  host.getRect = (id) => (reads++, getRect.call(host, id))
-  const { height } = document._window.environment
-  let scrolled = 0
-  const scroll = async (by, distance = Math.abs(by)) => {
-    place((scrolled += by))
-    host.send({ type: 'scroll', target: document.documentElement._id, distance })
+test('IntersectionObserver: a target outside of the document, and one that goes and comes back', async () => {
+  const seen = []
+  const observer = new globalThis.IntersectionObserver((entries) => seen.push(...entries.map((e) => [e.target.id, e.isIntersecting])))
+  const [target, other] = ['a', 'b'].map((id) => Object.assign(document.createElement('div'), { id }))
+  observer.observe(target)
+  await wait(30)
+  assert.deepEqual(seen, [['a', false]])
+  const insert = async () => {
+    body.append(target)
     await wait()
-    targets.forEach((target, index) => {
-      const y = index * 100 - scrolled
-      assert.equal(shown.get(target), y <= height && y + 100 >= 0, `${index} at ${y}`)
-    })
+    box(target, 0, 0, 10, 10)
+    host.look()
   }
-  await scroll(20)
-  assert.ok(reads < 6, `${reads} of 200 were measured`)
-  for (let step = 0; step < 40; step++) await scroll(20)
-  assert.ok(reads < 300, `${reads} reads in 41 frames`)
-  await scroll(-scrolled)
-  // A script that scrolls is seen before the engine tells of it, and measures as little.
-  reads = 0
-  const root = document.documentElement
-  host.metrics.set(root._id, { client: { x: 0, y: 0, width: 100, height }, scrollWidth: 100, scrollHeight: 20_000 })
-  place((scrolled = 150))
-  root.scrollTop = 150
-  await wait()
-  assert.equal(shown.get(targets[0]), false)
-  assert.ok(reads > 0 && reads < 20, `${reads} of 200 were measured`)
-  root.scrollTop = 0
-  await scroll(-scrolled)
-  host.metrics.delete(root._id)
-  // Something else moved too, so no distance is known.
-  reads = 0
-  await scroll(0, Infinity)
-  assert.equal(reads, 200)
+  await insert()
+  assert.deepEqual(seen, [['a', false], ['a', true]])
+  // A move is no news.
+  body.append(other)
+  await insert()
+  assert.equal(seen.length, 2)
+  target.remove()
+  host.look()
+  host.look()
+  assert.deepEqual(seen.slice(2), [['a', false]])
+  await insert()
+  assert.deepEqual(seen.slice(3), [['a', true]])
+  assert.deepEqual(host.batch.unknown, [])
   observer.disconnect()
-  host.getRect = getRect
+})
+
+test('IntersectionObserver: one event for many observers, and a callback that stops another one', async () => {
+  body.innerHTML = '<div></div><div></div><div></div>'
+  host.flush()
+  const calls = []
+  const observers = [...body.children].map((target, index) => {
+    box(target, 0, 0, 10, 10)
+    const observer = new globalThis.IntersectionObserver(([entry]) => {
+      calls.push([index, entry.isIntersecting])
+      if (index === 1) observers[2].disconnect()
+      if (index === 0) throw new Error('on purpose')
+    })
+    observer.observe(target)
+    return observer
+  })
+  await wait()
+  let events = 0
+  const { send } = host
+  host.send = (event) => (events++, send.call(host, event))
+  const errors = []
+  const { error } = console
+  console.error = (...values) => errors.push(values)
+  host.look()
+  console.error = error
+  delete host.send
+  assert.equal(events, 1)
+  assert.equal(errors.length, 1)
+  assert.deepEqual(calls, [[0, true], [1, true]])
+  for (const observer of observers) observer.disconnect()
 })
 
 test('ResizeObserver: an element that is inserted later, and again', async () => {

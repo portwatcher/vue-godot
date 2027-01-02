@@ -11,7 +11,9 @@ import type {
   PageSelection,
   PointerHostEvent,
   Rect,
+  RootMargin,
   ScrollTarget,
+  SeenTarget,
   TextControlState,
   TextPlace,
   TextStep,
@@ -34,10 +36,19 @@ interface FakeNode {
   id: NodeId
 }
 
+interface Watched {
+  id: NodeId
+  root: NodeId
+  level: number
+  margins: readonly RootMargin[]
+  thresholds: readonly number[]
+}
+
 /** A batch that is also applied to a small tree, so tests can compare it with the document. */
 class MirrorBatch extends ChangeBatch {
   readonly nodes = new Map<NodeId, FakeNode>()
   root: NodeId = 0
+  readonly watched = new Map<number, Watched>()
   /** Operations that name an unknown node. The engine ignores them, so they hide mistakes. */
   readonly unknown: string[] = []
 
@@ -128,6 +139,16 @@ class MirrorBatch extends ChangeBatch {
     const node = this.find(id, 'setFallbackText')
     if (node) node.fallback = text || null
   }
+  override watch(key: number, id: NodeId, root: NodeId, level: number, margins: readonly RootMargin[], thresholds: readonly number[]): void {
+    super.watch(key, id, root, level, margins, thresholds)
+    this.find(id, 'watch')
+    if (root) this.find(root, 'watch from')
+    this.watched.set(key, { id, root, level, margins, thresholds })
+  }
+  override unwatch(key: number): void {
+    super.unwatch(key)
+    this.watched.delete(key)
+  }
   override setRoot(id: NodeId): void {
     super.setRoot(id)
     this.root = id
@@ -197,11 +218,31 @@ export class FakeHost implements ElementHost {
     this.flush()
     return this.rects.get(id) ?? null
   }
-  getRects(ids: readonly NodeId[]): Float32Array {
-    return Float32Array.from(ids.flatMap((id) => {
-      const rect = this.getRect(id)
-      return rect ? [rect.x, rect.y, rect.width, rect.height] : [-1, -1, -1, -1]
-    }))
+  /** What the engine does in each frame for `batch.watch`: tells which targets came into view or left it. */
+  look(): void {
+    this.flush()
+    const { width = 0, height = 0 } = this.environment ?? {}
+    const found: SeenTarget[] = []
+    for (const [key, sight] of this.batch.watched) {
+      const { id, root, margins, thresholds } = sight
+      const box = this.batch.connected(id) ? this.rects.get(id) : undefined
+      const around = root ? this.rects.get(root) : { x: 0, y: 0, width, height }
+      const [top, right, bottom, left] = margins.map(({ value, percent }, side) => (percent ? (value / 100) * ((side % 2 ? around?.width : around?.height) ?? 0) : value))
+      const bounds = around
+        ? { x: around.x - left, y: around.y - top, width: around.width + left + right, height: around.height + top + bottom }
+        : { x: 0, y: 0, width: 0, height: 0 }
+      const { x, y, width: w, height: h } = box ?? { x: 0, y: 0, width: 0, height: 0 }
+      const across = Math.min(x + w, bounds.x + bounds.width) - Math.max(x, bounds.x)
+      const down = Math.min(y + h, bounds.y + bounds.height) - Math.max(y, bounds.y)
+      const inside = box !== undefined && around !== undefined && across >= 0 && down >= 0
+      const ratio = !inside ? 0 : w * h > 0 ? (across * down) / (w * h) : 1
+      const level = inside ? 1 + thresholds.filter((threshold) => ratio >= threshold).length : 0
+      if (!this.batch.nodes.has(id)) this.batch.watched.delete(key)
+      if (level === sight.level) continue
+      sight.level = level
+      found.push([key, level, ratio, x, y, w, h, bounds.x, bounds.y, bounds.width, bounds.height])
+    }
+    if (found.length) this.send({ type: 'intersection', target: this.batch.root, found })
   }
   getLineRects(id: NodeId): Rect[] {
     const rect = this.getRect(id)
@@ -229,10 +270,13 @@ export class FakeHost implements ElementHost {
     for (const [id, r] of this.rects) if (x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height) hit = id
     return hit
   }
-  scrollTo(id: NodeId, target: ScrollTarget): void {
+  scrollTo(id: NodeId, target: ScrollTarget): boolean {
     this.flush()
     this.scrolls.push({ id, target })
-    this.metrics.set(id, { ...this.metrics.get(id), scrollLeft: target.left ?? 0, scrollTop: target.top ?? 0 })
+    const old = this.getMetrics(id)
+    const { left: scrollLeft = 0, top: scrollTop = 0 } = target
+    this.metrics.set(id, { ...this.metrics.get(id), scrollLeft, scrollTop })
+    return scrollLeft !== old.scrollLeft || scrollTop !== old.scrollTop
   }
   scrollIntoView(): void {}
   listen(id: NodeId, type: HostEventType, on: boolean): void {

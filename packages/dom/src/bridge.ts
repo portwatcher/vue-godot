@@ -7,6 +7,7 @@ import type {
   HostEventType,
   NodeId,
   PointerHostEvent,
+  ScrollTarget,
 } from '@vue-godot/css'
 import { openPageMenu, tellCopy } from './copy.js'
 import type { Document } from './document.js'
@@ -29,7 +30,7 @@ import {
 } from './events.js'
 import type { Menu } from './menu.js'
 import { Backdrops } from './backdrops.js'
-import { checkIntersections, deliverSize } from './observers.js'
+import { deliverSights, deliverSize, startObservers } from './observers.js'
 import { opensBeside, type Overlay } from './overlay.js'
 import { Tooltip } from './tooltip.js'
 import { type CharacterData, Element, ELEMENT, Node, TEXT } from './tree.js'
@@ -57,7 +58,7 @@ const HOST_TYPES = new Set<string>([
   'wheel', 'keydown', 'keyup', 'focusin', 'focusout', 'beforeinput', 'input', 'change', 'compositionstart',
   'compositionupdate', 'compositionend', 'selectstart', 'selectionchange', 'copy', 'scroll', 'scrollend', 'transitionrun',
   'transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationiteration', 'animationend',
-  'animationcancel',
+  'animationcancel', 'intersection',
 ] satisfies HostEventType[])
 /** A finger that moves this far does not tap. The value of the engine. */
 const TAP_SLOP = 8
@@ -117,8 +118,6 @@ export class Bridge {
   /** The open context menu. It gets the keys, but not the focus. */
   menu: Menu | null = null
   screen: ScreenLink | null = null
-  /** Called once after something was written, until it is set again. */
-  onWrite: (() => void) | null = null
 
   /** At a free id is the next free one, 0 at the end: a mount and the end of a page need one step for each node. */
   private readonly nodes: (Node | NodeId)[] = [0]
@@ -151,8 +150,6 @@ export class Bridge {
   private readonly scrolled = new Map<Element, BoxMetrics | null>()
   /** Boxes whose `scroll` came from the engine in this task. What the listeners scroll now, also after a promise, waits for the next frame. */
   private readonly heard = new Set<Element>()
-  /** How far scripts scrolled since the observers know of it. The engine counts it again, so they look too often, never too seldom. */
-  private way = 0
   /** The finger that can still make a tap. */
   private tap: { x: number; y: number; up: Element | null } | null = null
 
@@ -165,14 +162,7 @@ export class Bridge {
   get batch(): ChangeBatch {
     const batch = this.host?.batch ?? this.lost
     if (!batch) throw new Error('The document has no host')
-    if (this.onWrite) this.written()
     return batch
-  }
-
-  private written(): void {
-    const { onWrite } = this
-    this.onWrite = null
-    onWrite?.()
   }
 
   attach(host: ElementHost): void {
@@ -242,7 +232,7 @@ export class Bridge {
           batch.addElement(id, element.localName, element._attributes, into, before)
           if (element._hasState) element._writeState(this)
           if (element._listeners) this.tellClicks(element)
-          if (element._observed) this.watchSize(element)
+          if (element._observed) this.watch(element)
           if (!element._leaf) next = element.firstChild
           if (next) into = id
         } else if (node.nodeType === TEXT) batch.addText(id, (node as CharacterData)._data, into, before)
@@ -458,8 +448,8 @@ export class Bridge {
     if (this.deferred.size === 0) void Promise.resolve().then(() => this.settle())
     this.deferred.add(element)
   }
-  /** Asks for `resize`, after the batch, because the element can still be in it. */
-  watchSize(element: Element): void {
+  /** Starts the observers of an element after the batch, because it can still be in it, and the root of an observer too. */
+  watch(element: Element): void {
     this.unwatched.add(element)
     this.defer(element)
   }
@@ -473,7 +463,7 @@ export class Bridge {
       if (!element._id || element.ownerDocument !== this.document) continue
       element._writeStyle()
       element._settle(this)
-      if (unwatched && element._observed) this.host?.listen(element._id, 'resize', true)
+      if (unwatched && element._observed && this.host) startObservers(element, this.host)
     }
   }
 
@@ -484,30 +474,31 @@ export class Bridge {
   }
 
   // -------------------------------------------------------------- scroll
-  /**
-   * Runs `act`, which can scroll some of `boxes`, and sends their `scroll` events at the end of this turn.
-   *
-   * The engine sends an event in its next frame, after the callbacks of `requestAnimationFrame`. For a script that is
-   * too late: Godot can draw before that, and a list that fills itself when it scrolls would be empty for one picture.
-   */
+  /** Runs `act`, which can scroll some of `boxes`. */
   scroll(boxes: Element[], act: (host: ElementHost) => void): void {
     const host = this.read()
     if (!host) return
     if (!this.wanted.has('scroll')) return act(host)
     const before = boxes.map((box) => [box, host.getMetrics(box._id)] as const).filter(([, { client, scrollWidth, scrollHeight }]) => scrollWidth > client.width || scrollHeight > client.height)
     act(host)
-    for (const [box, old] of before) {
-      // One event for each box and frame, as in browsers. A listener that scrolls again gets the one of the engine, so it cannot run in a circle.
-      const now = box._id ? host.getMetrics(box._id) : old
-      if (this.scrolled.has(box) || this.heard.has(box) || samePlace(old, now)) continue
-      this.way += Math.abs(now.scrollLeft - old.scrollLeft) + Math.abs(now.scrollTop - old.scrollTop)
-      if (![...this.scrolled.values()].includes(null)) void Promise.resolve().then(() => this.tellScrolls())
-      this.scrolled.set(box, null)
-    }
+    for (const [box, old] of before) if (box._id && !samePlace(old, host.getMetrics(box._id))) this.moved(box)
+  }
+  scrollTo(box: Element, target: ScrollTarget): void {
+    if (this.read()?.scrollTo(box._id, target) && this.wanted.has('scroll')) this.moved(box)
+  }
+  /**
+   * Sends the `scroll` event of a box at the end of this turn.
+   *
+   * The engine sends an event in its next frame, after the callbacks of `requestAnimationFrame`. For a script that is
+   * too late: Godot can draw before that, and a list that fills itself when it scrolls would be empty for one picture.
+   */
+  private moved(box: Element): void {
+    // One event for each box and frame, as in browsers. A listener that scrolls again gets the one of the engine, so it cannot run in a circle.
+    if (this.scrolled.has(box) || this.heard.has(box)) return
+    if (![...this.scrolled.values()].includes(null)) void Promise.resolve().then(() => this.tellScrolls())
+    this.scrolled.set(box, null)
   }
   private tellScrolls(): void {
-    checkIntersections(this, this.way)
-    this.way = 0
     for (const [box, told] of [...this.scrolled]) {
       const host = this.read()
       if (told || !host || !this.scrolled.has(box)) continue
@@ -703,7 +694,6 @@ export class Bridge {
         return false
       }
       case 'scroll': {
-        checkIntersections(this, event.distance)
         const told = this.scrolled.get(target)
         this.scrolled.delete(target)
         if (told && this.host && samePlace(told, this.host.getMetrics(target._id))) return false
@@ -737,6 +727,9 @@ export class Bridge {
         return false
       case 'resize':
         deliverSize(event, target)
+        return false
+      case 'intersection':
+        deliverSights(event, target)
         return false
       case 'dismiss':
         target._dismiss(event.reason)
@@ -865,10 +858,22 @@ export class Bridge {
     for (let up: Element | null = target; up && !up.contains(related); up = up.parentElement) crossed.push(up)
     if (pointer === 'pointerenter' || mouse === 'mouseenter') crossed.reverse()
     const own = { ...init, bubbles: false, cancelable: false }
+    const [byPointer, byMouse] = [pointer, mouse].map((type) => this.hearing(type, target))
     for (const element of crossed) {
-      if (pointer) this.send(element, new PointerEvent(pointer, own))
-      if (mouse) this.send(element, new MouseEvent(mouse, own))
+      if (pointer && byPointer(element)) this.send(element, new PointerEvent(pointer, own))
+      if (mouse && byMouse(element)) this.send(element, new MouseEvent(mouse, own))
     }
+  }
+  /**
+   * Which elements from `target` up somebody hears when they get an event that does not bubble. Most have no listener, and a page is
+   * deep: each event would go all the way down and back for nothing.
+   */
+  private hearing(type: string | null, target: Element): (element: Element) => boolean {
+    if (!type || !this.asked.has(type)) return () => false
+    const listens = (entry: EventTarget, onlyCapture: boolean): boolean =>
+      entry._listeners?.some((listener) => listener.type === type && (listener.capture || !onlyCapture)) ?? false
+    const everyone = [this.document, this.document._window, ...target._ancestors()].some((entry) => listens(entry, true))
+    return (element) => everyone || listens(element, false)
   }
 
   /** Dispatches a click and runs the default action of the nearest element that has one. */
