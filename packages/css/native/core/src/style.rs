@@ -115,7 +115,7 @@ props! {
     MaskSize = "mask-size" | "-webkit-mask-size", MaskRepeat = "mask-repeat" | "-webkit-mask-repeat", MaskComposite = "mask-composite",
     Float = "float", ContainerProp = "container", ContainerType = "container-type", ContainerName = "container-name",
     Fill = "fill", Stroke = "stroke", StrokeWidth = "stroke-width",
-    BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
+    BoxShadow = "box-shadow", TextShadow = "text-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
     Transform = "transform", TransformOrigin = "transform-origin" | "-webkit-transform-origin", Translate = "translate", Scale = "scale", Rotate = "rotate",
     PointerEvents = "pointer-events", UserSelect = "user-select" | "-webkit-user-select", Cursor = "cursor",
@@ -281,6 +281,8 @@ pub struct Text {
     pub underline_offset: Option<f32>,
     /// The lines of this element and of those around it.
     pub lines: Option<Rc<[TextLine]>>,
+    /// `text-shadow`, the one in front first.
+    pub shadows: Option<Rc<[Shadow]>>,
     /// `list-style`. None is a disc outside.
     pub list: Option<Rc<List>>,
 }
@@ -595,6 +597,7 @@ pub fn initial_text() -> Text {
         bar_color: None,
         scheme: Scheme::Normal,
         underline_offset: None,
+        shadows: None,
         lines: None,
         list: None,
     }
@@ -1371,6 +1374,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::WordBreak => fields!(text.breaks),
         Prop::LineBreak => fields!(text.line_break),
         Prop::BoxShadow => fields!(shadows),
+        Prop::TextShadow => fields!(text.shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
         Prop::UserSelect => fields!(text.select),
@@ -1398,7 +1402,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
             | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak | Prop::LineBreak
             | Prop::Visibility | Prop::PointerEvents | Prop::UserSelect | Prop::Cursor | Prop::CaretColor | Prop::ScrollbarColor
-            | Prop::ColorScheme | Prop::UnderlineOffset
+            | Prop::ColorScheme | Prop::UnderlineOffset | Prop::TextShadow
             | Prop::ListStyle | Prop::ListStyleType | Prop::ListStylePosition);
         match &**w {
             "inherit" => {
@@ -1941,6 +1945,13 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             Rc::make_mut(s.ink.get_or_insert_with(Rc::default)).stroke_width = Some(width);
         }
         Prop::BoxShadow => s.shadows = shadows(toks, current, &u)?,
+        Prop::TextShadow => {
+            let all = shadows(toks, current, &u)?;
+            if all.iter().any(|v| v.inset || v.spread != 0.0) {
+                return None;
+            }
+            s.text.shadows = Some(all).filter(|v| !v.is_empty());
+        }
         Prop::Outline => {
             let (mut width, mut on, mut paint) = (3.0, false, current);
             for tok in toks {

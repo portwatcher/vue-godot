@@ -123,6 +123,10 @@ export class HTMLImageElement extends HTMLElement {
   set height(value: number) {
     this.setAttribute('height', value)
   }
+  /** The colour that most of the shown picture has, from 0 to 255. Not in a browser: there is no `<canvas>` here to find it with. */
+  get mainColor(): readonly [red: number, green: number, blue: number] | null {
+    return this.picture?.color ?? null
+  }
   get complete(): boolean {
     return !this.queued && (!this.busy || this.quiet)
   }

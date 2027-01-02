@@ -1075,6 +1075,7 @@ impl Engine {
                 let style = &self.text_style(*text).text;
                 let mix = |h: u64, v: f32| h.wrapping_mul(0x100_0000_01b3) ^ u64::from(v.to_bits());
                 let color = |h: u64, c: Rgba| [c.r, c.g, c.b, c.a].into_iter().fold(h, mix);
+                let h = style.shadows.iter().flat_map(|s| s.iter()).fold(h, |h, s| [s.x, s.y, s.blur].into_iter().fold(color(h, s.color), mix));
                 style.lines.iter().flat_map(|l| l.iter()).fold(color(h, style.color), |h, l| {
                     [f32::from(l.lines), l.thickness, l.offset].into_iter().fold(color(h, l.color), mix)
                 })
@@ -1178,6 +1179,12 @@ impl Engine {
             for line in with(line::OVER) {
                 self.host.draw_rect(item, rect(line, -placed.ascent), line.color.clamped());
             }
+            for shadow in text.shadows.iter().flat_map(|s| s.iter()).rev() {
+                let (places, color) = blurred_copies(shadow, ratio);
+                for [x, y] in places {
+                    self.host.draw_text(item, placed.seg, placed.x + x, baseline + y, color);
+                }
+            }
             if text.color.a > 0.0 {
                 self.host.draw_text(item, placed.seg, placed.x, baseline, text.color.clamped());
             }
@@ -1268,6 +1275,28 @@ struct Place {
 
 const NOWHERE: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
 const EVERYWHERE: [f32; 4] = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+
+/// Where faint copies of a text make its shadow, and their colour. Each copy stands for the same part of the blur, a normal
+/// distribution with half of the blur radius as its deviation, and the copies follow a spiral as the seeds of a sunflower do.
+fn blurred_copies(shadow: &Shadow, ratio: f32) -> (Vec<[f32; 2]>, Rgba) {
+    if shadow.color.a <= 0.0 {
+        return (Vec::new(), shadow.color);
+    }
+    let spread = shadow.blur / 2.0;
+    if spread * ratio < 0.25 {
+        return (vec![[shadow.x, shadow.y]], shadow.color.clamped());
+    }
+    let count = (spread * ratio * 4.0).clamp(8.0, 64.0).ceil();
+    let places = (0..count as u32).map(|index| {
+        let index = index as f32;
+        let radius = spread * (-2.0 * (1.0 - (index + 0.5) / count).ln()).sqrt();
+        let (y, x) = (index * 2.399_963).sin_cos();
+        [shadow.x + x * radius, shadow.y + y * radius]
+    });
+    // A letter is thin: about half of the copies meet at its middle.
+    let alpha = 1.0 - (1.0 - shadow.color.a.min(1.0) / 2.0).powf(2.0 / count);
+    (places.collect(), Rgba { a: alpha, ..shadow.color.clamped() })
+}
 
 fn join(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]

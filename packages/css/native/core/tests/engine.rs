@@ -598,6 +598,30 @@ fn a_shadow_shows_through_no_transparent_box() {
 }
 
 #[test]
+fn a_text_shadow_is_faint_copies_behind_the_text() {
+    let mut page = Page::new(&[(1, 0, "div", "", "color: white; text-shadow: 0 2px 4px rgb(0 0 0 / 34%)"), (2, 1, "div", "", "")]);
+    page.engine.create_text(3, "ab");
+    page.engine.insert(3, 2, 0);
+    page.flush();
+    let inks = std::mem::take(&mut page.log.borrow_mut().inks);
+    let (text, copies) = inks.split_last().unwrap();
+    assert_eq!([text.r, text.a], [1.0, 1.0]);
+    assert!(copies.len() >= 8 && copies.iter().all(|c| c.r == 0.0 && c.a < 0.1), "{copies:?}");
+    // Where half of the copies meet, the shadow is half as strong as it asks for.
+    let half = 1.0 - copies.iter().take(copies.len() / 2).fold(1.0, |left, c| left * (1.0 - c.a));
+    assert!((half - 0.17).abs() < 0.01, "{half}");
+    let read = |page: &mut Page, value: &str| {
+        page.engine.set_attribute(2, "style", Some(&format!("text-shadow: {value}")));
+        page.flush();
+        (page.engine.computed(2, "text-shadow", 0), std::mem::take(&mut page.log.borrow_mut().inks).len())
+    };
+    assert_eq!(read(&mut page, "1px 1px red"), ("rgb(255, 0, 0) 1px 1px 0px".into(), 2));
+    assert_eq!(read(&mut page, "none"), ("none".into(), 1));
+    // Not valid for a text, so the inherited one stays.
+    assert_eq!(read(&mut page, "inset 1px 1px red").0, "rgba(0, 0, 0, 0.34) 0px 2px 4px");
+}
+
+#[test]
 fn a_blurred_picture_is_never_drawn_sharp() {
     let blur = "display: block; width: 100px; height: 100px; filter: blur(8px)";
     let mut page = Page::new(&[

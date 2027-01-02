@@ -391,6 +391,9 @@ impl Engine {
                 };
                 if s.shadows.is_empty() { "none".into() } else { list(&s.shadows, one) }
             }
+            Prop::TextShadow => s.text.shadows.as_deref().map_or("none".into(), |all| {
+                list(all, |v: &crate::style::Shadow| format!("{} {} {} {}", rgb(v.color), px(v.x), px(v.y), px(v.blur)))
+            }),
             Prop::OutlineWidth => px(if s.outline_on { s.outline_width } else { 0.0 }),
             Prop::OutlineStyle => if s.outline_on { "solid".into() } else { "none".into() },
             Prop::OutlineColor => rgb(s.outline_color),

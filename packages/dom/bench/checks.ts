@@ -146,6 +146,7 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   const small = (icon.texture as Texture2D).get_image()
   const line = Array.from({ length: small.get_width() }, (_, x) => small.get_pixel(x, 8))
   equal('img: no dark line at the edge of an icon', [line.length, line.some(({ a }) => a > 0 && a < 1), line.filter(({ a, r }) => a > 0 && r < 0.75).length], [16, true, 0])
+  equal('img: the main colour is not the one of clear pixels', icon.color, [204, 204, 204])
   icon.release()
 
   equal('pictures: the cache removes its old file, not a file of the app', [FileAccess.file_exists(ownFile), FileAccess.file_exists(oldPicture)], [true, false])

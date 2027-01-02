@@ -7,6 +7,8 @@ export interface LoadedImage {
   /** Size of the source, before it was made smaller. */
   width: number
   height: number
+  /** The colour that most of the picture has, from 0 to 255. */
+  color?: readonly [red: number, green: number, blue: number]
   /** The element does not show the picture any more, so a cache may drop it. */
   release(): void
 }

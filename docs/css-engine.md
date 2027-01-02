@@ -189,6 +189,12 @@ edges and a Gaussian blur, at the resolution of the screen. Boxes with square co
 An outer shadow does not show inside its box. Below an opaque background nobody sees that, so it stays a nine-patch; for every other box
 `shapes.cpp` draws the same texture as triangles around the box.
 
+### Text shadows
+
+`text-shadow` is made of faint copies of the text, 8 to 64 for each shadow with a blur. They stand where a normal distribution has its
+weight, in a spiral, so a small blur looks as in Chrome and one of 12 pixels looks a little rough. All copies come from the same letters
+in the font texture. The lines of `text-decoration` and the text in a control have no shadow.
+
 ### Blurred pictures
 
 `filter: blur()` works on `<img>`. `blurs.cpp` blurs the picture once on the CPU, together with the background colour and the border of
