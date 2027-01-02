@@ -557,6 +557,7 @@ export const AudioServer = { get_input_device_list() { return [] } }
 export const Input = { get_mouse_button_mask() { return state.display.inputButtons } }
 export class HTTPClient extends GodotObject {}
 export class WebSocketPeer extends GodotObject {}
+export class StreamPeerTLS extends GodotObject {}
 export const TLSOptions = { client() { return {} } }
 `
 

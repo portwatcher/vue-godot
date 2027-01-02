@@ -96,6 +96,9 @@ void uninitialize_runtime(godot::ModuleInitializationLevel level) {
 	}
 
 	GodotJavaScriptRuntimeInfo::set_initialized(false);
+#ifndef WEB_ENABLED
+	GodotJavaScriptHttp::take_early();
+#endif
 	if (javascript_saver_registered && javascript_saver.is_valid() &&
 			godot::ResourceSaver::get_singleton() != nullptr) {
 		godot::ResourceSaver::get_singleton()->remove_resource_format_saver(

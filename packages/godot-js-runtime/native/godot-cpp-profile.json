@@ -18,6 +18,7 @@
     "ScriptExtension",
     "ScriptLanguageExtension",
     "StreamPeerGZIP",
+    "StreamPeerTLS",
     "StyleBox",
     "TLSOptions",
     "Texture2D",

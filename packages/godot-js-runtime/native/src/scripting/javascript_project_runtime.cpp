@@ -20,6 +20,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "godot_js_runtime/modules/godot_binding.hpp"
+#include "godot_js_runtime/network/http_worker.hpp"
 #include "godot_js_runtime/runtime/godot_environment.hpp"
 #include "godot_js_runtime/runtime/module_format.hpp"
 #include "godot_js_runtime/runtime/runtime_host.hpp"
@@ -867,6 +868,10 @@ struct JavaScriptProjectRuntime::Impl {
 			script.mark_invalid("script path must use res:// before evaluation");
 			return false;
 		}
+#ifndef WEB_ENABLED
+		// Not at `start()`: Godot has no certificates then.
+		GodotJavaScriptHttp::connect_early();
+#endif
 		std::string source_error;
 		if (!prepare_script_source(script, source_error)) {
 			script.mark_invalid(godot_string(source_error));

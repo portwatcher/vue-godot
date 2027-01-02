@@ -265,6 +265,11 @@ looks up the name, connects, encrypts, and unpacks the body. The script only
 gets the results, one answer after the other, for at most 5 ms in a frame. So
 many requests at the same time do not stop a movement on the screen.
 
+An app that asks its server for data at the start can list that server in the
+project setting `godot_js_runtime/network/preconnect`, for example
+`PackedStringArray("https://api.example.com")`. The connection then opens while
+the app still loads.
+
 The returned promise resolves when the response headers arrive. `response.body`
 then gives the bytes as they come, and the thread reads on only while somebody
 takes them from the stream:

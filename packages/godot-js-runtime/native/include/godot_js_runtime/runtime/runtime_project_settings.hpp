@@ -1,6 +1,8 @@
 #ifndef GODOT_JS_RUNTIME_RUNTIME_PROJECT_SETTINGS_HPP
 #define GODOT_JS_RUNTIME_RUNTIME_PROJECT_SETTINGS_HPP
 
+#include <godot_cpp/variant/packed_string_array.hpp>
+
 #include "godot_js_runtime/runtime/runtime_host.hpp"
 
 namespace godot_js_runtime {
@@ -19,11 +21,13 @@ inline constexpr char MAXIMUM_PROMISE_JOBS_PER_FRAME[] =
 		"godot_js_runtime/runtime/maximum_promise_jobs_per_frame";
 inline constexpr char GARBAGE_GROWTH_MB[] =
 		"godot_js_runtime/runtime/garbage_growth_mb";
+inline constexpr char PRECONNECT[] = "godot_js_runtime/network/preconnect";
 
 } // namespace runtime_project_setting
 
 void register_runtime_project_settings();
 RuntimeOptions runtime_options_from_project_settings();
+godot::PackedStringArray preconnect_origins_from_project_settings();
 
 } // namespace godot_js_runtime
 

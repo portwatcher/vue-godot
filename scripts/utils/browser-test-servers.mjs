@@ -99,11 +99,11 @@ function createRequestListener(state) {
       if (count < 3) request.socket.destroy()
       else json(response, { attempts: count })
     },
-    // The number of the connection, which stays the same for as long as it is open.
+    // The number of the connection, which stays the same for as long as it is open, and its age in ms.
     '/connection': (request, response) => {
       const { socket } = request
       if (!state.sockets.has(socket)) state.sockets.set(socket, ++state.socketCount)
-      json(response, { connection: state.sockets.get(socket) })
+      json(response, { connection: state.sockets.get(socket), age: Date.now() - state.opened.get(socket) })
     },
     // Answers, and loses the connection when the next request comes over it.
     '/last-answer': (request, response) => {
@@ -166,6 +166,7 @@ async function findClosedPort() {
 
 async function startHttpServer(state) {
   const server = http.createServer(createRequestListener(state))
+  server.on('connection', (socket) => state.opened.set(socket, Date.now()))
   const port = await listen(server)
   return {
     url: `http://127.0.0.1:${port}`,
@@ -290,10 +291,11 @@ function handleSocketIo(socket) {
   })
 }
 
-async function startTlsServer(certificate, listener) {
-  const server = https.createServer(certificate, listener)
+async function startTlsServer(certificate, state) {
+  const server = https.createServer(certificate, createRequestListener(state))
   const frozen = new Set()
   server.on('secureConnection', (socket) => {
+    state.opened.set(socket, Date.now())
     frozen.add(socket)
     socket.on('close', () => frozen.delete(socket))
   })
@@ -366,14 +368,13 @@ async function startSlowProxy(port, milliseconds) {
 }
 
 export async function startBrowserTestServers() {
-  const state = { pending: 0, flaky: new Map(), sockets: new WeakMap(), socketCount: 0, closing: new WeakSet() }
+  const state = { pending: 0, flaky: new Map(), sockets: new WeakMap(), opened: new WeakMap(), socketCount: 0, closing: new WeakSet() }
   const main = await startHttpServer(state)
   // A second origin, for redirects that must drop credentials.
   const other = await startHttpServer(state)
   const certificate = createCertificate()
-  const listener = createRequestListener(state)
-  const secure = await startTlsServer(certificate, listener)
-  const untrusted = await startTlsServer(createCertificate(), listener)
+  const secure = await startTlsServer(certificate, state)
+  const untrusted = await startTlsServer(createCertificate(), state)
   const slow = await startSlowProxy(new URL(secure.url).port, 100)
 
   return {
