@@ -1,6 +1,7 @@
 import { defineComponent, h, onBeforeUnmount, onMounted, type PropType, shallowRef } from 'vue'
 import { ActivityIndicator } from './controls.js'
 import { followDrag } from './gesture.js'
+import { afterInteractions } from './interactions.js'
 import { animate } from './motion.js'
 import { findScroller, scrollTarget } from './scroller.js'
 
@@ -57,9 +58,11 @@ export const RefreshControl = defineComponent({
       ready.value = false
     }
 
-    onMounted(() => {
+    onMounted(async () => {
+      // The look at the styles would make a page that slides in late. Nobody pulls it before it is there.
+      await afterInteractions()
       const element = anchor.value
-      if (!element) return
+      if (!alive || !element) return
       const scroller = findScroller(element)
       let top: boolean | undefined
       // At the top, a finger that goes down belongs to this control, and one that goes up still scrolls.
