@@ -227,7 +227,7 @@ export abstract class CharacterData extends Node {
     this._data = text
     if (this._id && this.nodeType === TEXT) this.ownerDocument._bridge.batch.setText(this._id, text)
     else if (!this._id) this.parentNode?._childrenChanged?.()
-    if (mutations.active) mutations.record({ type: 'characterData', target: this, oldValue: old })
+    if (mutations.waiting.characterData) mutations.record({ type: 'characterData', target: this, oldValue: old })
   }
   get length(): number {
     return this._data.length
@@ -328,7 +328,7 @@ export abstract class ParentNode extends Node {
     // Inserting a node before itself leaves it where it is.
     const next = before === (child as Node) ? child.nextSibling : before
     const old = child.parentNode
-    const beside = old && mutations.active ? besides(child) : null
+    const beside = old && mutations.waiting.childList ? besides(child) : null
     if (old) unlink(old, child)
     if (child.ownerDocument !== this.ownerDocument) this._takeOver(child)
 
@@ -352,7 +352,7 @@ export abstract class ParentNode extends Node {
       if (this._leaf) this.ownerDocument._bridge.destroy(child, above)
       else this.ownerDocument._bridge.detachNode(child, above)
     }
-    if (mutations.active) {
+    if (mutations.waiting.childList) {
       if (old) mutations.record({ type: 'childList', target: old, removedNodes: [child], ...beside })
       mutations.record({ type: 'childList', target: this, addedNodes: [child], previousSibling: previous, nextSibling: next })
     }
@@ -364,7 +364,7 @@ export abstract class ParentNode extends Node {
 
   override removeChild<T extends Node>(child: T): T {
     if (child.parentNode !== this) throw new DOMException('The node is not a child of this node', 'NotFoundError')
-    const beside = mutations.active ? besides(child) : null
+    const beside = mutations.waiting.childList ? besides(child) : null
     unlink(this, child)
     if (child._id) this.ownerDocument._bridge.destroy(child, this instanceof Element ? this : null)
     if (beside) mutations.record({ type: 'childList', target: this, removedNodes: [child], ...beside })
@@ -427,7 +427,7 @@ export abstract class ParentNode extends Node {
     while (this.lastChild) this.removeChild(this.lastChild)
     if (!text) return
     const child = new QuickText(this.ownerDocument, text)
-    if (mutations.active || this._id) this.insertBefore(child, null)
+    if (mutations.waiting.childList || this._id) this.insertBefore(child, null)
     else {
       // The first text of a detached element, which every mount writes: no move, no reference node.
       child.parentNode = this
@@ -615,7 +615,7 @@ export class Element extends ParentNode {
     }
     if (this._id && old !== value) this.ownerDocument._bridge.batch.setAttribute(this._id, name, value)
     this._attributeChanged?.(name, old, value)
-    if (mutations.active) mutations.record({ type: 'attributes', target: this, attributeName: name, oldValue: old })
+    if (mutations.waiting.attributes) mutations.record({ type: 'attributes', target: this, attributeName: name, oldValue: old })
   }
   removeAttribute(name: string): void {
     const key = this.attributeName(name)
@@ -628,7 +628,7 @@ export class Element extends ParentNode {
     const [, old] = this.ownAttributes().splice(at, 2)
     if (this._id) this.ownerDocument._bridge.batch.setAttribute(this._id, key, null)
     this._attributeChanged?.(key, old, null)
-    if (mutations.active) mutations.record({ type: 'attributes', target: this, attributeName: key, oldValue: old })
+    if (mutations.waiting.attributes) mutations.record({ type: 'attributes', target: this, attributeName: key, oldValue: old })
   }
   hasAttribute(name: string): boolean {
     return this.getAttribute(name) !== null

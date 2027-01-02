@@ -326,7 +326,8 @@ export const NavigationStack = defineComponent({
           key: layer.key,
           ref: (element) => (layer.page.value = element as HTMLElement | null),
           class: ['vg-stack-page', layer.root ? 'vg-stack-root' : 'vg-stack-pushed', !visible && 'vg-stack-hidden', visible && moving.value && 'vg-stack-moving'],
-          style: { '--vg-stack-index': index },
+          // Not a variable of its own: everything in the page would inherit it and get its style again with each push.
+          style: { zIndex: `calc(var(${layer.root ? '--vg-stack-layer' : '--vg-stack-pushed-layer'}) + ${index})` },
           'aria-hidden': shows ? undefined : 'true',
         },
         [

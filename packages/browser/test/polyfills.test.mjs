@@ -259,6 +259,18 @@ test('GodotURL parses absolute and relative URLs', () => {
   assert.equal(relative.href, 'https://example.com/next')
 })
 
+test('a loop over GodotURLSearchParams sees what it deletes and appends', () => {
+  const params = new GodotURLSearchParams('a=1&b=2&c=3')
+  const seen = []
+  params.forEach((value, name) => {
+    params.delete('b')
+    if (name === 'a') params.append('d', '4')
+    seen.push(name + value)
+  })
+  assert.deepEqual(seen, ['a1', 'c3', 'd4'])
+  assert.deepEqual([...params.keys(), ...params.values()], ['a', 'c', 'd', '1', '3', '4'])
+})
+
 test('GodotURLSearchParams preserves duplicates and syncs with GodotURL', () => {
   const params = new GodotURLSearchParams('a=1&a=2&space=hello+world')
 

@@ -61,7 +61,9 @@ async function inChrome() {
         const send = (type, ...touchPoints) => devtools.send('Input.dispatchTouchEvent', { type, touchPoints })
         await send('touchStart', { x, y })
         for (let step = 1; step <= 4; step++) await send('touchMove', { x: x + ((toX - x) * step) / 4, y: y + ((toY - y) * step) / 4 })
-        return send('touchEnd')
+        await send('touchEnd')
+        // Chrome ignores a tap while the page still moves from the drag.
+        return page.waitForTimeout(500)
       }
       return kind === 'type' ? page.keyboard.type(...values) : page.keyboard.press(...values)
     })

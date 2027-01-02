@@ -703,10 +703,7 @@ impl Engine {
                 // Anything can have happened to the box since the paint.
                 let Some(state) = state.filter(|s| s.item == *item && s.row_of == self.scroll.paints) else { continue };
                 let hidden = *left > to[0] || *right < from[0] || *top > to[1] || *bottom < from[1];
-                if state.hidden != hidden {
-                    state.hidden = hidden;
-                    self.host.show_item(*item, !hidden);
-                }
+                state.hide(hidden, state.blank, &mut *self.host);
             }
         }
         self.scroll.rows = lists;
@@ -716,9 +713,8 @@ impl Engine {
     pub fn show_others(&mut self, before: &[Rows]) {
         for (node, item, _) in before.iter().flat_map(|r| &r.boxes) {
             let state = self.nodes[*node as usize].layout.as_deref_mut();
-            if let Some(state) = state.filter(|s| s.item == *item && s.hidden && s.row_of != self.scroll.paints) {
-                state.hidden = false;
-                self.host.show_item(*item, true);
+            if let Some(state) = state.filter(|s| s.item == *item && s.row_of != self.scroll.paints) {
+                state.hide(false, state.blank, &mut *self.host);
             }
         }
     }
@@ -730,9 +726,8 @@ impl Engine {
         while up != NONE {
             if let Some(state) = self.nodes[up as usize].layout.as_deref_mut().filter(|s| s.row_of != 0) {
                 state.row_of = 0;
-                if std::mem::take(&mut state.hidden) {
-                    let item = state.item;
-                    self.host.show_item(item, true);
+                if state.hidden {
+                    state.hide(false, state.blank, &mut *self.host);
                     shown = true;
                 }
             }

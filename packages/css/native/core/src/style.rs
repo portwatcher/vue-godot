@@ -241,6 +241,12 @@ pub const CURSORS: [(&str, u8); 36] = [
 /// The keywords of `user-select`. Only `none` has a meaning of its own.
 pub const USER_SELECT: [&str; 5] = ["auto", "text", "all", "contain", "none"];
 
+/// Inherited values that the element sets itself, of those that `handed` can change without a look at the rules.
+pub mod own {
+    pub const VISIBILITY: u8 = 1;
+    pub const POINTER_EVENTS: u8 = 2;
+}
+
 /// Inherited values.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Text {
@@ -395,6 +401,8 @@ pub const SNAPS: [(&str, Snap); 4] = [("none", Snap::None), ("start", Snap::Star
 #[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     pub text: Text,
+    /// Bits of `own`.
+    pub own: u8,
     pub outer: Outer,
     /// It would be inline-level without its absolute position. That decides where it stands without `top` and `left`.
     pub was_inline: bool,
@@ -504,6 +512,16 @@ pub fn calcs_of(style: &TStyle<Ident>, see: &mut impl FnMut(CalcHandle)) {
 }
 
 impl Style {
+    /// Whether a box looks the same with the other style. `pointer-events` does not show.
+    pub fn looks_like(&self, other: &Style) -> bool {
+        if self.text.pointer_events == other.text.pointer_events && self.own == other.own {
+            return self == other;
+        }
+        let mut same = self.clone();
+        (same.text.pointer_events, same.own) = (other.text.pointer_events, other.own);
+        same == *other
+    }
+
     /// Whether the box is the containing block of the fixed and absolute boxes inside.
     pub fn holds_fixed(&self) -> bool {
         self.transforms != 0 || self.blur > 0.0
@@ -615,6 +633,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
     layout.flex_shrink = 1.0;
     Style {
         text,
+        own: 0,
         outer: Outer::Inline,
         was_inline: false,
         list_item: false,
@@ -1304,9 +1323,18 @@ fn set_white_space(text: &mut Text, value: &str) -> Option<()> {
     Some(())
 }
 
+fn own_bit(prop: Prop) -> u8 {
+    match prop {
+        Prop::Visibility => own::VISIBILITY,
+        Prop::PointerEvents => own::POINTER_EVENTS,
+        _ => 0,
+    }
+}
+
 /// Copies one property from another style: `inherit`, `initial` and `unset`.
 fn copy(s: &mut Style, from: &Style, prop: Prop) {
     macro_rules! fields { ($($($part:ident).+),*) => {{ $(s.$($part).+ = from.$($part).+.clone();)* }}; }
+    s.own &= !own_bit(prop);
     match prop {
         Prop::Display => fields!(outer, list_item, layout.display),
         Prop::Position => fields!(layout.position),
@@ -1420,6 +1448,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             }
             "initial" | "unset" | "revert" | "revert-layer" => {
                 copy(s, &initial(initial_text(), None), prop);
+                s.own |= own_bit(prop);
                 return Some(());
             }
             _ => {}
@@ -1488,7 +1517,10 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::BoxSizing => {
             s.layout.box_sizing = if word(Some(first)) == "border-box" { BoxSizing::BorderBox } else { BoxSizing::ContentBox }
         }
-        Prop::Visibility => s.text.visible = word(Some(first)) == "visible",
+        Prop::Visibility => {
+            s.text.visible = word(Some(first)) == "visible";
+            s.own |= own::VISIBILITY;
+        }
         Prop::Opacity => s.opacity = fraction(first, &u)?.clamp(0.0, 1.0),
         Prop::Filter => s.blur = filter_blur(toks, &u)?,
         Prop::ZIndex => s.z_index = if word(Some(first)) == "auto" { None } else { Some(number(first, &u)? as i32) },
@@ -2061,7 +2093,10 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 (false, false) => Scheme::Normal,
             }
         }
-        Prop::PointerEvents => s.text.pointer_events = word(Some(first)) != "none",
+        Prop::PointerEvents => {
+            s.text.pointer_events = word(Some(first)) != "none";
+            s.own |= own::POINTER_EVENTS;
+        }
         Prop::UserSelect => s.text.select = USER_SELECT.iter().position(|known| *known == word(Some(first)))? as u8,
         Prop::Cursor => {
             // Pictures of a page are not used, only the keyword that has to follow them.

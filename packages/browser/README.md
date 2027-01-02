@@ -247,6 +247,7 @@ The `performance` polyfill supports `now()`, `mark()`, `measure()`, `getEntries(
 ## URLSearchParams
 
 `GodotURL` exposes a live `.searchParams` object. Mutating it updates `.search` and `.href` immediately.
+A loop over the parameters sees what it deletes and appends itself, as in browsers.
 
 ```ts
 const url = new URL('https://example.com/items?page=1')

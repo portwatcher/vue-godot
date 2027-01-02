@@ -127,8 +127,8 @@ struct InHas {
     listed: bool,
 }
 
-/// A part of a selector that is about one element, without `:has()`. While it does not match, nothing beyond the element
-/// depends on this element.
+/// A part of a selector that is about one element, without `:has()`. While its answer stays the same, a change of the element
+/// means nothing for what is beyond it.
 #[derive(Debug, PartialEq)]
 pub struct Asked {
     pub selector: Selector,
@@ -158,6 +158,9 @@ pub struct Sheet {
     pub asked: Vec<Asked>,
     /// Reach of a change of an element's children (`:nth-child`, sibling combinators, `:has()`).
     pub structure_reach: u8,
+    /// The elements whose place among their siblings means something for what is in them, without what asks for the place. All
+    /// others only get a style of their own when a sibling comes or goes.
+    pub structure_asked: Vec<Selector>,
     /// A rule counts siblings from the end, so a new one at the end changes all before it. `:last-child` alone does not.
     pub counts_back: bool,
     /// Reach of an element that becomes `:empty`, or stops being it.
@@ -439,6 +442,9 @@ impl Sheet {
                     self.structure_reach |= reach::SIBLINGS;
                 }
             }
+            if has.is_none() && index > 0 && !matches!(selector.compounds[index - 1].combinator, 3 | 4) {
+                self.ask_structure(&selector.compounds[index..]);
+            }
             let plain = |c: &Compound| c.simples.iter().filter(|s| !s.has_has()).cloned().collect::<Vec<_>>();
             let around = |own: &Compound| {
                 let mut plain = plain(own);
@@ -510,6 +516,20 @@ impl Sheet {
         }
     }
 
+    /// Notes the element of the first compound, if its answer depends on its siblings.
+    fn ask_structure(&mut self, compounds: &[Compound]) {
+        if !matches!(compounds[0].combinator, 3 | 4) && !compounds[0].simples.iter().any(Simple::is_structural) {
+            return;
+        }
+        let plain = |c: &Compound| c.simples.iter().filter(|s| !s.has_has() && !s.is_structural()).cloned().collect();
+        let end = compounds.iter().position(|c| matches!(c.combinator, 3 | 4)).map_or(compounds.len(), |at| at + 1);
+        let compounds = compounds[..end].iter().map(|c| Compound { combinator: c.combinator, simples: plain(c) }).collect();
+        let selector = Selector { pseudo: 0, specificity: 0, compounds };
+        if !self.structure_asked.contains(&selector) {
+            self.structure_asked.push(selector);
+        }
+    }
+
     /// The index of a part of a selector.
     fn ask(&mut self, simples: Vec<Simple>, reached: u8) -> u32 {
         let selector = Selector { pseudo: 0, specificity: 0, compounds: vec![Compound { combinator: 0, simples }] };
@@ -543,6 +563,17 @@ pub struct HasSubject {
 }
 
 impl Simple {
+    /// Whether the answer depends on the siblings of an element.
+    fn is_structural(&self) -> bool {
+        match self {
+            Simple::NthChild(..) | Simple::NthLastChild(..) | Simple::NthOfType(..) | Simple::NthLastOfType(..) => true,
+            Simple::Is(list) | Simple::Not(list) => {
+                list.iter().flat_map(|s| &s.compounds).any(|c| matches!(c.combinator, 3 | 4) || c.simples.iter().any(Simple::is_structural))
+            }
+            _ => false,
+        }
+    }
+
     fn has_has(&self) -> bool {
         match self {
             Simple::Has(_) => true,

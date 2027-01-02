@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use vuegodot_css_core::dom::{state, NONE};
+use vuegodot_css_core::dom::{state, NodeId, NONE};
 use vuegodot_css_core::engine::{flag, hosted, Engine, Env};
 use vuegodot_css_core::input::{Align, Gesture, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
 use vuegodot_css_core::keys::Key;
@@ -396,7 +396,18 @@ impl Run {
     fn check_items(&self) {
         let log = self.page.log.borrow();
         assert_eq!(log.states.values().filter(|s| s.above != 0).count(), self.page.engine.bar_count());
-        assert!(log.states.values().all(|s| s.parent != LOST), "an item without a place");
+        // What is in a page that does not show gets its place when it shows.
+        let engine = &self.page.engine;
+        let holds = |node: NodeId, item: u32| engine.nodes[node as usize].layout.as_deref().is_some_and(|l| l.item == item || l.sleeve.as_ref().is_some_and(|s| s.item == item));
+        let blank = |item: u32| {
+            let mut up = (0..engine.nodes.len() as NodeId).find(|node| holds(*node, item)).unwrap_or(NONE);
+            while up != NONE && !engine.nodes[up as usize].layout.as_deref().is_some_and(|l| l.blank) {
+                up = engine.paint_parent(up);
+            }
+            up != NONE
+        };
+        let lost = log.states.iter().find(|(item, s)| s.parent == LOST && !blank(**item));
+        assert!(lost.is_none(), "an item without a place: {lost:?}");
         assert_eq!(self.page.engine.scroll.grip.is_some(), self.page.engine.input.pointers.iter().any(|p| p.gesture == Gesture::Bar));
     }
 
@@ -421,7 +432,23 @@ impl Run {
         self.keep_a_root(self.live[0]);
         self.page.flush();
         self.check_items();
+        self.check_picture();
         self.check_selection();
+    }
+
+    /// What was left out because it did not show, and came back, looks like a new paint.
+    fn check_picture(&mut self) {
+        if self.page.engine.has_selection() || !self.random.one_in(4) {
+            return;
+        }
+        // A caret blinks, and the marks of a text field come and go with the focus.
+        let holds = |([_, _, w, _], what): &([f32; 4], String)| *w != 1.0 && !what.contains("a: 0.35 }");
+        let drawn = |page: &Page| -> Parts { page.parts([400.0, 800.0]).into_iter().filter(holds).collect() };
+        let before = drawn(&self.page);
+        self.page.engine.repaint_at_once();
+        self.page.flush();
+        let after = drawn(&self.page);
+        assert!(same_parts(&before, &after), "{before:?}, and in a new paint {after:?}");
     }
 
     /// The marks on the screen are those of a new paint, and the text between the ends is the same from both sides.
@@ -501,11 +528,13 @@ impl Run {
         }
     }
 
-    /// A row that the engine hides must have nothing on the screen.
+    /// A row that the engine hides must have nothing on the screen, and a covered page nothing with `visibility: visible`.
     fn check_hidden(&self) {
         let (engine, log) = (&self.page.engine, self.page.log.borrow());
         for slot in &engine.nodes {
-            let Some(state) = slot.layout.as_deref().filter(|s| s.item != 0 && !log.hidden.is_empty()) else { continue };
+            // A text and an inline element are in the lines of a box further out.
+            let own = slot.layout.as_deref().or_else(|| engine.nodes.get(slot.box_parent as usize)?.layout.as_deref());
+            let Some(state) = own.filter(|s| s.item != 0 && slot.style.text.visible && !log.hidden.is_empty()) else { continue };
             // The item and those around it, from the inside out.
             let mut way = vec![state.item];
             while let Some(up) = log.states.get(&way[way.len() - 1]).map(|s| s.parent).filter(|p| *p != 0) {
