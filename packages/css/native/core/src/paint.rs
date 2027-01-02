@@ -23,6 +23,8 @@ pub struct Painted {
     cut: Corners,
     version: u32,
     state: ItemState,
+    /// `Births` of the item that holds this one.
+    born: u32,
     /// How far the box moved to reach a pixel of the screen, down. The baselines depend on it.
     nudge: f32,
     /// The baseline of the marker outside of a list item.
@@ -57,11 +59,35 @@ impl Painted {
     }
 }
 
+fn is_as_shown(shown: &Rc<Style>, style: &Rc<Style>) -> bool {
+    Rc::ptr_eq(shown, style) || shown.looks_like(style)
+}
+
+/// Tells two items with the same number apart. The host gives the number of an item that is gone to the next one, and a box that
+/// did not show for a while can still be in the one that is gone.
+#[derive(Default)]
+pub struct Births {
+    of: Vec<u32>,
+    last: u32,
+}
+
+impl Births {
+    fn add(&mut self, item: u32) {
+        self.last = self.last.wrapping_add(1);
+        self.of.resize(self.of.len().max(item as usize + 1), 0);
+        self.of[item as usize] = self.last;
+    }
+    fn of(&self, item: u32) -> u32 {
+        self.of.get(item as usize).copied().unwrap_or(0)
+    }
+}
+
 /// An item around a box with a `z-index`. The box sorts further out than the boxes that clip and scroll it, so it is not in
 /// their items, and this one does their work.
 pub struct Sleeve {
     pub item: u32,
     state: ItemState,
+    born: u32,
     /// The box with round corners that cut the content, and their radii. Only a paint decides about it.
     round: Option<(NodeId, Corners)>,
 }
@@ -158,6 +184,7 @@ impl Engine {
         // The walk finds again what is not drawn.
         self.late.boxes.clear();
         let lifts = self.lifts();
+        self.find_islands();
         self.paint_box(self.root, 0, 0, Place { from: [0.0; 2], base: [0.0; 2], cut: [[0.0; 2]; 4], masked: false, port: None, row: NONE }, &lifts);
         self.hide_rows(None);
         self.show_others(&rows);
@@ -191,7 +218,7 @@ impl Engine {
     fn is_in_hidden_row(&self, node: NodeId) -> bool {
         let mut up = node;
         while up != NONE {
-            if self.nodes[up as usize].layout.as_deref().is_some_and(|l| l.hidden) {
+            if self.nodes[up as usize].layout.as_deref().is_some_and(|l| !l.shows()) {
                 return true;
             }
             up = self.stack_parent(up);
@@ -426,14 +453,18 @@ impl Engine {
         let mut item = state.item;
         if item == 0 {
             item = self.host.new_item();
-            state.hidden = false;
+            self.births.add(item);
+            (state.hidden, state.blank) = (false, false);
+        } else {
+            state.hide(state.hidden, false, &mut *self.host);
         }
         state.item = item;
         let old = state.painted.take();
-        let moved = old.as_deref().is_none_or(|p| p.state != next);
+        let born = self.births.of(parent_item);
+        let moved = old.as_deref().is_none_or(|p| p.state != next || p.born != born);
         let same = |p: &Painted| {
             let still = p.size.iter().zip(size).all(|(a, b)| (a - b).abs() < 0.01) && (!holds_text || (p.nudge - nudge).abs() < 0.01);
-            p.version == version && p.marker == marker && p.cut == cut && still && Rc::ptr_eq(&p.style, &style)
+            p.version == version && p.marker == marker && p.cut == cut && still && is_as_shown(&p.style, &style)
         };
         let redraw = !old.as_deref().is_some_and(|p| p.drawn && same(p) && p.state.masked == next.masked && p.state.clip == next.clip && !self.is_canvas_stale(node, &p.state, &next)) || had_front != split;
         if moved {
@@ -455,7 +486,7 @@ impl Engine {
         // Always look: the first paint has to remember the colours.
         let recoloured = self.inline_colors_changed(node);
         if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
-            state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, nudge, marker, drawn: !redraw && !recoloured }));
+            state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, born, nudge, marker, drawn: !redraw && !recoloured }));
         }
         if redraw || recoloured {
             if row == NONE || self.late.hurry {
@@ -479,6 +510,10 @@ impl Engine {
         let (own, spill) = (self.shaded(node, size), &layout.scrollable_overflow_rect);
         let mut covers = join(own, [spill.left(), spill.top(), spill.right(), spill.bottom()]);
         for (index, (_, child)) in order.into_iter().enumerate() {
+            if self.is_blank(child) {
+                self.leave_out(child);
+                continue;
+            }
             let lifted = lifts.all.contains(&child);
             let from = if lifted { self.place_of(self.paint_parent(child)) } else { place };
             let cut = if lifted { [[0.0; 2]; 4] } else { self.shared_corners(node, child, &style, size, &inner, cut) };
@@ -508,6 +543,13 @@ impl Engine {
             covers = own;
         }
         if pinned || covers == EVERYWHERE { EVERYWHERE } else { mapped(covers, &next.matrix) }
+    }
+
+    /// The box and all in it stay as they are and are not drawn. Showing them again costs only what changed by then.
+    fn leave_out(&mut self, node: NodeId) {
+        if let Some(state) = self.nodes[node as usize].layout.as_deref_mut().filter(|s| s.item != 0) {
+            state.hide(state.hidden, true, &mut *self.host);
+        }
     }
 
     /// Records what a painted box shows, without the boxes in it.
@@ -669,16 +711,20 @@ impl Engine {
         let (state, hole) = self.sleeve_state(holder, &way, parent, index, round.map(|r| r.0));
         let item = match self.nodes[node as usize].layout.as_deref().and_then(|l| l.sleeve.as_ref()) {
             Some(old) => old.item,
-            None => self.host.new_item(),
+            None => {
+                let item = self.host.new_item();
+                self.births.add(item);
+                item
+            }
         };
         self.scroll.sleeved.push(node);
-        self.put_sleeve(node, Sleeve { item, state, round }, hole);
+        self.put_sleeve(node, Sleeve { item, state, born: self.births.of(parent), round }, hole);
         Some((item, round.is_some()))
     }
 
     fn put_sleeve(&mut self, node: NodeId, next: Sleeve, hole: [f32; 4]) {
         let Some(layout) = self.nodes[node as usize].layout.as_deref_mut() else { return };
-        if layout.sleeve.as_deref().is_some_and(|old| old.state == next.state && old.round.is_none() && next.round.is_none()) {
+        if layout.sleeve.as_deref().is_some_and(|old| old.state == next.state && old.born == next.born && old.round.is_none() && next.round.is_none()) {
             return;
         }
         self.host.update_item(next.item, &next.state);
@@ -694,7 +740,7 @@ impl Engine {
 
     /// Moves the content of a sleeve after a scroll.
     pub fn refresh_sleeve(&mut self, node: NodeId) {
-        let Some((item, old, round)) = self.nodes[node as usize].layout.as_deref().and_then(|l| l.sleeve.as_deref()).map(|s| (s.item, s.state, s.round)) else {
+        let Some((item, old, born, round)) = self.nodes[node as usize].layout.as_deref().and_then(|l| l.sleeve.as_deref()).map(|s| (s.item, s.state, s.born, s.round)) else {
             return;
         };
         let holder = self.stack_parent(node);
@@ -703,7 +749,7 @@ impl Engine {
         }
         let (state, hole) = self.sleeve_state(holder, &self.way_to(holder, node), old.parent, old.index, round.map(|r| r.0));
         if state != old {
-            self.put_sleeve(node, Sleeve { item, state, round }, hole);
+            self.put_sleeve(node, Sleeve { item, state, born, round }, hole);
         }
     }
 
@@ -1071,6 +1117,7 @@ impl Engine {
         let hash = ifc.items.iter().fold(0u64, |h, item| match item {
             Item::Text(text) => {
                 let style = &self.text_style(*text).text;
+                let h = h.wrapping_mul(31) ^ u64::from(style.visible);
                 let mix = |h: u64, v: f32| h.wrapping_mul(0x100_0000_01b3) ^ u64::from(v.to_bits());
                 let color = |h: u64, c: Rgba| [c.r, c.g, c.b, c.a].into_iter().fold(h, mix);
                 let h = style.shadows.iter().flat_map(|s| s.iter()).fold(h, |h, s| [s.x, s.y, s.blur].into_iter().fold(color(h, s.color), mix));
@@ -1081,14 +1128,15 @@ impl Engine {
             _ => h,
         });
         let mut changed = ifc.color_key != hash;
-        if ifc.color_key == hash && ifc.inlines.iter().all(|i| i.shown.as_ref().is_some_and(|s| Rc::ptr_eq(s, &self.nodes[i.node as usize].style))) {
+        if ifc.color_key == hash && ifc.inlines.iter().all(|i| i.shown.as_ref().is_some_and(|s| is_as_shown(s, &self.nodes[i.node as usize].style))) {
             return false;
         }
         let styles: Vec<Rc<Style>> = ifc.inlines.iter().map(|i| self.nodes[i.node as usize].style.clone()).collect();
         if let Some(ifc) = self.nodes[node as usize].layout.as_mut().and_then(|l| l.ifc.as_mut()) {
             ifc.color_key = hash;
             for (inline, style) in ifc.inlines.iter_mut().zip(styles) {
-                changed |= style.is_decorated() || inline.shown.as_ref().is_some_and(|s| s.is_decorated());
+                let same = inline.shown.as_ref().is_some_and(|s| is_as_shown(s, &style));
+                changed |= !same && (style.is_decorated() || inline.shown.as_ref().is_some_and(|s| s.is_decorated()));
                 inline.shown = Some(style);
             }
         }

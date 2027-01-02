@@ -146,23 +146,24 @@ export class GodotURLSearchParams implements Iterable<SearchParamEntry> {
       params: GodotURLSearchParams,
     ) => void,
   ): void {
-    for (const [name, value] of this._entries) {
-      callback(value, name, this)
+    for (const [name, value] of this) callback(value, name, this)
+  }
+
+  *keys(): IterableIterator<string> {
+    for (const [name] of this) yield name
+  }
+
+  *values(): IterableIterator<string> {
+    for (const [, value] of this) yield value
+  }
+
+  *entries(): IterableIterator<SearchParamEntry> {
+    // The loop sees what it changes itself. `core-js` looks at that, and
+    // replaces `URL` and this class when it does not.
+    for (let index = 0; index < this._entries.length; index++) {
+      const [name, value] = this._entries[index]
+      yield [name, value]
     }
-  }
-
-  keys(): IterableIterator<string> {
-    return this._entries.map(([key]) => key)[Symbol.iterator]()
-  }
-
-  values(): IterableIterator<string> {
-    return this._entries.map(([, value]) => value)[Symbol.iterator]()
-  }
-
-  entries(): IterableIterator<SearchParamEntry> {
-    return this._entries
-      .map(([key, value]) => [key, value] as SearchParamEntry)
-      [Symbol.iterator]()
   }
 
   get [Symbol.toStringTag](): string {

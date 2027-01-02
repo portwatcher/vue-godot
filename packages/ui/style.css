@@ -28,12 +28,8 @@
 .vg-stack-page {
   position: fixed;
   inset: 0;
-  z-index: calc(var(--vg-stack-layer) + var(--vg-stack-index));
   background: var(--vg-page);
   transform: translateX(0);
-}
-.vg-stack-pushed {
-  z-index: calc(var(--vg-stack-pushed-layer) + var(--vg-stack-index));
 }
 .vg-stack-hidden {
   visibility: hidden;

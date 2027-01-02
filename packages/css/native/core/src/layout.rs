@@ -3,7 +3,7 @@
 use crate::container::Containment;
 use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine, LAYOUT_STACK};
-use crate::host::{features, hold, object, wrap, Run, Seg};
+use crate::host::{features, hold, object, wrap, Host, Run, Seg};
 use crate::parts::Parts;
 use crate::style::{Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
 use crate::value::Calc;
@@ -53,11 +53,26 @@ pub struct BoxState {
     pub version: u32,
     /// The paint that put this box into a list whose hidden part costs nothing, see `Rows`. 0 for a box that always shows.
     pub row_of: u32,
-    /// The host does not draw the item now.
+    /// The box is in the hidden part of its list.
     pub hidden: bool,
+    /// Nothing in the box shows, and the last paint left it out. What the item has is from an earlier one.
+    pub blank: bool,
 }
 
 impl BoxState {
+    /// Whether the host draws the item.
+    pub fn shows(&self) -> bool {
+        !self.hidden && !self.blank
+    }
+
+    pub fn hide(&mut self, hidden: bool, blank: bool, host: &mut dyn Host) {
+        let shown = self.shows();
+        (self.hidden, self.blank) = (hidden, blank);
+        if self.shows() != shown {
+            host.show_item(self.item, !shown);
+        }
+    }
+
     /// Drops everything that depends on the content.
     pub fn forget(&mut self) {
         self.cache.clear();
@@ -832,6 +847,8 @@ impl Engine {
     fn pressed_width(&self, node: NodeId) -> Option<f32> {
         let slot = &self.nodes[node as usize];
         let style = &slot.style.layout;
+        // A keyword as a limit is a length there.
+        let limits = self.box_style(node as usize);
         let limited = slot.control.is_none() && style.max_size.width.into_raw().uses_percentage();
         if !style.item_is_compressible_replaced || !(limited || style.size.width.into_raw().uses_percentage()) {
             return None;
@@ -841,8 +858,8 @@ impl Engine {
         let edges = edges(style, Some(0.0), calc).width;
         let more = if style.box_sizing == BoxSizing::ContentBox { edges } else { 0.0 };
         let side = |v: LengthPercentageAuto| v.resolve_to_option(0.0, calc).map(|v| v + more);
-        let width = [style.size.width.maybe_resolve(Some(0.0), calc).map(|v| v + more), side(style.max_size.width)].into_iter().flatten().fold(f32::INFINITY, f32::min);
-        Some(width.max(side(style.min_size.width).unwrap_or(0.0)).max(edges))
+        let width = [style.size.width.maybe_resolve(Some(0.0), calc).map(|v| v + more), side(limits.max_size.width)].into_iter().flatten().fold(f32::INFINITY, f32::min);
+        Some(width.max(side(limits.min_size.width).unwrap_or(0.0)).max(edges))
     }
 
     fn margins(&self, node: NodeId, basis: f32) -> Rect<f32> {

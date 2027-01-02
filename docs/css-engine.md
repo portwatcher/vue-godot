@@ -27,8 +27,13 @@ the rules by id, class, tag and attribute. Elements that the style sheet cannot 
 (`places.rs`), and elements with the same rules and parent style share the computed style, also for pseudo elements. It then
 builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A change of a class, an
 attribute or a state such as `:hover` marks only the elements that a rule with it can reach. What is beside or inside
-the element counts only when the element also has the rest of what the rule asks of it, so the mouse over a long list
-restyles two rows. Only changed items are recorded again. A clipped box has a second canvas item for its content. Scrolling is a
+the element counts only when that part of the rule gives another answer for the element than before, so the mouse over a
+long list restyles two rows. An element that comes or goes restyles those beside it, for `:first-child` and `~`, but what is in them
+only where a rule asks for that.
+
+`visibility` and `pointer-events` of an element go down to everything in it without a look at the rules (`handed.rs`), so an app can
+cover a page, move it and show it again for little. A box with nothing visible in it is neither painted nor drawn: its canvas
+item is hidden and keeps what it has, and a page that comes back records only what changed meanwhile. Only changed items are recorded again. A clipped box has a second canvas item for its content. Scrolling is a
 transform on that item, without JavaScript, cascade or layout.
 
 ### Package layout

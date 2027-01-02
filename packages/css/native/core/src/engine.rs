@@ -3,12 +3,13 @@
 use crate::atoms::{Atom, Atoms};
 use crate::dom::{matches, state, Element, Kind, NodeId, Tree, NONE};
 use crate::edit::Control;
+use crate::handed::{Ask, Handed};
 use crate::host::Host;
 use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
 use crate::looks::TOGGLE_SIZE;
 use crate::motion::Effects;
-use crate::paint::LateBoxes;
+use crate::paint::{Births, LateBoxes};
 use crate::places::{Places, RuleSet};
 use crate::quick::QuickMap;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
@@ -138,11 +139,15 @@ pub struct Engine {
     safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
     share: QuickMap<ShareKey, (Rc<Style>, Rc<Style>)>,
+    pub(crate) handed: Handed,
+    pub(crate) births: Births,
     pub places: Places,
     /// The style that `cascade` makes asked for an attribute, so it is only for this element.
     asked_attr: Cell<bool>,
     /// The names in every `attr()` that a style used so far.
     attrs_asked: RefCell<HashSet<Rc<str>>>,
+    /// Elements with children that came or went since the last restyle, and the first child with another place.
+    ordered_in: QuickMap<NodeId, usize>,
     /// Elements with a change in them since the last restyle, for `:has()`.
     pub changed_in: Vec<NodeId>,
     pub fonts: HashMap<FontKey, u32>,
@@ -343,7 +348,10 @@ impl Engine {
             asked_attr: Cell::new(false),
             attrs_asked: RefCell::default(),
             share: QuickMap::default(),
+            handed: Handed::default(),
+            births: Births::default(),
             places: Places::default(),
+            ordered_in: QuickMap::default(),
             changed_in: Vec::new(),
             fonts: HashMap::new(),
             last_fonts: Vec::new(),
@@ -603,17 +611,29 @@ impl Engine {
             self.invalidate(parent, self.sheet.empty_reach);
         }
         let reached = self.sheet.structure_reach;
-        if reached & reach::SIBLINGS != 0 {
+        if reached & reach::SIBLINGS != 0 && self.nodes[parent as usize].flags & flag::SUBTREE == 0 {
             // `:last-child` looks forward, so the previous element can change too. There can be text between.
             let list = &self.nodes[parent as usize].children;
-            let previous = list[..at].iter().rposition(|n| self.element(*n).is_some()).unwrap_or(at);
-            for index in if self.sheet.counts_back { 0 } else { previous }..self.nodes[parent as usize].children.len() {
-                let sibling = self.nodes[parent as usize].children[index];
-                self.mark(sibling, flag::SUBTREE);
-            }
+            let from = if self.sheet.counts_back { 0 } else { list[..at].iter().rposition(|n| self.element(*n).is_some()).unwrap_or(at) };
+            self.ordered_in.entry(parent).and_modify(|first| *first = from.min(*first)).or_insert(from);
+            self.mark(parent, flag::BELOW);
         }
         if reached & reach::ANCESTORS != 0 {
             self.note_change(parent);
+        }
+    }
+
+    /// Marks the siblings of what came and went since the last call. Later changes that move them begin further up.
+    fn mark_siblings(&mut self) {
+        for (parent, from) in std::mem::take(&mut self.ordered_in) {
+            for index in from..self.nodes[parent as usize].children.len() {
+                let sibling = self.nodes[parent as usize].children[index];
+                if self.element(sibling).is_none() || self.nodes[sibling as usize].flags & flag::SUBTREE != 0 {
+                    continue;
+                }
+                let deep = self.sheet.structure_asked.iter().any(|s| matches(self, s, sibling, None));
+                self.mark(sibling, if deep { flag::SUBTREE } else { flag::STYLE });
+            }
         }
     }
 
@@ -643,24 +663,29 @@ impl Engine {
         self.sheet.has_subjects = subjects;
     }
 
-    /// What a change beyond the element itself can restyle, as `node` is now: before or after the change.
-    fn reach_of(&self, node: NodeId, asked: &[u32]) -> u8 {
-        let mut reached = 0;
-        if asked.is_empty() || self.is_marked(node) {
-            return 0;
-        }
-        for part in asked.iter().map(|index| &self.sheet.asked[*index as usize]) {
-            if reached | part.reached != reached && matches(self, &part.selector, node, None) {
-                reached |= part.reached;
-            }
-        }
-        reached
+    /// Which of these parts of selectors are about `node` as it is now. A change restyles something beyond the element only where
+    /// the answer is another one after it.
+    fn answers(&self, node: NodeId, asked: &[u32]) -> Vec<bool> {
+        asked.iter().map(|index| matches(self, &self.sheet.asked[*index as usize].selector, node, None)).collect()
     }
 
-    /// The same for a change of these states.
-    fn reach_of_states(&self, node: NodeId, changed: u32) -> u8 {
-        let states = self.sheet.state_reach.iter().enumerate().filter(|(bit, _)| changed & (1 << bit) != 0);
-        states.fold(0, |reached, (_, reach)| reached | reach.always | self.reach_of(node, &reach.asked))
+    fn reach_of(&self, node: NodeId, asked: &[u32], before: &[bool]) -> u8 {
+        asked.iter().zip(before).map(|(index, was)| (&self.sheet.asked[*index as usize], was)).fold(0, |reached, (part, was)| {
+            let more = reached | part.reached != reached && matches(self, &part.selector, node, None) != *was;
+            if more { reached | part.reached } else { reached }
+        })
+    }
+
+    /// The same as `asked_for` for a change of these states.
+    fn asked_for_states(&self, node: NodeId, changed: u32) -> (u8, Vec<u32>) {
+        let (mut always, mut asked, marked) = (0, Vec::new(), self.is_marked(node));
+        for (_, reach) in self.sheet.state_reach.iter().enumerate().filter(|(bit, _)| changed & (1 << bit) != 0) {
+            always |= reach.always;
+            if !marked {
+                asked.extend_from_slice(&reach.asked);
+            }
+        }
+        (always, asked)
     }
 
     /// What a change of this attribute restyles for every element, and the parts of selectors that ask for it.
@@ -870,7 +895,7 @@ impl Engine {
         let is_id = name == self.names.id;
         let id_atom = if is_id { self.atoms.intern(value.unwrap_or("")) } else { 0 };
         let (mut reached, asked) = self.asked_for(node, name, &classes, id_atom);
-        reached |= self.reach_of(node, &asked);
+        let before = self.answers(node, &asked);
         if self.attrs_asked.borrow().contains(&**self.atoms.name(name)) {
             reached |= reach::SELF;
         }
@@ -914,7 +939,7 @@ impl Engine {
         if let Some(value) = &shared {
             element.attrs.push((name, value.clone()));
         }
-        self.invalidate(node, reached | self.reach_of(node, &asked));
+        self.invalidate(node, reached | self.reach_of(node, &asked, &before));
         if name == self.names.kind && self.nodes[node as usize].control.is_some() {
             // Check boxes and radio buttons can have `::before` and `::after`, like a plain box.
             let is_input = self.element(node).is_some_and(|e| e.tag == self.names.input);
@@ -953,11 +978,12 @@ impl Engine {
     pub fn set_state_of(&mut self, node: NodeId, bits: u32, on: bool) {
         let Some(old) = self.element(node).map(|e| e.state) else { return };
         let next = if on { old | bits } else { old & !bits };
-        let reached = self.reach_of_states(node, old ^ next);
+        let (reached, asked) = self.asked_for_states(node, old ^ next);
+        let before = self.answers(node, &asked);
         if let Some(element) = self.nodes[node as usize].element.as_mut() {
             element.state = next;
         }
-        self.invalidate(node, reached | self.reach_of_states(node, old ^ next));
+        self.invalidate(node, reached | self.reach_of(node, &asked, &before));
         self.follow_look(node, old ^ next);
     }
 
@@ -1001,8 +1027,10 @@ impl Engine {
         if self.root == NONE {
             // The next root gets every style anew.
             self.changed_in.clear();
+            self.ordered_in.clear();
             return;
         }
+        self.mark_siblings();
         self.mark_subjects();
         // Most of the shared styles belong to a page that is gone.
         if self.share.len().max(self.places.set_count()) > 4096.max(2 * (self.nodes.len() - self.free.len())) {
@@ -1011,12 +1039,13 @@ impl Engine {
         self.sweep_calcs();
         let blank = self.blank.clone();
         self.places.next_update();
-        self.restyle_node(self.root, &blank, false, 0);
+        self.restyle_node(self.root, &blank, Ask::Marked, 0);
     }
 
     /// The key of a shared style is the address of its rules, so both go together.
     fn forget_shared(&mut self) {
         self.share.clear();
+        self.handed.forget();
         self.places.forget_rules();
     }
 
@@ -1046,9 +1075,9 @@ impl Engine {
         calcs.borrow_mut().sweep(&used);
     }
 
-    fn restyle_node(&mut self, node: NodeId, parent_style: &Rc<Style>, force: bool, depth: usize) {
+    fn restyle_node(&mut self, node: NodeId, parent_style: &Rc<Style>, ask: Ask, depth: usize) {
         let flags = self.nodes[node as usize].flags;
-        if !force && flags & (flag::STYLE | flag::SUBTREE | flag::BELOW) == 0 {
+        if ask == Ask::Marked && flags & (flag::STYLE | flag::SUBTREE | flag::BELOW) == 0 {
             return;
         }
         self.nodes[node as usize].flags &= !(flag::STYLE | flag::SUBTREE | flag::BELOW);
@@ -1059,8 +1088,8 @@ impl Engine {
             return;
         }
         let mut deep = flags & flag::SUBTREE != 0;
-        let mut below = deep;
-        if force || flags & (flag::STYLE | flag::SUBTREE) != 0 {
+        let mut below = if deep { Ask::All } else { Ask::Marked };
+        if ask == Ask::All || flags & (flag::STYLE | flag::SUBTREE) != 0 {
             let old = self.nodes[node as usize].style.clone();
             self.enter_place(node);
             let next = self.compute(node, parent_style, 0).unwrap_or_else(|| self.blank.clone());
@@ -1069,18 +1098,14 @@ impl Engine {
             let next = if depth < DEEPEST { next } else { Rc::new(Style { outer: Outer::None, ..(*next).clone() }) };
             let next = self.move_to(node, next);
             if !Rc::ptr_eq(&old, &next) {
-                let blockifies = |s: &Style| matches!(s.layout.display, Display::Flex | Display::Grid);
-                // `direction` is inherited like a text, but it is a part of the layout for Taffy.
-                below |= old.text != next.text
-                    || old.layout.direction != next.layout.direction
-                    || old.vars != next.vars
-                    || blockifies(&old) != blockifies(&next);
+                below = below.max(Self::ask_below(&old, &next));
                 self.changed(node, &old, &next);
                 if old.text != next.text {
                     self.restyle_anonymous(node, &old, &next);
                 }
             }
             self.nodes[node as usize].style = next;
+            self.note_island(node);
             self.note_container(node);
             if node == self.root {
                 let rem = self.nodes[node as usize].style.text.size;
@@ -1088,7 +1113,7 @@ impl Engine {
                     self.rem = rem;
                     self.forget_shared();
                     // Also below an element that has the same style as before.
-                    (deep, below) = (true, true);
+                    (deep, below) = (true, Ask::All);
                 }
             }
             self.restyle_pseudos(node);
@@ -1100,6 +1125,8 @@ impl Engine {
             if self.parts_of(node).is_some() {
                 self.redraw(node);
             }
+        } else if ask == Ask::Handed {
+            below = self.hand_down(node, parent_style);
         }
         if depth >= DEEPEST {
             return;
@@ -1229,6 +1256,7 @@ impl Engine {
                         self.changed(pseudo, &before, &style);
                     }
                     self.nodes[pseudo as usize].style = style;
+                    self.note_island(pseudo);
                 }
             }
         }

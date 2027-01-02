@@ -15,6 +15,7 @@ pub mod engine;
 pub mod facets;
 pub mod ffi;
 pub mod glide;
+pub mod handed;
 pub mod heap;
 pub mod host;
 pub mod layout;
