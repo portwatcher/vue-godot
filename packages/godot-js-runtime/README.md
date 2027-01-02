@@ -311,6 +311,27 @@ example `while (!done) OS.delay_msec(100)`) is therefore not stopped by the
 limit; it freezes the frame like any long native call. Keep waits
 asynchronous (signals, `await`, timers).
 
+## Work during a long script
+
+Scripts share the main thread with Godot, so nothing moves while one runs for
+long. A GDExtension can go on in the middle of it, for example to draw the next
+picture of an animation that needs no script:
+
+```ts
+const runtime = ClassDB.instantiate('GodotJavaScriptRuntimeInfo')
+runtime.add_busy_listener(new Callable(nativeObject, 'method_name'))
+runtime.remove_busy_listener(new Callable(nativeObject, 'method_name'))
+```
+
+- The runtime calls it about every millisecond while JavaScript runs. It is not
+  called inside a native call or a function of the engine such as `sort()`. Each
+  call makes the script longer, so return at once when there is nothing to do.
+- Its time does not count toward the execution limit.
+- It must be a method of an engine object. No JavaScript can run in the middle
+  of JavaScript: what Godot calls in that time (a `Callable`, a signal handler or
+  a script method) gets its call after the script, and returns `null` at once.
+- It goes with its object, and it stays when the scripts are loaded again.
+
 ## Garbage collection
 
 JavaScript frees most values at once, when the last reference to them goes

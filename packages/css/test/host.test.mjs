@@ -7,10 +7,10 @@ const { registerHooks } = nodeModule
 const GODOT = `
 export class Vector2 { constructor(x, y) { this.x = x; this.y = y } }
 export class Vector4 { constructor(...v) { this.v = v } }
-export class Callable { constructor(f) { this.call = f } call_deferred() { globalThis.fakeQueue.push(this.call) } }
+export class Callable { constructor(f, method) { this.call = f; this.method = method } call_deferred() { globalThis.fakeQueue.push(this.call) } }
 export const PackedByteArray = { fromTypedArray: (bytes) => bytes }
 export const PackedInt32Array = { fromTypedArray: (numbers) => numbers }
-export const ClassDB = { class_exists: () => true, instantiate: () => globalThis.fakeSurface }
+export const ClassDB = { class_exists: () => true, class_has_method: () => !!globalThis.fakeRuntime, instantiate: (name) => name === 'CssSurface' ? globalThis.fakeSurface : globalThis.fakeRuntime }
 export const is_instance_valid = (object) => !object.isFreed
 `
 
@@ -48,6 +48,15 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     host.batch.createElement(1, 'div')
     assert.deepEqual(host.getRect(1), { x: 1, y: 2, width: 3, height: 4 })
     assert.deepEqual(names(), ['apply', 'update_layout', 'get_element_rect'])
+  })
+
+  await t.test('the surface goes on while a script runs, where the runtime can tell it', () => {
+    const listeners = []
+    globalThis.fakeRuntime = { add_busy_listener: (listener) => listeners.push(listener) }
+    const { surface } = create()
+    delete globalThis.fakeRuntime
+    create()
+    assert.deepEqual(listeners.map(({ call, method }) => [call === surface, method]), [[true, 'glide']])
   })
 
   await t.test('many rectangles and the metrics take one call each', () => {

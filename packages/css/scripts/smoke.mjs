@@ -57,6 +57,12 @@ const steps = [
     assert.ok(!s.events.some((e) => e.startsWith('click')))
     assert.equal(s.events.filter((e) => e.startsWith('scrollend')).length, 1)
   }],
+  [{ do: 'wheel', at: middle(scroller), up: true, factor: 9, wait: 0.4 }, () => {}],
+  [{ do: 'busy', at: middle(scroller), wait: 2.5 }, ({ busy: { tops, drawn, events } }) => {
+    assert.ok(tops.every((top, i) => i === 0 || top > tops[i - 1]), `the finger and the throw go on: ${tops}`)
+    const places = new Set(tops.map(Math.round)).size
+    assert.deepEqual([drawn, events], [places, 0], 'a picture for each place, and no event in the middle of a script')
+  }],
   [{ do: 'hide', at: middle(name) }, (s) => assert.ok(s.events.includes(`pointercancel:${name.id}`))],
   [{ do: 'tap', at: middle(name) }, (s) => assert.ok(s.events.includes(`pointerdown:${name.id}`), `a new press: ${s.events}`)],
   ...caretSteps(name.id),

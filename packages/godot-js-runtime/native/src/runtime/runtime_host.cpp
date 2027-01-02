@@ -139,6 +139,10 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 	// Jobs that already ran since the last pump_frame_jobs().
 	std::size_t frame_jobs = 0;
 	PromiseJobHooks job_hooks;
+	std::function<void()> busy_listener;
+	bool telling_busy = false;
+	// Calls from Godot that came while the busy listener ran.
+	std::vector<std::function<void()>> waiting_calls;
 	struct RejectedPromise {
 		JSValue promise;
 		std::string source;
@@ -305,8 +309,9 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		if (host->interrupt_requested.load(std::memory_order_acquire)) {
 			return 1;
 		}
-		if (!host->execution_active ||
-				host->options.execution_timeout_milliseconds == 0) {
+		const bool limited = host->execution_active &&
+				host->options.execution_timeout_milliseconds != 0;
+		if (!limited && !host->busy_listener) {
 			return 0;
 		}
 		const auto now = std::chrono::steady_clock::now();
@@ -315,12 +320,26 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		}
 		host->next_interrupt_check = now + std::chrono::milliseconds(
 				host->options.interrupt_interval_milliseconds);
+		host->tell_busy();
+		if (!limited) {
+			return 0;
+		}
 		const auto javascript = host->javascript_time(now);
 		if (javascript < std::chrono::milliseconds(host->options.execution_timeout_milliseconds)) {
 			return 0;
 		}
 		host->pending_timeout_message = host->timeout_message(javascript);
 		return 1;
+	}
+
+	void tell_busy() noexcept {
+		if (!busy_listener || telling_busy) {
+			return;
+		}
+		const NativeCallScope native_call(&execution_budget, "", "busy listener");
+		telling_busy = true;
+		busy_listener();
+		telling_busy = false;
 	}
 
 	std::string timeout_message(std::chrono::nanoseconds javascript) const {
@@ -1709,9 +1728,32 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		++calls;
 	}
 
+	bool calls_wait() const noexcept override {
+		return telling_busy;
+	}
+
+	void postpone(std::function<void()> call) override {
+		waiting_calls.push_back(std::move(call));
+		if (job_hooks.schedule) {
+			job_hooks.schedule();
+		}
+	}
+
+	void run_waiting_calls() {
+		if (call_depth > 0 || execution_active) {
+			return;
+		}
+		for (const std::function<void()> &call : std::exchange(waiting_calls, {})) {
+			call();
+		}
+	}
+
 	void leave_call(CallMoment moment) noexcept override {
 		if (call_depth > 0) {
 			--call_depth;
+		}
+		if (call_depth == 0 && !waiting_calls.empty() && job_hooks.schedule) {
+			job_hooks.schedule();
 		}
 		if (moment == CallMoment::SETTLED) {
 			run_waiting_jobs();
@@ -2108,7 +2150,14 @@ JavaScriptCallBoundary *RuntimeHost::call_boundary() noexcept {
 
 void RuntimeHost::run_waiting_jobs() noexcept {
 	if (impl != nullptr) {
+		impl->run_waiting_calls();
 		impl->run_waiting_jobs();
+	}
+}
+
+void RuntimeHost::set_busy_listener(std::function<void()> listener) {
+	if (impl != nullptr) {
+		impl->busy_listener = std::move(listener);
 	}
 }
 

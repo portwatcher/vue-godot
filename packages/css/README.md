@@ -177,6 +177,7 @@ The Godot class of the add-on, a `Control`.
 | `set_screen(pixel_ratio, safe_area)` | Physical pixels for each CSS pixel, and `env(safe-area-inset-*)`: top, right, bottom, left |
 | `apply(numbers, texts)` | Applies a change batch: the two parts of `ChangeBatch.take()`. Returns the number of operations, or -1 |
 | `restyle()`, `update_layout()`, `paint()` | The steps of a frame. `update_layout()` includes `restyle()` |
+| `glide()` | For the middle of a script that takes long: a finger on a list, a throw, a smooth scroll and a transition of a transform or an opacity go on, and the picture shows. Returns at once when the picture is less than 15 ms old, or when a change of the script is not painted yet. The events wait. `SurfaceHost` gives it to the JavaScript runtime, see [Motion during a script](../../docs/css-engine.md#motion-during-a-script-works). Does nothing in a browser |
 | `get_element_rect(id)` | The border box in the viewport. The size is -1 when there is no box |
 | `get_element_rects(ids)` | The same for many elements, four numbers for each |
 | `get_line_rects(id)` | x, y, width and height of each line of inline content |

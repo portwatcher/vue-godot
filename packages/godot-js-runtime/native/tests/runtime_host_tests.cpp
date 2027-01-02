@@ -860,6 +860,57 @@ void test_promise_jobs_run_when_the_outermost_call_ends() {
 	expect_ok(runtime.pump_frame_jobs(), "the end of the job chain");
 }
 
+void test_busy_listener_runs_in_the_middle_of_a_script() {
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.execution_timeout_milliseconds = 300;
+	RuntimeHost runtime(resources, console, options);
+	JavaScriptCallBoundary *boundary = runtime.call_boundary();
+	int scheduled = 0;
+	runtime.set_promise_job_hooks({ {}, [&scheduled] { ++scheduled; }, {} });
+	evaluated(runtime, "globalThis.log = []; globalThis.work = (ms) => { const end = Date.now() + ms; while (Date.now() < end); }");
+
+	// The time of the listener does not count: 400 ms of it in a script that may run for 300 ms.
+	int told = 0;
+	int nested = 0;
+	runtime.set_busy_listener([&] {
+		++told;
+		expect(boundary->calls_wait(), "a call does not wait while the busy listener runs");
+		if (told == 1) {
+			boundary->postpone([&runtime, boundary] {
+				const JavaScriptCallScope call(boundary, CallMoment::ENGINE_WORK);
+				evaluated(runtime, "log.push('call')");
+			});
+			nested = scheduled;
+		}
+		if (told <= 4) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		}
+	});
+	{
+		const JavaScriptCallScope call(boundary, CallMoment::ENGINE_WORK);
+		evaluated(runtime, "let n = 0; for (let i = 0; i < 1000000; i++) n += i; log.push('script')");
+	}
+	expect(told >= 4, "the busy listener ran only " + std::to_string(told) + " times");
+	expect(nested == 1, "nothing was scheduled for the call that waits");
+	expect(!boundary->calls_wait(), "calls wait after the busy listener");
+	expect(evaluated(runtime, "log.join()") == "script", "a call ran in the middle of a script");
+	{
+		const JavaScriptCallScope call(boundary, CallMoment::ENGINE_WORK);
+		runtime.run_waiting_jobs();
+		expect(evaluated(runtime, "log.join()") == "script", "a call that waits ran inside another one");
+	}
+	runtime.run_waiting_jobs();
+	expect(evaluated(runtime, "log.join()") == "script,call", "the call that waited did not run");
+
+	runtime.set_busy_listener([&told] { told = -1000000; });
+	runtime.set_busy_listener({});
+	told = 0;
+	evaluated(runtime, "work(10)");
+	expect(told == 0, "a busy listener that was taken away still runs");
+}
+
 void test_promise_job_limit_after_a_call() {
 	MemoryResources resources;
 	RecordingConsole console;
@@ -1258,6 +1309,7 @@ int main() {
 		{ "execution limit counts JavaScript only", test_execution_limit_counts_javascript_only },
 		{ "nested pump keeps the outer execution", test_nested_pump_keeps_the_outer_execution },
 		{ "Promise jobs run after the outermost call", test_promise_jobs_run_when_the_outermost_call_ends },
+		{ "the busy listener runs in the middle of a script", test_busy_listener_runs_in_the_middle_of_a_script },
 		{ "Promise job limit after a call", test_promise_job_limit_after_a_call },
 		{ "unhandled rejections after the jobs", test_unhandled_rejections_are_reported_after_the_jobs },
 		{ "collection of new objects keeps what lives", test_collection_of_new_objects_keeps_what_lives },

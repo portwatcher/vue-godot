@@ -535,6 +535,17 @@ struct GodotBinding::Impl {
 		// of the engine's work, so the jobs of one run before the next.
 		bool on_timer = false;
 		bool on_other_signal = false;
+		// Calls that wait for the end of a script, and whether the Callable
+		// went away before them.
+		int waiting_calls = 0;
+		bool callable_gone = false;
+
+		bool is_usable() const {
+			return active && binding != nullptr && binding->context != nullptr &&
+					(target_object_id == 0 ||
+							godot::gdextension_interface::object_get_instance_from_id(
+									target_object_id) != nullptr);
+		}
 
 		CallMoment call_moment() const {
 			return on_timer && !on_other_signal ? CallMoment::SETTLED
@@ -556,6 +567,13 @@ struct GodotBinding::Impl {
 			live_callback_roots.fetch_sub(1, std::memory_order_acq_rel);
 		}
 	};
+
+	static void call_root(
+			const std::shared_ptr<CallbackRoot> &root,
+			const godot::Variant **arguments,
+			int argument_count,
+			godot::Variant &return_value,
+			GDExtensionCallError &call_error);
 
 	ConsoleSink &console_sink;
 	JSContext *context = nullptr;
@@ -6322,6 +6340,10 @@ struct GodotBinding::Impl {
 		if (root == nullptr || !root->active) {
 			return;
 		}
+		if (root->waiting_calls > 0) {
+			root->callable_gone = true;
+			return;
+		}
 		if (in_wrapper_finalizer) {
 			deferred_callback_releases.push_back(root);
 			return;
@@ -6526,11 +6548,7 @@ GodotBinding::Impl::JavaScriptCallable::get_compare_less_func() const {
 }
 
 bool GodotBinding::Impl::JavaScriptCallable::is_valid() const {
-	return root != nullptr && root->active && root->binding != nullptr &&
-			root->binding->context != nullptr &&
-			(root->target_object_id == 0 ||
-					godot::gdextension_interface::object_get_instance_from_id(
-							root->target_object_id) != nullptr);
+	return root != nullptr && root->is_usable();
 }
 
 godot::ObjectID GodotBinding::Impl::JavaScriptCallable::get_object() const {
@@ -6552,6 +6570,15 @@ void GodotBinding::Impl::JavaScriptCallable::call(
 		call_error.error = GDEXTENSION_CALL_ERROR_INSTANCE_IS_NULL;
 		return;
 	}
+	call_root(root, arguments, argument_count, return_value, call_error);
+}
+
+void GodotBinding::Impl::call_root(
+		const std::shared_ptr<CallbackRoot> &root,
+		const godot::Variant **arguments,
+		int argument_count,
+		godot::Variant &return_value,
+		GDExtensionCallError &call_error) {
 	Impl *binding = root->binding;
 	if (std::this_thread::get_id() != binding->owner_thread) {
 		binding->console_sink.write(
@@ -6559,6 +6586,28 @@ void GodotBinding::Impl::JavaScriptCallable::call(
 						"<godot-callback>",
 						"Rejected JavaScript callback on a thread other than its owning runtime thread" });
 		call_error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
+		return;
+	}
+	if (binding->call_boundary != nullptr && binding->call_boundary->calls_wait()) {
+		++root->waiting_calls;
+		std::vector<godot::Variant> values;
+		for (int index = 0; index < argument_count; ++index) {
+			values.push_back(*arguments[index]);
+		}
+		binding->call_boundary->postpone([root, values = std::move(values)] {
+			if (root->is_usable()) {
+				std::vector<const godot::Variant *> pointers;
+				for (const godot::Variant &value : values) {
+					pointers.push_back(&value);
+				}
+				godot::Variant ignored;
+				GDExtensionCallError error{};
+				call_root(root, pointers.data(), static_cast<int>(pointers.size()), ignored, error);
+			}
+			if (--root->waiting_calls == 0 && root->callable_gone && root->binding != nullptr) {
+				root->binding->callback_destroyed(root);
+			}
+		});
 		return;
 	}
 	// Ends last: the Promise jobs run after the result is converted.

@@ -2,6 +2,7 @@ import { defineScript } from 'godot-js'
 import {
   Button,
   Callable,
+  ClassDB,
   FileAccess,
   Input,
   InputEventAction,
@@ -32,6 +33,7 @@ class RuntimeShellProbe extends Node {
   notificationCount = 0
   signalDistance = 0
   jobOrder = []
+  busyOrder = []
   jobResults = { children: 0, sorts: 0, updates: 0, freed: 0, handlers: 0 }
 
   ping(value) {
@@ -181,6 +183,30 @@ class RuntimeShellProbe extends Node {
     this.call_deferred('add_child', box)
   }
 
+  /** See "Work during a long script" in the README. */
+  start_busy_probe() {
+    const label = new Label()
+    this.add_child(label)
+    label.hidden.connect(
+      Callable.create(() => this.busyOrder.push('signal')),
+      GodotObject.ConnectFlags.CONNECT_ONE_SHOT,
+    )
+    const runtime = ClassDB.instantiate('GodotJavaScriptRuntimeInfo')
+    const listeners = [
+      new Callable(label, 'hide'),
+      new Callable(this, 'busy_tick'),
+    ]
+    for (const listener of listeners) runtime.add_busy_listener(listener)
+    const end = Date.now() + 20
+    while (Date.now() < end) for (let i = 0; i < 1000; i += 1);
+    for (const listener of listeners) runtime.remove_busy_listener(listener)
+    this.busyOrder.push(label.visible ? 'never told' : 'script')
+  }
+
+  busy_tick() {
+    if (this.busyOrder.at(-1) !== 'method') this.busyOrder.push('method')
+  }
+
   dispatch_input_probe() {
     const input = new InputEventAction()
     input.action = 'ui_accept'
@@ -217,6 +243,7 @@ class RuntimeShellProbe extends Node {
     )
     // After the loads: loading a module runs all waiting jobs.
     this.start_job_probe()
+    this.start_busy_probe()
   }
 
   _physics_process() {
@@ -261,6 +288,10 @@ class RuntimeShellProbe extends Node {
         this.jobResults.freed === 2 &&
         this.jobResults.handlers === 2,
       `Promise jobs after the work of the engine: ${JSON.stringify(this.jobResults)}`,
+    )
+    assertScript(
+      this.busyOrder.join() === 'script,signal,method',
+      `calls after a long script: ${this.busyOrder.join()}`,
     )
     const marker = FileAccess.open(
       EDITOR_PLAY_MARKER,

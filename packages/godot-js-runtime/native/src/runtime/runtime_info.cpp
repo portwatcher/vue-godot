@@ -60,6 +60,12 @@ void GodotJavaScriptRuntimeInfo::_bind_methods() {
 			godot::D_METHOD("collect_garbage"),
 			&GodotJavaScriptRuntimeInfo::collect_garbage);
 	godot::ClassDB::bind_method(
+			godot::D_METHOD("add_busy_listener", "listener"),
+			&GodotJavaScriptRuntimeInfo::add_busy_listener);
+	godot::ClassDB::bind_method(
+			godot::D_METHOD("remove_busy_listener", "listener"),
+			&GodotJavaScriptRuntimeInfo::remove_busy_listener);
+	godot::ClassDB::bind_method(
 			godot::D_METHOD("is_initialized"),
 			&GodotJavaScriptRuntimeInfo::is_initialized);
 }
@@ -191,6 +197,30 @@ void GodotJavaScriptRuntimeInfo::collect_garbage() const {
 			: language->project_runtime();
 	if (runtime != nullptr) {
 		runtime->collect_garbage();
+	}
+}
+
+void GodotJavaScriptRuntimeInfo::add_busy_listener(const godot::Callable &listener) const {
+	// A JavaScript function cannot run in the middle of JavaScript.
+	ERR_FAIL_COND_MSG(
+			!listener.is_valid() || listener.is_custom(),
+			"A busy listener must be a method of an engine object: new Callable(object, 'method').");
+	JavaScriptLanguage *language = JavaScriptLanguage::get_singleton();
+	JavaScriptProjectRuntime *runtime = language == nullptr
+			? nullptr
+			: language->project_runtime();
+	if (runtime != nullptr) {
+		runtime->add_busy_listener(listener);
+	}
+}
+
+void GodotJavaScriptRuntimeInfo::remove_busy_listener(const godot::Callable &listener) const {
+	JavaScriptLanguage *language = JavaScriptLanguage::get_singleton();
+	JavaScriptProjectRuntime *runtime = language == nullptr
+			? nullptr
+			: language->project_runtime();
+	if (runtime != nullptr) {
+		runtime->remove_busy_listener(listener);
 	}
 }
 

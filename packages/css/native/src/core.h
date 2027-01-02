@@ -161,6 +161,8 @@ void vgcss_set_android_keyboard(VgcssEngine *, bool on);
 void vgcss_key(VgcssEngine *, bool down, uint32_t keycode, uint32_t physical, uint32_t unicode, bool repeat, uint32_t modifiers);
 void vgcss_compose(VgcssEngine *, const uint8_t *data, size_t length, uint32_t caret);
 void vgcss_frame(VgcssEngine *, double now);
+bool vgcss_is_draft(VgcssEngine *);
+void vgcss_glide(VgcssEngine *, double now);
 void vgcss_observe(VgcssEngine *);
 bool vgcss_next_event(VgcssEngine *, const uint8_t **data, size_t *length);
 void vgcss_answer(VgcssEngine *, bool prevented);

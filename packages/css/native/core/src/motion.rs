@@ -813,6 +813,11 @@ impl Effects {
         let stops = self.animations.iter().flat_map(|a| a.tracks.iter().flat_map(|(_, stops)| stops.iter().map(|(_, style, _)| style)));
         std::iter::once(&self.base).chain(runs).chain(stops)
     }
+
+    /// Whether it changes only what the canvas item itself holds.
+    fn is_light(&self) -> bool {
+        self.transitions.iter().all(|r| LIGHT.contains(&r.channel)) && self.animations.iter().all(|a| a.tracks.iter().all(|(channel, _)| LIGHT.contains(channel)))
+    }
 }
 
 /// What moves on one element. `base` is its style without the movement.
@@ -1029,8 +1034,22 @@ impl Engine {
         }
     }
 
+    /// Whether a transition runs that needs only the canvas.
+    pub fn slides(&self) -> bool {
+        self.moving.iter().any(|node| self.nodes[*node as usize].effects.as_ref().is_some_and(|e| !e.transitions.is_empty() && e.is_light()) && self.was_shown(*node))
+    }
+
     /// Moves everything to the time of this frame.
     pub fn advance_motions(&mut self, now: f64) {
+        self.advance(now, false);
+    }
+
+    /// Moves what needs neither a style nor a layout.
+    pub fn advance_light_motions(&mut self, now: f64) {
+        self.advance(now, true);
+    }
+
+    fn advance(&mut self, now: f64, only_light: bool) {
         // What started since the last frame was shown at its start, so it has moved for one frame already.
         let begin = now - (now - self.motion_now).clamp(0.0, 1000.0 / 60.0);
         self.motion_now = now;
@@ -1046,6 +1065,11 @@ impl Engine {
                 continue;
             }
             let Some(mut effects) = self.nodes[node as usize].effects.take() else { continue };
+            if only_light && !(effects.is_light() && self.was_shown(node)) {
+                self.nodes[node as usize].effects = Some(effects);
+                self.note_moving(node);
+                continue;
+            }
             let resting = |e: &Effects| e.transitions.is_empty() && e.animations.iter().all(|a| a.over || a.held.is_some() && a.iteration.is_some());
             if self.was_shown(node) && resting(&effects) {
                 // It stays in the list, because the animation starts again when the element is hidden and shown.

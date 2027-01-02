@@ -19,6 +19,7 @@ if env["platform"] == "android":
     name.append(env["arch"])
     # Devices with 16 KB pages refuse a library with 4 KB segments.
     env.Append(LINKFLAGS=["-static-libstdc++", "-Wl,-z,max-page-size=16384"])
+    env.Append(LIBS=["EGL"])
 elif env["platform"] == "windows":
     name.append(env["arch"])
     # The sources have letters of other scripts. By the standard, a template of godot-cpp does not see names of the file

@@ -203,6 +203,16 @@ class CssSurface : public Control {
 	/// Those of them that Godot does not give to the surface any more, see `_input`.
 	uint32_t dropped = 0;
 	bool render_queued = false;
+	/// When the last frame or the last picture between two frames began, in milliseconds.
+	double frame_at = 0.0;
+	/// In `glide`: no script may run.
+	bool gliding = false;
+	/// `glide` showed what this frame changed so far.
+	bool glided = false;
+	/// Calls of `pump` that did not return yet.
+	uint32_t pumping = 0;
+	/// The frame that Godot drew last.
+	uint64_t drawn_in = 0;
 	/// Whether a canvas item is another one than at the last `picture_changed`.
 	bool changed = false;
 	Semantics semantics;
@@ -231,6 +241,9 @@ class CssSurface : public Control {
 	size_t waiting() const;
 	void sweep(bool everything = false);
 	void work_after_draw();
+	void godot_draws();
+	void show_now();
+	bool can_show_now() const;
 	void paint_late();
 	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t pressed, uint32_t modifiers);
 	void forget_buttons();
@@ -307,6 +320,9 @@ public:
 	void set_scrollbars(bool shows);
 	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
 	void set_screen(double ratio, const Vector4 &safe_area);
+	/// For the middle of a script that takes long: moves what needs no script, and shows it. Returns at once when the picture is new
+	/// enough or nothing moves.
+	void glide();
 	/// Applies a batch of tree changes. Returns the number of operations, or -1.
 	int64_t apply(const PackedByteArray &numbers, const String &texts);
 	void restyle();

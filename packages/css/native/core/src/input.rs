@@ -1561,6 +1561,7 @@ impl Engine {
     /// Start of a frame: motions, long presses and the scroll events of the last frame.
     pub fn frame(&mut self, now: f64) {
         self.input.now = now;
+        self.forget_glide();
         self.update();
         let shown = self.scroll.pace.next(now);
         self.turn_pages();

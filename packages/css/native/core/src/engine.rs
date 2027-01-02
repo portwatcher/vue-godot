@@ -142,7 +142,7 @@ pub struct Engine {
     /// The names in every `attr()` that a style used so far.
     attrs_asked: RefCell<HashSet<Rc<str>>>,
     /// Elements with a change in them since the last restyle, for `:has()`.
-    changed_in: Vec<NodeId>,
+    pub changed_in: Vec<NodeId>,
     pub fonts: HashMap<FontKey, u32>,
     /// The fonts of the last texts, see `font_of`. Who takes something out of `fonts` has to empty this too.
     pub(crate) last_fonts: Vec<(FontKey, u32)>,
@@ -172,6 +172,8 @@ pub struct Engine {
     pub settling: bool,
     pub layout_dirty: bool,
     pub paint_dirty: bool,
+    /// A script changed the document after the last paint. It can be half done, so nothing may show that.
+    pub draft: bool,
     /// A style with a counter was seen.
     pub uses_counters: bool,
     /// The numbers of list items, as they show.
@@ -359,6 +361,7 @@ impl Engine {
             settling: false,
             layout_dirty: true,
             paint_dirty: true,
+            draft: true,
             uses_counters: false,
             markers: QuickMap::default(),
             marker_styles: QuickMap::default(),

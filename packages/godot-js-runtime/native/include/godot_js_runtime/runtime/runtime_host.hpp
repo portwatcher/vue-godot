@@ -126,6 +126,11 @@ public:
 	JavaScriptCallBoundary *call_boundary() noexcept;
 	void set_promise_job_hooks(PromiseJobHooks hooks);
 	void run_waiting_jobs() noexcept;
+	// Called about every interrupt_interval_milliseconds while JavaScript
+	// runs, in the middle of it. Its time does not count toward the
+	// execution limit, and calls into JavaScript wait until the script has
+	// ended. An empty function takes it away.
+	void set_busy_listener(std::function<void()> listener);
 	std::vector<std::string> consume_changed_resource_module_paths();
 
 	void request_interrupt();

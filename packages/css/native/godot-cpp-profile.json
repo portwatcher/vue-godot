@@ -6,6 +6,7 @@
     "Engine",
     "FileAccess",
     "Image",
+    "Input",
     "InputEvent",
     "InputEventKey",
     "InputEventMouseButton",

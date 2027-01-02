@@ -413,6 +413,23 @@ Special attributes:
 - To be fast in a list: a fixed size for each picture (`width` and `height` in pixels, with `flex-shrink: 0` in a flex box) means no
   layout when it loads.
 
+### Motion during a script (works)
+
+Scripts and Godot share the main thread, but a script that takes long does not stop what needs no script. A browser moves that in a thread
+of its own. Here the [JavaScript runtime](../packages/godot-js-runtime/README.md#work-during-a-long-script) asks the surface for the next
+picture about every 16 ms while the script works (`CssSurface.glide()`).
+
+- A finger that scrolls a box, a throw, a smooth scroll, and a transition or animation of a transform or an opacity go on. An endless
+  animation alone, such as a spinner, asks for no picture.
+- The page shows as the last frame left it. While a change of the script waits for its paint, nothing moves, because half of the change
+  must not show. So do long work first and change the document at the end of it, or split it over several frames.
+- The events wait for the next frame, and a position that the script read before the content went on counts from where it is now: a list
+  that corrects `scrollTop` for a new row does not jump back.
+- The finger needs `input_devices/buffering/agile_event_flushing=true` in `project.godot`, as in a project of `vue-godot create`. Without
+  it, Godot on Android keeps the touches until the script has ended. On the other platforms the system gives Godot no event in that time,
+  and a browser shows no picture, so a page in the browser still stops. So does one on iOS with the Compatibility renderer, whose view shows
+  a picture only after the frame.
+
 ### Scroll bars for a mouse (work)
 
 - They look and act like the ones that Chrome shows on a Mac by default, on every system: they lie over the content and take no room, so

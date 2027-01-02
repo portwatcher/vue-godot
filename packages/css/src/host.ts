@@ -32,6 +32,7 @@ export interface CssSurface extends Control {
   set_environment(viewport: Vector2, dark: boolean, reducedMotion: boolean, hover: boolean): void
   set_scrollbars(shows: boolean): void
   set_screen(pixelRatio: number, safeArea: Vector4): void
+  glide?(): void
   apply(numbers: PackedByteArray, texts: string): number
   update_layout(): void
   paint(): void
@@ -143,6 +144,7 @@ export class SurfaceHost implements ElementHost {
     this.batch.onFirst = () => void Promise.resolve().then(() => this.flush())
     surface.set_event_listener(new Callable((json) => this.receive(JSON.parse(String(json)) as HostEvent)))
     surface.set_backdrop_listener?.(new Callable((json) => this.onBackdrop?.(JSON.parse(String(json)) as BackdropRequest)))
+    glideWhileBusy(surface)
   }
 
   get isWindowFocused(): boolean {
@@ -378,6 +380,13 @@ export class SurfaceHost implements ElementHost {
     surface.set_backdrop_listener?.(new Callable())
     surface.queue_free()
   }
+}
+
+/** A scroll and a slide go on while a script runs. The runtime forgets the surface when that is freed. */
+function glideWhileBusy(surface: CssSurface): void {
+  if (!ClassDB.class_has_method('CssSurface', 'glide') || !ClassDB.class_has_method('GodotJavaScriptRuntimeInfo', 'add_busy_listener')) return
+  const runtime = ClassDB.instantiate('GodotJavaScriptRuntimeInfo') as unknown as { add_busy_listener(listener: Callable): void }
+  runtime.add_busy_listener(new Callable(surface, 'glide'))
 }
 
 function caretOf({ position, size }: Rect2): Rect | null {

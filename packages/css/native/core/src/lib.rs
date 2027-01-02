@@ -13,6 +13,7 @@ pub mod container;
 pub mod dom;
 pub mod engine;
 pub mod ffi;
+pub mod glide;
 pub mod heap;
 pub mod host;
 pub mod layout;

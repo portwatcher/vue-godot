@@ -404,6 +404,7 @@ pub unsafe extern "C" fn vgcss_set_screen(engine: *mut Engine, pixel_ratio: f32,
 #[no_mangle]
 pub unsafe extern "C" fn vgcss_apply(engine: *mut Engine, numbers: *const u8, length: usize, texts: *const u8, texts_length: usize) -> i32 {
     let Ok(texts) = std::str::from_utf8(bytes(texts, texts_length)) else { return -1 };
+    (*engine).draft = true;
     apply(&mut *engine, bytes(numbers, length), texts).map_or(-1, |n| n as i32)
 }
 
@@ -590,6 +591,22 @@ pub unsafe extern "C" fn vgcss_frame(engine: *mut Engine, now: f64) {
     engine.frame(now);
 }
 
+/// Whether the document is half changed, so that `vgcss_glide` has to wait.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_is_draft(engine: *mut Engine) -> bool {
+    (*engine).draft
+}
+
+/// A frame while a script runs: what moves by itself goes on.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_glide(engine: *mut Engine, now: f64) {
+    (*engine).glide(now);
+}
+
 /// Collects `resize` events after a layout.
 /// # Safety
 /// `engine` must be live, and pointers must hold what their length says.
@@ -733,8 +750,9 @@ pub unsafe extern "C" fn vgcss_scroll_to(engine: *mut Engine, id: u32, x: f32, y
     }
     engine.update();
     let old = engine.scroll_goal(node);
-    let to = [if x.is_nan() { old[0] } else { x }, if y.is_nan() { old[1] } else { y }];
     let smooth = behavior == 2 || behavior == 0 && engine.nodes[node as usize].style.smooth_scroll;
+    let gone = if smooth { [0.0; 2] } else { engine.glided_since_read(node) };
+    let to = [if x.is_nan() { old[0] } else { x + gone[0] }, if y.is_nan() { old[1] } else { y + gone[1] }];
     engine.scroll_toward(node, to, smooth, engine.input.now);
 }
 
@@ -767,6 +785,7 @@ pub unsafe extern "C" fn vgcss_metrics(engine: *mut Engine, id: u32, out: *mut f
     if node == NONE {
         return 0;
     }
+    engine.note_read(node);
     let (parent, numbers) = engine.metrics(node);
     std::ptr::copy_nonoverlapping(numbers.as_ptr(), out, numbers.len());
     parent

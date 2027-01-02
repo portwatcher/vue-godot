@@ -16,6 +16,10 @@ run/low_processor_mode=true
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/icon="res://icon.svg"
 
+[input_devices]
+
+buffering/agile_event_flushing=true
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
