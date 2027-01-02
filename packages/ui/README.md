@@ -66,9 +66,10 @@ run in the components of a page as in `<KeepAlive>`. `usePageScope()` gives a co
 and `scroller` of its page.
 
 `TabPager` puts pages side by side. `keys` are the pages and `v-model` is the open one. The pages
-beside it get their content while the app rests, and the other ones when they open; before that a
-page shows `#placeholder`. `:ahead="false"` makes each page only when it opens. The pager reaches at
-least to the end of the window, so a swipe also works on an empty page. All pages scroll
+beside it get their content while the app rests, and the other ones when they open; before that up
+to two pages on each side show `#placeholder`, as soon as nothing moves. `:ahead="false"` makes each
+page only when it opens. The pager reaches at least to the end of the window, so a swipe also works
+on an empty page. All pages scroll
 with the box around the pager, and each one keeps its own place. `stickyTop` is the height of what
 stays above the pages, and `@progress` tells the place between two pages for a mark that moves with
 the finger.
