@@ -74,7 +74,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `contenteditable` | Text that the user edits, enough for editors such as Tiptap: [what works](../../docs/dom.md#editable-elements) |
 | `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
-| `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
+| `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache, also for signed addresses (`identify`) |
 | `createAudioLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadAudio`: MP3, Ogg Vorbis and WAV for `Audio` and `<audio>` |
 | `createVideoLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadVideo` and `platform.canPlayVideo`: [files and HLS for `<video>`](#video-files-and-hls) |
 | `createFilePicker(pickFiles, options?)` from `@vue-godot/dom/godot` | `platform.pickFiles` for `<input type="file">`: asks with `accept` and `multiple` of the field and reads the files |

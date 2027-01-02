@@ -7,12 +7,19 @@ import type { LoadedImage, Platform, Size } from '../platform.js'
 export interface ImageLoaderOptions {
   /** Maps the address of a picture, for example `/logo.png` to `res://assets/logo.png`. */
   resolve?(url: string): string
+  /**
+   * What stays the same when a picture gets another address, for example the address without its signature. The caches use it as
+   * the name of the picture. Default: the address.
+   */
+  identify?(url: string): string
   /** Decoded pictures that nobody shows are kept up to this limit. Default 64 MiB. */
   maxBytes?: number
   /** Downloads and decodes that run at the same time. Default 6. */
   concurrency?: number
   /** Files kept for the next start, as long as `Cache-Control` allows. 0 keeps none. Default 128 MiB. */
   diskBytes?: number
+  /** Seconds that a file is kept when `Cache-Control` has no `max-age`. Default 0: it is not kept. */
+  defaultMaxAge?: number
   /** Default `user://image-cache`. */
   directory?: string
 }
@@ -105,6 +112,7 @@ class DiskCache {
   constructor(
     private readonly directory: string,
     private readonly limit: number,
+    private readonly defaultMaxAge: number,
   ) {}
 
   private list(): Map<string, { name: string; expires: number; size: number }> {
@@ -131,12 +139,12 @@ class DiskCache {
     this.total -= file.size
     DirAccess.remove_absolute(`${this.directory}/${file.name}`)
   }
-  has(url: string): boolean {
-    return this.limit > 0 && (this.list().get(hash(url))?.expires ?? 0) > Date.now()
+  has(name: string): boolean {
+    return this.limit > 0 && (this.list().get(hash(name))?.expires ?? 0) > Date.now()
   }
-  read(url: string): Uint8Array | null {
+  read(name: string): Uint8Array | null {
     if (!this.limit) return null
-    const key = hash(url)
+    const key = hash(name)
     const file = this.list().get(key)
     if (!file) return null
     const bytes = file.expires > Date.now() ? readFile(`${this.directory}/${file.name}`) : null
@@ -144,10 +152,10 @@ class DiskCache {
     this.drop(key)
     return null
   }
-  write(url: string, bytes: Uint8Array, control: string): void {
-    const age = /no-store|no-cache/i.test(control) ? 0 : Number(/max-age=(\d+)/i.exec(control)?.[1] ?? 0)
+  write(name: string, bytes: Uint8Array, control: string): void {
+    const age = /no-store|no-cache/i.test(control) ? 0 : Number(/max-age=(\d+)/i.exec(control)?.[1] ?? this.defaultMaxAge)
     if (!this.limit || !age || bytes.length > this.limit / 4) return
-    const key = hash(url)
+    const key = hash(name)
     this.drop(key)
     const files = this.list()
     if (this.total + bytes.length > this.limit) {
@@ -158,17 +166,17 @@ class DiskCache {
       }
     }
     const expires = Date.now() + age * 1000
-    const name = `${key}-${expires}-${bytes.length}`
-    const file = FileAccess.open(`${this.directory}/${name}`, FileAccess.ModeFlags.WRITE)
+    const fileName = `${key}-${expires}-${bytes.length}`
+    const file = FileAccess.open(`${this.directory}/${fileName}`, FileAccess.ModeFlags.WRITE)
     if (!file) return
     file.store_buffer(PackedByteArray.fromTypedArray(bytes))
     file.close()
-    files.set(key, { name, expires, size: bytes.length })
+    files.set(key, { name: fileName, expires, size: bytes.length })
     this.total += bytes.length
   }
 }
 
-/** The address can hold a signature, so its hash names the file. */
+/** The name can be an address with a signature, so its hash names the file. */
 function hash(text: string): string {
   const digest = new Uint8Array(digestSync('SHA-256', new GodotTextEncoder().encode(text)))
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -179,9 +187,10 @@ function hash(text: string): string {
  * picture until it is just larger than its place on the screen, and keeps the result.
  */
 export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable<Platform['loadImage']> & { clear(): void; readonly bytes: number } {
-  const { resolve = (url: string) => url, maxBytes = 64 << 20, concurrency = 6, diskBytes = 128 << 20, directory = 'user://image-cache' } = options
-  const disk = new DiskCache(directory, diskBytes)
-  /** Address, then level. The order of the addresses is the order of their use. */
+  const { maxBytes = 64 << 20, concurrency = 6, diskBytes = 128 << 20, defaultMaxAge = 0, directory = 'user://image-cache' } = options
+  const { resolve = (url: string) => url, identify = (url: string) => url } = options
+  const disk = new DiskCache(directory, diskBytes, defaultMaxAge)
+  /** Name of the picture, then level. The order of the names is the order of their use. */
   const cache = new Map<string, Map<number, Entry>>()
   const running = new Map<string, Promise<unknown>>()
   const queue: (() => void)[] = []
@@ -189,21 +198,21 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
   let [active, total] = [0, 0]
 
   const trim = (limit: number): void => {
-    for (const [url, levels] of cache) {
+    for (const [name, levels] of cache) {
       for (const [level, entry] of levels) {
         if (total <= limit) return
         if (entry.users) continue
         levels.delete(level)
         total -= entry.bytes
       }
-      if (!levels.size) cache.delete(url)
+      if (!levels.size) cache.delete(name)
     }
   }
-  const use = (url: string, entry: Entry): LoadedImage => {
-    const levels = cache.get(url)
+  const use = (name: string, entry: Entry): LoadedImage => {
+    const levels = cache.get(name)
     if (levels) {
-      cache.delete(url)
-      cache.set(url, levels)
+      cache.delete(name)
+      cache.set(name, levels)
     }
     entry.users++
     let held = true
@@ -226,8 +235,8 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
     return Math.max(vector ? -4 : 0, Math.floor(-Math.log2(scale) + 1e-3))
   }
   /** The smallest one that is large enough. `exact` when no smaller one would do. */
-  const cached = (url: string, fit: (source: Size) => Size | null): { entry: Entry; exact: boolean } | null => {
-    const levels = cache.get(url)
+  const cached = (name: string, fit: (source: Size) => Size | null): { entry: Entry; exact: boolean } | null => {
+    const levels = cache.get(name)
     if (!levels) return null
     const [{ source, kind }] = levels.values()
     const wanted = levelFor(source, fit(source), kind === 'svg')
@@ -238,14 +247,15 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
   /** Whether the file can be read again without the network. */
   const isNear = (url: string): boolean => {
     const path = localPath(resolve(url))
-    return !/^https?:/i.test(path) || disk.has(path)
+    return !/^https?:/i.test(path) || disk.has(identify(path))
   }
 
   const fetchPicture = async (url: string): Promise<Uint8Array> => {
-    const known = disk.read(url)
+    const name = identify(url)
+    const known = disk.read(name)
     if (known) return known
     const { bytes, control } = await download(url)
-    if (/^https?:/i.test(url)) disk.write(url, bytes, control)
+    if (/^https?:/i.test(url)) disk.write(name, bytes, control)
     return bytes
   }
   const decode = async (url: string, fit: (source: Size) => Size | null): Promise<[number, Entry]> => {
@@ -287,12 +297,13 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
   }
 
   const load = async (url: string, fit: (source: Size) => Size | null): Promise<LoadedImage> => {
+    const name = identify(url)
     let known: ReturnType<typeof cached>
     for (;;) {
-      known = cached(url, fit)
+      known = cached(name, fit)
       // A picture that is drawn much smaller than it is has jagged edges.
-      if (known && (known.exact || !isNear(url))) return use(url, known.entry)
-      const other = running.get(url)
+      if (known && (known.exact || !isNear(url))) return use(name, known.entry)
+      const other = running.get(name)
       if (!other) break
       // The same picture twice: the second one waits, then looks again. An error is its own to find.
       await other.catch(() => undefined)
@@ -305,18 +316,18 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
       else active++
       try {
         const [level, entry] = await decode(url, fit)
-        const levels = cache.get(url) ?? new Map<number, Entry>()
-        cache.set(url, levels.set(level, entry))
+        const levels = cache.get(name) ?? new Map<number, Entry>()
+        cache.set(name, levels.set(level, entry))
         total += entry.bytes
-        const picture = use(url, entry)
+        const picture = use(name, entry)
         trim(maxBytes)
         return picture
       } catch (error) {
         // A `blob:` address can be gone, but its picture is here.
-        if (known) return use(url, known.entry)
+        if (known) return use(name, known.entry)
         throw error
       } finally {
-        running.delete(url)
+        running.delete(name)
         active--
         if (active < concurrency) {
           const next = queue.shift()
@@ -327,7 +338,7 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
         }
       }
     })()
-    running.set(url, work)
+    running.set(name, work)
     return work
   }
   return Object.defineProperty(Object.assign(load, { clear: () => trim(0) }), 'bytes', { get: () => total }) as ReturnType<typeof createImageLoader>

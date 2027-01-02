@@ -1,7 +1,7 @@
 // Runs two Vue pages through the same steps in Chrome and on the engine, and
 // compares the HTML, every box, the events, the focus and the scroll position after each step.
 // Then the engine runs `bench/checks.ts` alone.
-// Both get real touch and key input. Needs what `bench.mjs` needs and Google Chrome.
+// Both get real touch and key input. Needs what `bench.mjs` needs and Google Chrome, or another build of it in `CHROME_BIN`.
 // `--vapor` compiles the same pages with Vue 3.6 to Vapor components, for Chrome and for the engine.
 import fs from 'node:fs'
 import http from 'node:http'
@@ -37,10 +37,11 @@ function png(width, height) {
 }
 const requests = { chrome: [], godot: [] }
 const server = http.createServer(({ url }, response) => {
-  const [, who, name, width, height] = /^\/(\w+)\/(\w+)(?:-(\d+)x(\d+))?\.png$/.exec(url) ?? []
+  const [, who, name, width, height] = /^\/(\w+)\/(\w+)(?:-(\d+)x(\d+))?\.png(?:\?.*)?$/.exec(url) ?? []
   requests[who]?.push(name)
   if (!width) return response.writeHead(404).end()
-  response.writeHead(200, { 'content-type': 'image/png', 'cache-control': name === 'fresh' ? 'no-store' : 'max-age=3600' }).end(png(Number(width), Number(height)))
+  const control = name === 'plain' ? {} : { 'cache-control': name === 'fresh' ? 'no-store' : 'max-age=3600' }
+  response.writeHead(200, { 'content-type': 'image/png', ...control }).end(png(Number(width), Number(height)))
 })
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const origin = `http://127.0.0.1:${server.address().port}`
@@ -48,7 +49,8 @@ const address = (who) => `${origin}/${who}`
 
 async function inChrome() {
   await bundle('bench/slice-browser.ts', script, { format: 'iife', ...mode })
-  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const { CHROME_BIN: executablePath } = process.env
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : { channel: 'chrome' }) })
   try {
     const context = await browser.newContext({ viewport: { width: VIEWPORT[0], height: VIEWPORT[1] }, isMobile: true, hasTouch: true })
     const page = await context.newPage()
@@ -133,10 +135,10 @@ for (const { name, passed, found } of godot.checks) {
   console.log(`${passed ? 'ok ' : 'NOT OK'} ${name}: ${found}`)
   failed ||= !passed
 }
-// The checks load these two in several sizes and ask for each once.
-const [asked, wanted] = [requests.godot.filter((name) => !/^(big|fresh|page)/.test(name)), requests.chrome].map((names) => names.sort().join(' '))
-const [big, fresh] = ['big', 'fresh'].map((picture) => requests.godot.filter((name) => name === picture).length)
-console.log(`requests for pictures: ${asked} (Chrome: ${wanted}), the big one ${big} time, the one that may not be stored ${fresh} time`)
-failed ||= asked !== wanted || big !== 1 || fresh !== 1
+// The checks load these three in several sizes and ask for each once.
+const [asked, wanted] = [requests.godot.filter((name) => !/^(big|fresh|plain|page)/.test(name)), requests.chrome].map((names) => names.sort().join(' '))
+const [big, fresh, signed] = ['big', 'fresh', 'plain'].map((picture) => requests.godot.filter((name) => name === picture).length)
+console.log(`requests for pictures: ${asked} (Chrome: ${wanted}), the big one ${big} time, the one that may not be stored ${fresh} time, the one with three signatures ${signed} time`)
+failed ||= asked !== wanted || big !== 1 || fresh !== 1 || signed !== 1
 if (log.length) console.log([...new Set(log)].slice(0, 5).join('\n'))
 process.exitCode = failed ? 1 : 0

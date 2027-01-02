@@ -138,6 +138,19 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   equal('img: large, then small, from the disk', await widths(`${address}/big-1536x2048.png`, 200, 40), [384, 48])
   equal('img: large, then small, without a second download', await widths(`${address}/fresh-400x400.png`, 200, 40), [200, 200])
 
+  const named = { directory: folder, identify: (url: string) => url.replace(/\?sign=\d+$/, ''), defaultMaxAge: 60 }
+  document.platform = { loadImage: createImageLoader(named) }
+  const plain = (sign: number): string => `${address}/plain-400x400.png?sign=${sign}`
+  const withSign = async (sign: number): Promise<Texture2D | undefined> => {
+    const [image] = (await show(`<img style="width:200px" src="${plain(sign)}">`)) as [HTMLImageElement]
+    await until(() => image.complete)
+    return host.textures.get(image._id) as Texture2D | undefined
+  }
+  const first = await withSign(1)
+  equal('img: another signature, the same picture from memory', [first?.get_width(), (await withSign(2)) === first], [200, true])
+  document.platform = { loadImage: createImageLoader(named) }
+  equal('img: another signature, the same file from the disk', await widths(plain(3), 200, 40), [200, 50])
+
   // A gray shape on clear black, as most icons have it. Its edge is in the middle of a pixel of the small picture.
   const edge = Image.create(64, 64, false, Image.Format.FORMAT_RGBA8)
   for (let y = 0; y < 64; y++) for (let x = 0; x < 31; x++) edge.set_pixel(x, y, new Color(0.8, 0.8, 0.8, 1))
