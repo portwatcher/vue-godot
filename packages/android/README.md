@@ -428,6 +428,10 @@ Give the result to the export preset as `gradle_build/android_source_template`.
 - Classes such as `Node3D` do not exist in it. So `<Screen3D>` does not work, and a script
   asks `ClassDB.class_exists('Node3D')` before it uses a property of 3D.
 - The build uses the NDK that `platform/android/detect.py` of Godot names.
+- Godot makes a table of all its classes at each start, which takes memory also for
+  the parts that an app never uses. Give options of SCons after `--` to leave them
+  out, for example `-- vulkan=no disable_physics_2d=yes module_openxr_enabled=no`.
+  `vulkan=no` is for apps with the Compatibility renderer.
 
 ## Native Events
 

@@ -2,7 +2,7 @@
 // source of the official Godot. The README tells what the result is for.
 //
 //   node scripts/build-engine.mjs --source <source of Godot 4.8> \
-//     --template <official android_source.zip> --out <android_source.zip>
+//     --template <official android_source.zip> --out <android_source.zip> [-- <options of SCons>]
 //
 // Needs what a build of Godot for Android needs (Python, SCons, the Android SDK
 // with the NDK of this Godot), and `patch`, `zip` and `unzip`.
@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { values } = parseArgs({
+const { values, positionals: options } = parseArgs({
+  allowPositionals: true,
   options: {
     source: { type: 'string' },
     template: { type: 'string' },
@@ -51,6 +52,7 @@ run(
     // Google Play wants it of an app for Android 15.
     'linkflags=-Wl,-z,max-page-size=16384',
     `-j${os.availableParallelism()}`,
+    ...options,
   ],
   { cwd: source },
 )
