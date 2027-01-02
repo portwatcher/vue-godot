@@ -97,6 +97,18 @@ class AndroidExporter extends EditorExportPlugin:
 	func _export_begin(_features: PackedStringArray, _debug: bool, _path: String, _flags: int) -> void:
 		_write_icon()
 		_write_firebase()
+		_store_fonts()
+
+	## The engine of @vue-godot/css needs no copy of a large font in memory if the package has it without compression.
+	func _store_fonts() -> void:
+		var target := "res://android/build/build.gradle"
+		var rule := "android.androidResources.noCompress 'ttf', 'otf'"
+		var text := FileAccess.get_file_as_string(target) if FileAccess.file_exists(target) else rule
+		if rule in text:
+			return
+		var file := FileAccess.open(target, FileAccess.WRITE)
+		if file != null:
+			file.store_string(text + "\n// From vuegodot_android: see _store_fonts in its plugin.gd.\n%s\n" % rule)
 
 	## The values that Google's Gradle plugin makes of the same file; Firebase reads them when the app starts.
 	func _write_firebase() -> void:

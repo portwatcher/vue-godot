@@ -105,6 +105,10 @@ Android permission**. A service that is off reports `export-misconfiguration` an
 its setting. Permissions are asked for only when the app calls
 `requestDevicePermission()`, `openCamera()` or `getUserMedia()`.
 
+The plugin also adds a line to `android/build/build.gradle`, which keeps `.ttf` and
+`.otf` files without compression in the package. The package is larger, but
+`@vue-godot/css` then needs no copy of a large font in memory.
+
 ## Browser Sessions And Links
 
 - The page ends with the first link that matches a `redirectPrefix`, or with
