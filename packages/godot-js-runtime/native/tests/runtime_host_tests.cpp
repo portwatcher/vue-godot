@@ -1143,11 +1143,20 @@ void test_garbage_collection_waits_for_idle_time() {
 		}
 	};
 	const auto info = [&]() { return runtime.garbage_collection_info(); };
+	// An object does not have the same size on all platforms.
+	const auto fill = [&](double megabytes, const std::function<void()> &make) {
+		const std::size_t full = info().heap_bytes + static_cast<std::size_t>(megabytes * MB);
+		while (info().heap_bytes < full) {
+			make();
+		}
+	};
+	const auto make_megabytes = [&](double megabytes) {
+		fill(megabytes, [&]() { make_garbage(500); });
+	};
 	frames(1, true, true);
 	const std::size_t start = info().heap_bytes;
 
-	make_garbage(20000);
-	expect(info().heap_bytes > start + 2 * MB, "the garbage is too small");
+	make_megabytes(2.3);
 	frames(60, true, true);
 	expect(info().young_collections == 0, "collected little garbage while the screen moves");
 	frames(10, false, true);
@@ -1159,13 +1168,12 @@ void test_garbage_collection_waits_for_idle_time() {
 	expect(info().young_collections == 1, "collected without garbage");
 
 	// Much new memory does not wait for a still screen.
-	make_garbage(20000);
+	make_megabytes(2.3);
 	frames(5, true, true);
 	expect(info().young_collections == 1, "collected in a frame with JavaScript");
 	frames(2, true, false);
 	expect(info().young_collections == 2, "no collection in a frame without JavaScript");
-	make_garbage(45000);
-	expect(info().heap_bytes > start + 4 * MB, "the garbage is too small");
+	make_megabytes(5);
 	frames(1, true, true);
 	expect(info().young_collections == 3, "no collection of much new memory");
 	expect(info().heap_bytes < start + MB, "the garbage is still there");
@@ -1176,7 +1184,8 @@ void test_garbage_collection_waits_for_idle_time() {
 		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
 		expect_ok(runtime.evaluate_script(source, "res://tests/kept.js"), "kept");
 	};
-	keep("globalThis.kept = Array.from({ length: 25000 }, () => { const a = {}; return a.a = a })");
+	keep("globalThis.kept = []");
+	fill(2.3, [&]() { keep("for (let i = 0; i < 500; i++) { const a = {}; a.a = a; kept.push(a) }"); });
 	frames(20, false, true);
 	keep("kept = null");
 	const std::size_t old = info().heap_bytes;
