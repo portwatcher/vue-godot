@@ -7,6 +7,7 @@
 #endif
 
 #ifdef ANDROID_ENABLED
+#include "apk.h"
 #include "file_pages.h"
 
 #include <fcntl.h>
@@ -23,6 +24,7 @@ namespace godot {
 
 namespace {
 
+[[maybe_unused]] constexpr const char *RESOURCES = "res://";
 constexpr int METRICS_SIZE = 1000;
 /// A power of two, so that Godot can draw it with every whole number of pixels. Not a large one: Godot also makes a picture
 /// of each glyph at this size when it shapes.
@@ -296,11 +298,96 @@ bool Fonts::Face::covers(char32_t c) const {
 	return ranges.empty() || std::any_of(ranges.begin(), ranges.end(), [c](const auto &range) { return in(c, range.first, range.second); });
 }
 
+#ifdef ANDROID_ENABLED
+/// Memory that gets the pages of a file can never go back to an allocator, see `file_pages::put`.
+static void keep(const PackedByteArray &data) {
+	memnew(PackedByteArray(data));
+}
+
+/// The pages of a system font file. The one for Chinese, Japanese and Korean has 32 MB, and the other apps use the same pages.
+/// The memory for so large an array ends at the end of a page, so some more bytes move its start to the start of a page.
+static PackedByteArray pages_of(int file, int64_t size) {
+	PackedByteArray data;
+	data.resize(size);
+	if (const int64_t shift = int64_t(file_pages::shift_of(data.ptr())); shift != 0) {
+		data = PackedByteArray();
+		data.resize(size + shift);
+		std::fill_n(data.ptrw() + size, shift, uint8_t(0));
+	}
+	if (file_pages::shift_of(data.ptr()) != 0) {
+		return PackedByteArray();
+	}
+	const bool done = file_pages::put(file, 0, size_t(size), data.ptrw());
+	// Also after a failure, which can leave a hole in the memory.
+	keep(data);
+	return done ? data : PackedByteArray();
+}
+
+/// The pages of a font in the package of the app, where a file can begin at any place in a page. The array has the start of
+/// the font, some empty bytes, and then the whole font.
+static PackedByteArray pages_of_resource(int package, const String &path, int64_t least) {
+	const std::optional<apk::Place> place = apk::stored(package, std::string("assets/") + path.trim_prefix(RESOURCES).utf8().get_data());
+	if (!place || int64_t(place->size) < least) {
+		return PackedByteArray();
+	}
+	const size_t start = file_pages::font_start(package, place->offset, 0).size();
+	const size_t page = file_pages::page_size();
+	PackedByteArray data;
+	data.resize(int64_t(start + page + place->size));
+	uint8_t *memory = data.ptrw();
+	const size_t at = start + (place->offset % page + page - file_pages::shift_of(memory + start)) % page;
+	const bool done = start > 0 && file_pages::put(package, place->offset, place->size, memory + at);
+	keep(data);
+	// An update of the app can have another font at this path. The start of a font has the checksums of all its parts.
+	const Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
+	if (!done || file.is_null() || file->get_length() != place->size || file->get_buffer(int64_t(start)) != data.slice(int64_t(at), int64_t(at + start))) {
+		return PackedByteArray();
+	}
+	const std::vector<uint8_t> head = file_pages::font_start(package, place->offset, at);
+	std::fill(std::copy(head.begin(), head.end(), memory), memory + at, uint8_t(0));
+	std::fill(memory + at + place->size, memory + data.size(), uint8_t(0));
+	return data;
+}
+
+/// A large font without a copy in memory. Empty where that is not possible.
+static PackedByteArray mapped(const String &path) {
+	static HashMap<String, PackedByteArray> &known = *memnew((HashMap<String, PackedByteArray>));
+	if (const PackedByteArray *data = known.getptr(path)) {
+		return *data;
+	}
+	constexpr int64_t LARGE = 1 << 20;
+	const bool packed = path.begins_with(RESOURCES);
+	static const std::string package = apk::own_package();
+	const int file = ::open(packed ? package.c_str() : path.utf8().get_data(), O_RDONLY | O_CLOEXEC);
+	PackedByteArray data;
+	if (file >= 0) {
+		const int64_t size = packed ? 0 : int64_t(lseek(file, 0, SEEK_END));
+		if (packed) {
+			data = pages_of_resource(file, path, LARGE);
+		} else if (size >= LARGE) {
+			data = pages_of(file, size);
+		}
+		close(file);
+	}
+	known[path] = data;
+	return data;
+}
+#endif
+
+static PackedByteArray bytes_at(const String &path) {
+#ifdef ANDROID_ENABLED
+	if (const PackedByteArray data = mapped(path); !data.is_empty()) {
+		return data;
+	}
+#endif
+	return FileAccess::get_file_as_bytes(path);
+}
+
 const PackedByteArray &Fonts::data_of(int face) {
 	Face &wanted = faces[size_t(face)];
 	if (wanted.data.is_empty() && !wanted.path.is_empty()) {
 		const auto same = std::find_if(faces.begin(), faces.end(), [&](const Face &other) { return other.path == wanted.path && !other.data.is_empty(); });
-		wanted.data = same == faces.end() ? FileAccess::get_file_as_bytes(wanted.path) : same->data;
+		wanted.data = same == faces.end() ? bytes_at(wanted.path) : same->data;
 		if (wanted.data.is_empty()) {
 			ERR_PRINT(vformat("CssSurface: cannot read the font file %s.", wanted.path));
 		}
@@ -539,43 +626,6 @@ Fonts::Source Fonts::source_of(const String &path, const String &name, int weigh
 }
 
 /// To read a large font takes longer than all the rest of a first layout.
-#ifdef ANDROID_ENABLED
-/// A large system font without a copy in memory: the array has the pages of the file. The font for Chinese, Japanese and
-/// Korean has 32 MB, and the other apps use the same pages. Empty where that is not possible.
-///
-/// The memory for so large an array ends at the end of a page, so some more bytes move its start to the start of a page.
-/// It stays until the app ends, see `file_pages::put`.
-static PackedByteArray mapped(const String &path) {
-	static HashMap<String, PackedByteArray> &known = *memnew((HashMap<String, PackedByteArray>));
-	if (const PackedByteArray *data = known.getptr(path)) {
-		return *data;
-	}
-	constexpr int64_t LARGE = 1 << 20;
-	const int file = ::open(path.utf8().get_data(), O_RDONLY | O_CLOEXEC);
-	const int64_t size = file < 0 ? 0 : int64_t(lseek(file, 0, SEEK_END));
-	PackedByteArray data;
-	if (size >= LARGE) {
-		data.resize(size);
-		if (const int64_t shift = int64_t(file_pages::shift_of(data.ptr())); shift != 0) {
-			data = PackedByteArray();
-			data.resize(size + shift);
-			std::fill_n(data.ptrw() + size, shift, uint8_t(0));
-		}
-		if (file_pages::shift_of(data.ptr()) == 0) {
-			const bool done = file_pages::put(file, size_t(size), data.ptrw());
-			// Also after a failure, which can leave a hole in the memory.
-			memnew(PackedByteArray(data));
-			known[path] = done ? data : PackedByteArray();
-		}
-	}
-	if (file >= 0) {
-		close(file);
-	}
-	const PackedByteArray *out = known.getptr(path);
-	return out == nullptr ? PackedByteArray() : *out;
-}
-#endif
-
 void Fonts::read_ahead(const String &path, const String &name, int weight) {
 	const Source source = source_of(path, name, weight);
 #ifdef ANDROID_ENABLED
@@ -643,12 +693,7 @@ const PackedByteArray &Fonts::contents(const String &path, const Source &source,
 		} else
 #endif
 		if (source.part.size == 0) {
-#ifdef ANDROID_ENABLED
-			data = mapped(path);
-#endif
-			if (data.is_empty()) {
-				data = FileAccess::get_file_as_bytes(path);
-			}
+			data = bytes_at(path);
 		} else if (FILE *file = std::fopen(path.utf8().get_data(), "rb")) {
 			data.resize(source.part.size);
 			if (!source.part.fill(parts_of(file), data.ptrw())) {

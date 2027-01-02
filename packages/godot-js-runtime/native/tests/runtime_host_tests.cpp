@@ -1232,7 +1232,7 @@ void test_commonjs_bytecode_and_fallback() {
 	const std::string path = "res://dist/app.js";
 	const std::string bytecode_path = path + std::string(godot_js_runtime::BYTECODE_SUFFIX);
 	const std::string source =
-			"const { half } = require('./chunk.js');\n"
+			"/*! godot-js-runtime:format=commonjs */ const { half } = require('./chunk.js');\n"
 			"exports.answer = half(84) + ' ' + __filename;\n"
 			"exports.fail = () => {\n  throw new Error('from bytecode')\n};";
 	std::string package;
@@ -1242,7 +1242,8 @@ void test_commonjs_bytecode_and_fallback() {
 		RuntimeHost compiler(none, console, leak_checked_options());
 		expect_ok(compiler.compile_bytecode(source, path, package), "bytecode of a bundle whose chunks are elsewhere");
 		std::string unused;
-		expect_failure(compiler.compile_bytecode("exports.a = (", path, unused), "bytecode of a syntax error");
+		expect_failure(compiler.compile_bytecode("/*! godot-js-runtime:format=commonjs */ exports.a = (", path, unused), "bytecode of a syntax error");
+		expect_failure(compiler.compile_bytecode("export const a = (", path, unused), "bytecode of a syntax error in a module");
 		expect_failure(compiler.compile_bytecode(source, "/tmp/app.js", unused), "bytecode for a path outside the package");
 	}
 
@@ -1321,6 +1322,86 @@ void test_commonjs_bytecode_and_fallback() {
 	}
 }
 
+std::string bytecode_of(const std::string &source, const std::string &path, const std::string &stand_in = {}) {
+	MemoryResources none;
+	RecordingConsole console;
+	RuntimeHost compiler(none, console, leak_checked_options());
+	std::string package;
+	expect_ok(compiler.compile_bytecode(source, path, package, stand_in), "bytecode of " + path);
+	return package;
+}
+
+void test_es_module_bytecode() {
+	const std::string stand_in = "throw new Error('no source')";
+	const std::unordered_map<std::string, std::string> sources = {
+		{ "res://dist/app.js",
+				"import { count, grow } from './parts/counter.js';\n"
+				"import * as runtime from 'godot-js';\n"
+				"export default class App {}\n"
+				"grow();\n"
+				"globalThis.report = [count, typeof runtime.runtimeVersion, import.meta.main].join(' ');\n"
+				"globalThis.open = () => import('./parts/page.js').then((page) => {\n"
+				"  globalThis.page = [page.default, count, page[Symbol.toStringTag]].join(' ');\n"
+				"});" },
+		// This module and the next one import each other.
+		{ "res://dist/parts/counter.js",
+				"import { step } from './step.js';\n"
+				"export let count = 1;\n"
+				"export function grow() { count += step(); }" },
+		{ "res://dist/parts/step.js",
+				"import { count } from './counter.js';\n"
+				"export const step = () => count * 2;" },
+		{ "res://dist/parts/page.js",
+				"import { grow } from './counter.js';\n"
+				"grow();\n"
+				"export default 'page';\n"
+				"export const fail = () => {\n  throw new Error('from bytecode')\n};\n"
+				"try { fail() } catch ({ stack }) { globalThis.place = /page\\.js:5:\\d+/.test(stack) }" },
+	};
+	for (const bool with_bytecode : { true, false }) {
+		MemoryResources resources;
+		for (const auto &[path, source] : sources) {
+			resources.files.emplace(path, with_bytecode ? stand_in : source);
+			if (with_bytecode) {
+				resources.files.emplace(
+						path + std::string(godot_js_runtime::BYTECODE_SUFFIX),
+						bytecode_of(source, path, stand_in));
+			}
+		}
+		RecordingConsole console;
+		RuntimeHost runtime(resources, console, leak_checked_options());
+		expect_ok(runtime.evaluate_module("res://dist/app.js"), "entry module");
+		expect(runtime.bytecode_module_count() == (with_bytecode ? 3U : 0U),
+				"a page that nothing opened yet is in memory");
+		expect(evaluated(runtime, "report") == "3 function true",
+				"the modules gave another result: " + evaluated(runtime, "report"));
+		expect_ok(runtime.evaluate_script("open()", "res://open.js"), "import() of a page");
+		expect_ok(runtime.pump_jobs(), "jobs of import()");
+		expect(runtime.bytecode_module_count() == (with_bytecode ? 4U : 0U), "the page has no bytecode");
+		expect(evaluated(runtime, "page") == "page 9 Module",
+				"the page gave another result: " + evaluated(runtime, "page"));
+		expect(evaluated(runtime, "place") == "true", "the page has other error locations");
+		expect(console.messages.empty(), "the modules with bytecode gave a warning");
+	}
+
+	// Bytecode of the other format is of no use.
+	const std::string path = "res://dist/app.js";
+	const std::string module = "export default 1; globalThis.report = 'from the source'";
+	MemoryResources resources;
+	resources.files = {
+		{ path, module },
+		{ path + std::string(godot_js_runtime::BYTECODE_SUFFIX),
+				bytecode_of("/*! godot-js-runtime:format=commonjs */", path, module) },
+	};
+	RecordingConsole console;
+	RuntimeHost runtime(resources, console, leak_checked_options());
+	expect_ok(runtime.evaluate_module(path), "module with the bytecode of a bundle");
+	expect(evaluated(runtime, "report") == "from the source", "the source did not run");
+	expect(console.messages.size() == 1 &&
+					console.messages[0].text.find("another module format") != std::string::npos,
+			"no warning about the other format");
+}
+
 } // namespace
 
 void test_text_decoder() {
@@ -1374,6 +1455,7 @@ int main() {
 		{ "ESM, JSON, cycles, cache, bad paths", test_esm_json_cycles_cache_and_bad_paths },
 		{ "CommonJS, JSON, cycles, cache, Vite chunks", test_commonjs_json_cycles_cache_and_vite_chunks },
 		{ "CommonJS bytecode and fallback", test_commonjs_bytecode_and_fallback },
+		{ "bytecode of ES modules", test_es_module_bytecode },
 		{ "source maps and fallback", test_source_maps_and_fallback },
 		{ "deterministic teardown", test_deterministic_teardown },
 	};

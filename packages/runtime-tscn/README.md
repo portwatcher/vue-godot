@@ -69,7 +69,7 @@ explanation instead of producing a bundle that godot-js-runtime cannot load.
 
 godot-js-runtime can start a bundle without parsing its source. Add the plugin
 after `commonJsBundleFormat()`; it writes `app.js.qbc` next to `app.js`, and
-the same for every other CommonJS chunk:
+the same for every other chunk:
 
 ```ts
 import { precompiledBytecode } from '@vue-godot/runtime-tscn/bytecode'
@@ -82,6 +82,10 @@ export default defineConfig({
 - The build runs the Godot editor headless with the add-on of the project. Set
   `GODOT_BIN` or the option `godot`. Without it the build warns and the app
   compiles its source as before. Watch mode writes no bytecode.
+- ES module output (`formats: ['es']`) gets bytecode too and does not need
+  `commonJsBundleFormat()`. Choose it for a large app that loads its pages with
+  `import()`: each page stays in its own file and takes no memory until the app
+  opens it. In one CommonJS bundle, the whole app is in memory from the start.
 - Add `*.qbc` to the export filter for non-resource files, next to the filter
   for the `.js` files. The plugin warns about presets that lack it.
 - Keep the `.js` files in the export. The runtime uses the source when the

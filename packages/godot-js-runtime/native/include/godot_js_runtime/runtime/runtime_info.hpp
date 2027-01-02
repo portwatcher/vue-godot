@@ -35,7 +35,7 @@ public:
 	int64_t get_initialization_time_usec() const;
 	int64_t get_first_module_evaluation_time_usec() const;
 	int64_t get_bytecode_module_count() const;
-	// The contents of `<path>.qbc` for a CommonJS bundle that the project
+	// The contents of `<path>.qbc` for a script that the project
 	// loads from `path`; empty after an error, which goes to the log. With a
 	// `stand_in` the bytecode belongs to that text instead of the source.
 	godot::PackedByteArray compile_bytecode(

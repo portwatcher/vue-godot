@@ -23,9 +23,11 @@ import {
   Color,
   Dictionary,
   JSON,
+  ItemList,
   Label,
   Node,
   OS,
+  OptionButton,
   ProjectSettings,
   PackedByteArray,
   PackedInt64Array,
@@ -44,6 +46,19 @@ function assertBinding(condition, message) {
     throw new Error(`Godot binding contract failed: ${message}`)
   }
 }
+
+// Nothing has used these classes yet, so this lookup makes their members.
+assertBinding(
+  typeof ItemList.prototype.add_item === 'function' &&
+    ItemList.prototype.constructor === ItemList,
+  'prototype of a class before its first use',
+)
+assertBinding(
+  OptionButton.PRESET_FULL_RECT === undefined &&
+    OptionButton.LayoutPreset.PRESET_FULL_RECT === 15 &&
+    Object.getPrototypeOf(OptionButton.prototype.constructor).name === 'Button',
+  'inherited statics of a class before its first use',
+)
 
 const label = new Label()
 assertBinding(label instanceof Label, 'Label constructor identity')

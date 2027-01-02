@@ -78,13 +78,16 @@ function standInFor(resource: string, source: string): string {
     'Build the app again with the version that it contains.'
   const map =
     /\n\/\/# sourceMappingURL=(?!data:)\S+\s*$/.exec(source)?.[0] ?? ''
-  return `${commonJsBundleBanner}\n// ${hash}\nthrow new Error(${JSON.stringify(message)})${map}\n`
+  const banner = hasCommonJsBundleBanner(source)
+    ? `${commonJsBundleBanner}\n`
+    : ''
+  return `${banner}// ${hash}\nthrow new Error(${JSON.stringify(message)})${map}\n`
 }
 
 /**
- * Compiles CommonJS bundles of a Godot project to `<file>.qbc` with the
- * godot-js-runtime add-on of that project. Godot runs headless in a temporary
- * project, so nothing of the app itself starts.
+ * Compiles CommonJS bundles and ES modules of a Godot project to `<file>.qbc`
+ * with the godot-js-runtime add-on of that project. Godot runs headless in a
+ * temporary project, so nothing of the app itself starts.
  */
 export function compileBytecode(
   files: readonly string[],
@@ -210,7 +213,7 @@ export interface PrecompiledBytecodePlugin {
     sequential: true
     handler(
       this: PluginContextLike,
-      options: { dir?: string },
+      options: { dir?: string; format?: string },
       bundle: Record<string, OutputLike>,
     ): void
   }
@@ -218,8 +221,8 @@ export interface PrecompiledBytecodePlugin {
 
 /**
  * Vite (and Rollup/Rolldown) plugin that writes `<chunk>.qbc` next to every
- * CommonJS chunk. godot-js-runtime then starts without parsing the source.
- * Use it after `commonJsBundleFormat()`. The `.js` files stay necessary: the
+ * chunk. godot-js-runtime then starts without parsing the source. For CommonJS
+ * output, use it after `commonJsBundleFormat()`. The `.js` files stay necessary: the
  * runtime compares them with the bytecode, and uses the source when the
  * bytecode does not belong to its engine version or to the source.
  *
@@ -236,13 +239,14 @@ export function precompiledBytecode(
     writeBundle: {
       order: 'post',
       sequential: true,
-      handler({ dir }, bundle) {
+      handler({ dir, format }, bundle) {
         if (this.meta.watchMode || !dir) return
         const files = Object.keys(bundle)
           .map((name) => bundle[name])
           .filter(
             ({ type, code }) =>
-              type === 'chunk' && hasCommonJsBundleBanner(code ?? ''),
+              type === 'chunk' &&
+              (format === 'es' || hasCommonJsBundleBanner(code ?? '')),
           )
           .map(({ fileName }) => path.join(dir, fileName))
         if (files.length === 0) return
