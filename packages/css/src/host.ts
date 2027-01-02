@@ -27,6 +27,7 @@ import { ChangeBatch, type NodeId } from './ops.js'
 /** The native class. The README has a table of the methods. */
 export interface CssSurface extends Control {
   add_font(family: string, data: PackedByteArray, unicodeRange: string): void
+  add_font_file(family: string, path: string, unicodeRange: string): void
   warm_fonts(languages: string): void
   load_table(table: PackedByteArray, userAgent: boolean): boolean
   set_environment(viewport: Vector2, dark: boolean, reducedMotion: boolean, hover: boolean): void
@@ -201,8 +202,13 @@ export class SurfaceHost implements ElementHost {
     this.ready().warm_fonts(languages.join(','))
   }
 
-  addFont(family: string, data: Uint8Array, unicodeRange = ''): void {
-    this.ready().add_font(family, PackedByteArray.fromTypedArray(data), unicodeRange)
+  addFont(family: string, file: Uint8Array | string, unicodeRange = ''): void {
+    const surface = this.ready()
+    if (typeof file === 'string') {
+      surface.add_font_file(family, file, unicodeRange)
+    } else {
+      surface.add_font(family, PackedByteArray.fromTypedArray(file), unicodeRange)
+    }
   }
   setEnvironment({ width, height, pixelRatio, dark, reducedMotion, hover, safeArea }: Environment): void {
     const surface = this.ready()

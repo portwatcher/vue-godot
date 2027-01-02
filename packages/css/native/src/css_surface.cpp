@@ -457,6 +457,11 @@ void CssSurface::add_font(const String &family, const PackedByteArray &data, con
 	texts.clear();
 }
 
+void CssSurface::add_font_file(const String &family, const String &path, const String &unicode_range) {
+	fonts->add_face_at(family, path, unicode_range);
+	texts.clear();
+}
+
 /// Languages with a comma between them.
 void CssSurface::warm_fonts(const String &languages) {
 	fonts->warm(languages.split(",", false));
@@ -2600,6 +2605,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_watch_gesture", "event"), &CssSurface::watch_gesture);
 	ClassDB::bind_method(D_METHOD("_godot_draws"), &CssSurface::godot_draws);
 	ClassDB::bind_method(D_METHOD("add_font", "family", "data", "unicode_range"), &CssSurface::add_font, DEFVAL(String()));
+	ClassDB::bind_method(D_METHOD("add_font_file", "family", "path", "unicode_range"), &CssSurface::add_font_file, DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("warm_fonts", "languages"), &CssSurface::warm_fonts);
 	ClassDB::bind_method(D_METHOD("load_table", "table", "user_agent"), &CssSurface::load_table);
 	ClassDB::bind_method(D_METHOD("clear_tables"), &CssSurface::clear_tables);

@@ -586,6 +586,7 @@ const write = (change) => {
 const [moved, back, none] = [write((index) => words[(index + 5) % words.length].text), write((index) => words[index].text), write(() => '')]
 const looks = (steps, more) => runGodot({ ...shown.job, ...more, mode: 'texts', steps }).looks
 const places = ({ rects, lines }) => ({ rects, lines })
+const late = await preparePage('late-font', { html: '<p>Words</p>', css: 'body { margin: 0; font: 20px/30px Late }' })
 const [start, other, again] = looks([{ batch: moved }, { batch: back }])
 step('a text that comes back looks as before', () => assert.deepEqual(places(again), places(start)))
 step('a text that another element had looks as a new one', () => assert.deepEqual(places(other), places(looks([{ batch: none }, { batch: moved }]).at(-1))))
@@ -600,6 +601,17 @@ step('another font forgets them too', () => {
   assert.ok(idle.stats.idle_text_bytes > 0)
   assert.equal(changed.stats.idle_text_bytes, 0)
   assert.deepEqual(places(late), places(start))
+})
+step('a font file is read when a text needs it', () => {
+  const file = (name, range) => ({ family: 'Late', file: name, range })
+  const fonts = [file('missing.ttf', 'U+4E00-9FFF'), file(FONT.file, 'U+0-2FFF')]
+  const page = { ...late.job, fonts, mode: 'texts' }
+  const [latin] = runGodot({ ...page, steps: [] }).looks
+  assert.deepEqual(places(latin), places(runGodot({ ...page, fonts: [{ ...FONT, family: 'Late' }], steps: [] }).looks[0]))
+  const node = late.chrome.nodes.find(({ text }) => text === 'Words')
+  const batch = new ChangeBatch()
+  batch.setText(node.id, '漢字')
+  runGodot({ ...page, steps: [{ batch: packBatch(batch.take()).toString('base64') }], errors: ['ERROR: CssSurface: cannot read the font file'] })
 })
 step('texts that nobody shows have a limit', () => {
   const many = Array.from({ length: 100 }, (_, round) => ({ batch: write((index) => `${round} ${index} ${'many short words '.repeat(12)}`) }))

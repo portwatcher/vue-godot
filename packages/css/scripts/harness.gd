@@ -148,7 +148,10 @@ func apply(page: Control, batch: Array) -> void:
 func surface() -> Control:
 	var out: Control = ClassDB.instantiate("CssSurface")
 	for font: Dictionary in job.fonts:
-		out.add_font(font.family, read_file(font.file))
+		if font.has("range"):
+			out.add_font_file(font.family, base + font.file, font.range)
+		else:
+			out.add_font(font.family, read_file(font.file))
 	out.size = Vector2(job.viewport[0], job.viewport[1])
 	return out
 

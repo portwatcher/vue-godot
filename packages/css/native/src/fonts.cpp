@@ -281,6 +281,27 @@ void Fonts::add_face(const String &family, const PackedByteArray &data, const St
 	faces.push_back(face);
 }
 
+void Fonts::add_face_at(const String &family, const String &path, const String &ranges) {
+	add_face(family, PackedByteArray(), ranges);
+	faces.back().path = path;
+}
+
+bool Fonts::Face::covers(char32_t c) const {
+	return ranges.empty() || std::any_of(ranges.begin(), ranges.end(), [c](const auto &range) { return in(c, range.first, range.second); });
+}
+
+const PackedByteArray &Fonts::data_of(int face) {
+	Face &wanted = faces[size_t(face)];
+	if (wanted.data.is_empty() && !wanted.path.is_empty()) {
+		const auto same = std::find_if(faces.begin(), faces.end(), [&](const Face &other) { return other.path == wanted.path && !other.data.is_empty(); });
+		wanted.data = same == faces.end() ? FileAccess::get_file_as_bytes(wanted.path) : same->data;
+		if (wanted.data.is_empty()) {
+			ERR_PRINT(vformat("CssSurface: cannot read the font file %s.", wanted.path));
+		}
+	}
+	return wanted.data;
+}
+
 /// A font object for each weight and slant. `create_font_linked_variation` does not
 /// work here: linked fonts share the axis coordinates of their base font, so the last
 /// weight would apply to all of them. The file bytes are shared, not copied.
@@ -312,26 +333,28 @@ RID Fonts::cut(const PackedByteArray &data, int weight, bool italic, float optic
 RID Fonts::cut_of(int face, int weight, bool italic, int twice_size) {
 	const String key = vformat("%d/%d/%d/%d", face, weight, int(italic), twice_size);
 	const RID *known = cuts.getptr(key);
-	return known ? *known : cuts.insert(key, cut(faces[size_t(face)].data, weight, italic, float(twice_size) / 2.0f))->value;
+	return known ? *known : cuts.insert(key, cut(data_of(face), weight, italic, float(twice_size) / 2.0f))->value;
 }
 
-Fonts::Member Fonts::member_of(int face, int weight, bool italic) {
-	Member member;
-	member.rid = cut_of(face, weight, italic);
-	member.ranges = faces[size_t(face)].ranges;
+/// Reads and opens the file of a member when the first text needs it. A file for Chinese can take tenths of a second.
+const RID &Fonts::opened(Member &member, const Font &font) {
+	if (member.rid.is_valid()) {
+		return member.rid;
+	}
+	member.rid = cut_of(member.face, font.weight, font.italic);
 	const Variant axis = ts->font_supported_variation_list(member.rid).get(ts->name_to_tag("opsz"), Variant());
 	if (axis.get_type() == Variant::VECTOR3I) {
 		const Vector3i ends = axis;
-		member.face = face;
 		member.optical = Vector2i(ends.x, ends.y);
 	}
-	return member;
+	return member.rid;
 }
 
 /// `font-optical-sizing: auto`: the axis follows the font size in CSS pixels. Moving sizes take steps of half a pixel.
-RID Fonts::at_size(const Member &member, const Font &font, float size) {
-	if (member.face < 0) {
-		return member.rid;
+RID Fonts::at_size(Member &member, const Font &font, float size) {
+	const RID &rid = opened(member, font);
+	if (member.optical == Vector2i()) {
+		return rid;
 	}
 	return cut_of(member.face, font.weight, font.italic, int(std::lround(std::clamp(size, float(member.optical.x), float(member.optical.y)) * 2.0f)));
 }
@@ -731,10 +754,10 @@ void Fonts::check_line_breaks() {
 	}
 }
 
-bool Fonts::load_line_breaks(const String &language) const {
+bool Fonts::load_line_breaks(const String &language) {
 	// A font of its own: one of the page would make Godot read a system font of up to 80 MB for these letters.
 	const RID font = ts->create_font();
-	ts->font_set_data(font, faces[0].data);
+	ts->font_set_data(font, data_of(0));
 	ts->font_set_allow_system_fallback(font, false);
 	const RID probe = ts->create_shaped_text();
 	TypedArray<RID> chain;
@@ -832,10 +855,15 @@ uint32_t Fonts::open(const String &families, int weight, bool italic, const Stri
 	for (int64_t i = 0; i < font.families.size(); i++) {
 		const String name = font.families[i].strip_edges();
 		font.families[i] = name;
-		const size_t first = font.members.size();
+		size_t first = font.members.size();
+		const auto add_face = [&font](size_t face) {
+			Member member;
+			member.face = int(face);
+			font.members.push_back(member);
+		};
 		for (size_t face = 0; face < faces.size(); face++) {
 			if (faces[face].family == name) {
-				font.members.push_back(member_of(int(face), weight, italic));
+				add_face(face);
 				font.ranged = font.ranged || !faces[face].ranges.empty();
 			}
 		}
@@ -849,19 +877,27 @@ uint32_t Fonts::open(const String &families, int weight, bool italic, const Stri
 			}
 		}
 		if (is_generic(name) && name != "monospace" && !name.begins_with("ui-") && font.members.empty() && !faces.empty()) {
-			font.members.push_back(member_of(0, weight, italic));
+			add_face(0);
 		}
 		// A family in several files: the one with the basic letters is the one that most text needs.
-		std::stable_partition(font.members.begin() + int64_t(first), font.members.end(), [&](const Member &member) { return ts->font_has_char(member.rid, 'a'); });
+		for (size_t m = first; m < font.members.size(); m++) {
+			if (has(font.members[m], font, 'a')) {
+				std::rotate(font.members.begin() + int64_t(first), font.members.begin() + int64_t(m), font.members.begin() + int64_t(m) + 1);
+				first++;
+			}
+		}
 	}
 	if (font.members.empty() && !faces.empty()) {
-		font.members.push_back(member_of(0, weight, italic));
+		Member member;
+		member.face = 0;
+		font.members.push_back(member);
 	}
 	if (font.members.empty()) {
 		ERR_PRINT("CssSurface: call add_font() before the first layout.");
 	} else {
-		font.ascent = float(ts->font_get_ascent(font.members[0].rid, METRICS_SIZE)) / METRICS_SIZE;
-		font.descent = float(ts->font_get_descent(font.members[0].rid, METRICS_SIZE)) / METRICS_SIZE;
+		const RID &rid = opened(font.members[0], font);
+		font.ascent = float(ts->font_get_ascent(rid, METRICS_SIZE)) / METRICS_SIZE;
+		font.descent = float(ts->font_get_descent(rid, METRICS_SIZE)) / METRICS_SIZE;
 	}
 	fonts.push_back(font);
 	return uint32_t(fonts.size() - 1);
@@ -871,10 +907,14 @@ uint32_t Fonts::open(const String &families, int weight, bool italic, const Stri
 void Fonts::split(uint32_t id, float size, const String &text, std::vector<Part> &out) {
 	Font &font = fonts[id];
 	const int64_t length = text.length();
-	const auto may = [&](const Member &member, char32_t c) {
-		return member.ranges.empty() || std::any_of(member.ranges.begin(), member.ranges.end(), [c](const auto &range) { return in(c, range.first, range.second); });
+	/// The first member with the character, or the number of members.
+	const auto find = [&](char32_t c) {
+		size_t m = 0;
+		while (m < font.members.size() && !has(font.members[m], font, c)) {
+			m++;
+		}
+		return m;
 	};
-	const auto has = [&](const Member &member, char32_t c) { return ts->font_has_char(member.rid, c); };
 	// The member that the shaping starts with. Godot shapes a text once for each font that has none of its letters, and
 	// most lists begin with a Latin font.
 	uint8_t first = 0;
@@ -887,16 +927,16 @@ void Fonts::split(uint32_t id, float size, const String &text, std::vector<Part>
 		} else if (!is_mark(c)) {
 			const uint8_t *known = font.seen.getptr(c);
 			if (known == nullptr && !is_joiner(c)) {
-				if (std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return has(member, c); })) {
+				size_t place = find(c);
+				if (place == font.members.size()) {
 					add_system(font, c);
+					place = find(c);
 				}
-				const auto found = std::find_if(font.members.begin(), font.members.end(), [&](const Member &member) { return may(member, c) && has(member, c); });
-				const int64_t place = found - font.members.begin();
-				known = &font.seen.insert(c, is_whole(c) && found != font.members.end() && place < 64 ? uint8_t(place) : 0)->value;
+				known = &font.seen.insert(c, is_whole(c) && place < MIN(font.members.size(), size_t(64)) ? uint8_t(place) : 0)->value;
 			}
 			first = known == nullptr ? 0 : *known;
 		} else if (!is_joiner(c) && !font.seen.has(c)) {
-			if (std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return has(member, c); })) {
+			if (find(c) == font.members.size()) {
 				add_system(font, c);
 			}
 			font.seen.insert(c, 0);
@@ -913,7 +953,7 @@ void Fonts::split(uint32_t id, float size, const String &text, std::vector<Part>
 	const auto mask_of = [&](int64_t i) {
 		uint64_t mask = all;
 		for (size_t m = 0; font.ranged && m < MIN(font.members.size(), size_t(64)); m++) {
-			if (!may(font.members[m], text[i])) {
+			if (!may_have(font.members[m], text[i])) {
 				mask &= ~(uint64_t(1) << m);
 			}
 		}
