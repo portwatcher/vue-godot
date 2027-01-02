@@ -1,5 +1,5 @@
 // What only the engine has, or what a headless Chrome cannot show: lists, Back, the picture loader, transitions, 3D.
-import { AudioServer, BoxMesh, Camera3D, Color, DirAccess, FileAccess, MeshInstance3D, Node3D, PackedByteArray, Performance, StandardMaterial3D, SubViewport, Time, type Texture2D, type Viewport, Vector3 } from 'godot'
+import { AudioServer, BoxMesh, Camera3D, Color, DirAccess, FileAccess, Image, MeshInstance3D, Node3D, PackedByteArray, Performance, StandardMaterial3D, SubViewport, Time, type Texture2D, type Viewport, Vector3 } from 'godot'
 import { createApp, h, ref, Teleport, Transition, type VNode } from 'vue'
 import type { Document } from '../src/document'
 import type { GodotViewElement, HTMLAudioElement, HTMLDialogElement, HTMLFormElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
@@ -137,6 +137,17 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   equal('img: large, then small, when the address is gone', [...before, ...(await widths(blob, 28))], [512, 512])
   equal('img: large, then small, from the disk', await widths(`${address}/big-1536x2048.png`, 200, 40), [384, 48])
   equal('img: large, then small, without a second download', await widths(`${address}/fresh-400x400.png`, 200, 40), [200, 200])
+
+  // A gray shape on clear black, as most icons have it. Its edge is in the middle of a pixel of the small picture.
+  const edge = Image.create(64, 64, false, Image.Format.FORMAT_RGBA8)
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 31; x++) edge.set_pixel(x, y, new Color(0.8, 0.8, 0.8, 1))
+  edge.save_png(`${folder}/edge.png`)
+  const icon = await createImageLoader({ directory: folder })(`${folder}/edge.png`, () => ({ width: 16, height: 16 }))
+  const small = (icon.texture as Texture2D).get_image()
+  const line = Array.from({ length: small.get_width() }, (_, x) => small.get_pixel(x, 8))
+  equal('img: no dark line at the edge of an icon', [line.length, line.some(({ a }) => a > 0 && a < 1), line.filter(({ a, r }) => a > 0 && r < 0.75).length], [16, true, 0])
+  equal('img: the main colour is not the one of clear pixels', icon.color, [204, 204, 204])
+  icon.release()
 
   equal('pictures: the cache removes its old file, not a file of the app', [FileAccess.file_exists(ownFile), FileAccess.file_exists(oldPicture)], [true, false])
 

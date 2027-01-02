@@ -189,6 +189,12 @@ edges and a Gaussian blur, at the resolution of the screen. Boxes with square co
 An outer shadow does not show inside its box. Below an opaque background nobody sees that, so it stays a nine-patch; for every other box
 `shapes.cpp` draws the same texture as triangles around the box.
 
+### Text shadows
+
+`text-shadow` is made of faint copies of the text, 8 to 64 for each shadow with a blur. They stand where a normal distribution has its
+weight, in a spiral, so a small blur looks as in Chrome and one of 12 pixels looks a little rough. All copies come from the same letters
+in the font texture. The lines of `text-decoration` and the text in a control have no shadow.
+
 ### Blurred pictures
 
 `filter: blur()` works on `<img>`. `blurs.cpp` blurs the picture once on the CPU, together with the background colour and the border of
@@ -590,6 +596,7 @@ Rules for text controls:
 - Running composition text is shown, but it is not part of the value. `compositionend` has no data and comes *before*
   the last `input`, because Godot delivers the final characters as typed text. Browsers differ here.
 - `text-transform` changes the shown text and the placeholder. The value stays as typed.
+- `::-webkit-input-placeholder` is another name of `::placeholder`.
 - A `textarea` shows its lines in the padding too, and typing scrolls only until the letters of the caret's line show, as in Chrome.
   A key that moves the caret out of sight brings it to the middle.
 - There are no selection handles for touch and no `::selection` colours yet.
@@ -674,6 +681,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-23: `addFont` has an optional third argument, the `unicode-range` of the file. Calls with two arguments work as before.
 - 2026-12-23: `range`, `color`, `file` and `progress` are drawn by the engine. `textValue` of a `range` or `color` field gives the
   corrected value. No call has changed.
+- 2027-01-02: On Android, a large system font is not copied into memory any more. The array that Godot gets has the pages of the file
+  (`file_pages.h`), which the system shares with other apps. The font for Chinese, Japanese and Korean has 32 MB there.
 - 2027-01-02: `addFont` also takes the path of a file in place of its bytes. The engine reads the file when the first text needs it.
 - 2026-12-23: `warmFonts(languages)` reads the system fonts for East Asian text ahead. Nobody has to call it.
 - 2026-12-23: `ChangeBatch.setFallbackText`, asked by the DOM layer. `focus()` and Tab put an element that was out of sight in the
@@ -845,7 +854,7 @@ the first took 23 ms).
 ## Known gaps of the prototype
 
 - **Layout**: `float`. A box that floats is a block below the content before it.
-- **Paint**: background pictures by address, triangles made of the borders of an empty box, double and 3D borders, group opacity, inset
+- **Paint**: background pictures by address, slanted corners between borders of different colours (only an empty box has them), double and 3D borders, group opacity, inset
   blur, `backdrop-filter`, `filter` other than `blur()` of a picture, and `clip-path` other than `polygon()`.
   `backdrop-filter` draws nothing on purpose: Godot has to copy the screen for each such element in every frame. On an
   Android emulator one panel took about 0.5 ms and four took 2 to 4 ms of processor time (the graphics chip was not measured).

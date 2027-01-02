@@ -22,6 +22,7 @@ interface Entry {
   source: Size
   /** `svg` can be larger than its source. `resource` is an imported picture of Godot, which has one size. */
   kind: 'pixels' | 'svg' | 'resource'
+  color?: readonly [number, number, number]
   bytes: number
   users: number
 }
@@ -49,6 +50,26 @@ function ascii(bytes: Uint8Array, count: number): string {
   return String.fromCharCode(...bytes.subarray(0, count))
 }
 
+/** Looks at 8 x 8 pixels all over the picture, and takes the average of the largest group of similar ones. Clear ones do not count. */
+function mainColorOf(image: Image): readonly [number, number, number] | undefined {
+  const groups = new Map<number, number[][]>()
+  const at = (step: number, size: number): number => Math.floor(((step + 0.5) * size) / 8)
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const { r, g, b, a } = image.get_pixel(at(x, image.get_width()), at(y, image.get_height()))
+      if (a < 0.5) continue
+      const color = [r, g, b].map((part) => Math.round(part * 255))
+      const key = color.reduce((sum, part) => sum * 8 + (part >> 5), 0)
+      groups.set(key, [...(groups.get(key) ?? []), color])
+    }
+  }
+  const [first, ...others] = groups.values()
+  if (!first) return undefined
+  const most = others.reduce((best, group) => (group.length > best.length ? group : best), first)
+  const mean = (index: number): number => Math.round(most.reduce((sum, color) => sum + color[index], 0) / most.length)
+  return [mean(0), mean(1), mean(2)]
+}
+
 function svgSize(bytes: Uint8Array): Size {
   const tag = /<svg[^>]*>/.exec(ascii(bytes, 4096))?.[0] ?? ''
   const attribute = (name: string): string => new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`).exec(tag)?.[1] ?? ''
@@ -67,6 +88,14 @@ async function onWorker(image: Image, method: string, ...values: unknown[]): Pro
   const task = Number(WorkerThreadPool.add_task(new Callable(image, method).bindv(values)))
   while (!WorkerThreadPool.is_task_completed(task)) await new Promise<void>((done) => nextFrame(done))
   WorkerThreadPool.wait_for_task_completion(task)
+}
+
+/**
+ * Clear pixels are black in most files. Godot mixes them with the color beside them when it makes a picture smaller, which
+ * draws a dark line around an icon. So they get that color first.
+ */
+async function spreadColors(image: Image, run: typeof atOnce): Promise<void> {
+  if (image.get_format() === Image.Format.FORMAT_RGBA8) await run(image, 'fix_alpha_edges')
 }
 
 /** Files under a hash of the address. The name also has the end of the life and the size. */
@@ -178,6 +207,7 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
       texture: entry.texture,
       width: entry.source.width,
       height: entry.source.height,
+      color: entry.color,
       release: () => {
         if (held) entry.users--
         held = false
@@ -240,11 +270,16 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
     source = format === 'svg' ? svgSize(bytes) : { width: image.get_width(), height: image.get_height() }
     if (format !== 'svg') {
       level = levelFor(source, fit(source), false)
-      for (let step = 0; step < level; step++) await run(image, 'shrink_x2')
+      for (let step = 0; step < level; step++) {
+        await spreadColors(image, run)
+        await run(image, 'shrink_x2')
+      }
     }
+    await spreadColors(image, run)
     const size = Number(image.get_data_size())
     if (!icon) await upload(size)
-    return [level, { texture: ImageTexture.create_from_image(image), source, kind: format === 'svg' ? 'svg' : 'pixels', bytes: size, users: 0 }]
+    const color = icon ? undefined : mainColorOf(image)
+    return [level, { texture: ImageTexture.create_from_image(image), source, kind: format === 'svg' ? 'svg' : 'pixels', color, bytes: size, users: 0 }]
   }
 
   const load = async (url: string, fit: (source: Size) => Size | null): Promise<LoadedImage> => {

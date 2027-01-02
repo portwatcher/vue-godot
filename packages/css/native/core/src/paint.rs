@@ -5,6 +5,7 @@ use crate::bars::Bar;
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
 use crate::dashes::{self, Mark};
+use crate::facets;
 use crate::host::{mask, BoxPaint, ItemState};
 use crate::layout::{Item, Slice, DOTS};
 use crate::style::{line, Fit, LineLook, Lp, Shadow, Style, TextLine};
@@ -917,7 +918,7 @@ impl Engine {
         if let Some(polygon) = &style.polygon {
             let corners: Vec<[f32; 2]> = polygon.iter().map(|(x, y)| [at[0] + x.at(size[0]), at[1] + y.at(size[1])]).collect();
             if background.a > 0.0 {
-                self.host.draw_polygon(item, &corners, background);
+                self.draw_shape(item, &corners, background);
             }
             return;
         }
@@ -928,6 +929,10 @@ impl Engine {
             patterns = take_dashes(style, size, &mut border_color);
         }
         let has_border = border.iter().zip(&border_color).any(|(w, c)| *w > 0.0 && c.a > 0.0);
+        // Sides of one colour are a plain box.
+        let slanted = has_border && radius == [[0.0; 2]; 4] && border_color.iter().any(|c| *c != border_color[0]);
+        let facets = if slanted { facets::sides(size, border) } else { None };
+        let has_border = has_border && facets.is_none();
         let layers = style.layers.as_deref();
         // The background shows only through the letters, which is not possible here: leave it out.
         let fill = if layers.is_some_and(|l| l.text_only) { Rgba::TRANSPARENT } else { background };
@@ -941,6 +946,9 @@ impl Engine {
             }
         } else if fill.a > 0.0 || has_border {
             self.host.draw_box(item, &BoxPaint { fill, border, border_color, ..plain });
+        }
+        for (i, side) in facets.iter().flatten().enumerate().filter(|(i, _)| border[*i] > 0.0 && border_color[*i].a > 0.0) {
+            self.draw_shape(item, &side.map(|[x, y]| [at[0] + x, at[1] + y]), border_color[i]);
         }
         // The background reaches below the border, so the marks come after it.
         for pattern in patterns {
@@ -969,6 +977,14 @@ impl Engine {
                 },
             );
         }
+    }
+
+    fn draw_shape(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba) {
+        let Some(mesh) = facets::convex(corners, 1.0 / self.pixel_ratio) else {
+            return self.host.draw_polygon(item, corners, color);
+        };
+        let (points, tones): (Vec<_>, Vec<_>) = mesh.into_iter().map(|(p, alpha)| (p, Rgba { a: color.a * alpha, ..color })).unzip();
+        self.host.draw_mesh(item, &points, &tones);
     }
 
     fn draw_dashes(&mut self, item: u32, at: [f32; 2], Pattern { marks, width, color }: Pattern) {
@@ -1059,6 +1075,7 @@ impl Engine {
                 let style = &self.text_style(*text).text;
                 let mix = |h: u64, v: f32| h.wrapping_mul(0x100_0000_01b3) ^ u64::from(v.to_bits());
                 let color = |h: u64, c: Rgba| [c.r, c.g, c.b, c.a].into_iter().fold(h, mix);
+                let h = style.shadows.iter().flat_map(|s| s.iter()).fold(h, |h, s| [s.x, s.y, s.blur].into_iter().fold(color(h, s.color), mix));
                 style.lines.iter().flat_map(|l| l.iter()).fold(color(h, style.color), |h, l| {
                     [f32::from(l.lines), l.thickness, l.offset].into_iter().fold(color(h, l.color), mix)
                 })
@@ -1162,6 +1179,12 @@ impl Engine {
             for line in with(line::OVER) {
                 self.host.draw_rect(item, rect(line, -placed.ascent), line.color.clamped());
             }
+            for shadow in text.shadows.iter().flat_map(|s| s.iter()).rev() {
+                let (places, color) = blurred_copies(shadow, ratio);
+                for [x, y] in places {
+                    self.host.draw_text(item, placed.seg, placed.x + x, baseline + y, color);
+                }
+            }
             if text.color.a > 0.0 {
                 self.host.draw_text(item, placed.seg, placed.x, baseline, text.color.clamped());
             }
@@ -1252,6 +1275,28 @@ struct Place {
 
 const NOWHERE: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
 const EVERYWHERE: [f32; 4] = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+
+/// Where faint copies of a text make its shadow, and their colour. Each copy stands for the same part of the blur, a normal
+/// distribution with half of the blur radius as its deviation, and the copies follow a spiral as the seeds of a sunflower do.
+fn blurred_copies(shadow: &Shadow, ratio: f32) -> (Vec<[f32; 2]>, Rgba) {
+    if shadow.color.a <= 0.0 {
+        return (Vec::new(), shadow.color);
+    }
+    let spread = shadow.blur / 2.0;
+    if spread * ratio < 0.25 {
+        return (vec![[shadow.x, shadow.y]], shadow.color.clamped());
+    }
+    let count = (spread * ratio * 4.0).clamp(8.0, 64.0).ceil();
+    let places = (0..count as u32).map(|index| {
+        let index = index as f32;
+        let radius = spread * (-2.0 * (1.0 - (index + 0.5) / count).ln()).sqrt();
+        let (y, x) = (index * 2.399_963).sin_cos();
+        [shadow.x + x * radius, shadow.y + y * radius]
+    });
+    // A letter is thin: about half of the copies meet at its middle.
+    let alpha = 1.0 - (1.0 - shadow.color.a.min(1.0) / 2.0).powf(2.0 / count);
+    (places.collect(), Rgba { a: alpha, ..shadow.color.clamped() })
+}
 
 fn join(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
